@@ -205,6 +205,68 @@ def test_detail_failure_still_reports_paper(conn, monkeypatch) -> None:
     assert row["reported_at"] is not None, "但论文本身仍应被报告"
 
 
+@pytest.mark.parametrize("job", ["check", pipeline.backfill_details, pipeline.refresh_pdf_links])
+def test_a_paper_that_breaks_the_parser_does_not_stop_the_others(conn, monkeypatch, caplog, job) -> None:
+    class Odd(FakeClient):
+        def fetch_detail(self, path, source_url=""):
+            if path.endswith("1371"):
+                raise RuntimeError("a page like no other")
+            return super().fetch_detail(path, source_url)
+
+    page = PaperDetail(abstract="A.", pdf_url="https://www.bis.org/publications/x.pdf")
+    if job == "check":
+        use_client(monkeypatch, FakeClient([make_stub("1369")]))
+        pipeline.run_check(conn)
+        use_client(monkeypatch, Odd([make_stub(n, "2026-07-20") for n in ("1372", "1371", "1370")] + [make_stub("1369")]))
+        result = pipeline.run_check(conn)
+        assert (result.status, result.new_count, result.delivered) == ("ok", 3, True), "抓不到摘要的那篇也要报"
+    else:
+        for series in ("1370", "1371", "1372"):
+            _legacy_then_new_site(conn, series, "2026-07-20")
+        use_client(monkeypatch, Odd([], {f"/publ/work{n}": page for n in (1370, 1372)}))
+        job(conn, 10)
+    assert "a page like no other" in caplog.text
+    assert [bool(db.get_paper(conn, f"/publ/work{n}")["abstract"]) for n in (1370, 1371, 1372)] == [True, False, True]
+
+
+def test_nothing_is_sent_while_the_archive_cannot_be_written(conn, monkeypatch) -> None:
+    """归档没写成就先不发，也不标成已报告：下次重来，一封都不会少。"""
+    sent: list[int] = []
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers, register: (sent.append(len(papers)) is None, "sent"))
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn)
+    use_client(monkeypatch, FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")]))
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline.exporter, "write_digest", _raise_disk_full)
+        result = pipeline.run_check(conn)
+    assert (result.status, sent) == ("error", []) and "No space left" in result.message
+    assert db.recent_runs(conn, 1)[0]["status"] == "error" and db.last_delivery(conn) is None
+    assert pipeline.run_check(conn).new_count == 1 and sent == [1]
+    assert db.unreported(conn) == []
+
+
+def _raise_disk_full(*_args, **_kwargs) -> None:
+    raise OSError(28, "No space left on device")
+
+
+@pytest.mark.parametrize("wanted, sends, answer, status", [
+    (True, True, True, "sent"), (True, True, False, "failed: X"), (True, False, True, "skipped (no new papers)"),
+    (False, True, True, "skipped (no new papers)"),
+])
+def test_a_week_without_papers(conn, monkeypatch, wanted, sends, answer, status) -> None:
+    """MAIL_ON_EMPTY=true 时也寄一封；没寄出去要说出来，好让调度器当天再试。"""
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn)
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(config, "MAIL_ON_EMPTY", wanted)
+    calls: list[int] = []
+    monkeypatch.setattr(pipeline.mailer, "send_empty_notice", lambda: calls.append(1) or (answer, "sent" if answer else "failed: X"))
+    result = pipeline.run_check(conn, send_email=sends)
+    assert (result.email_status, result.notice_failed) == (status, not answer) and len(calls) == (wanted and sends)
+    assert db.recent_runs(conn, 1)[0]["email_status"] == status
+
+
 def test_network_error_marks_run_failed(conn, monkeypatch) -> None:
     class Boom(FakeClient):
         def fetch_list(self):

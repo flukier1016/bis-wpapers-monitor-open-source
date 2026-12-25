@@ -322,6 +322,26 @@ def test_a_start_repairs_old_records_and_names_a_recipient_that_is_no_address(tm
         assert entry in mailer.odd_recipient(), entry
 
 
+def test_a_missing_data_folder_stops_the_start_only_where_a_volume_is_expected(tmp_path, monkeypatch) -> None:
+    """卷没挂上时若悄悄用临时目录，每次重启都从头建基线，这中间的论文谁也不会知道。"""
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "volume")
+    monkeypatch.setattr(config, "STRICT_DATA_DIR", True)
+    with pytest.raises(RuntimeError, match="does not exist"):
+        main._verify_data_dir()
+    monkeypatch.setattr(config, "STRICT_DATA_DIR", False)
+    main._verify_data_dir()
+    assert (tmp_path / "volume").is_dir() and not list((tmp_path / "volume").iterdir()), "试写的文件不留下"
+
+
+def test_an_error_in_the_startup_check_does_not_stop_the_site(monkeypatch, caplog) -> None:
+    def broken() -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(scheduler, "catch_up", broken)
+    main._startup_check()
+    assert "disk I/O error" in caplog.text
+
+
 def test_a_data_folder_that_cannot_be_written_stops_the_start(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     main._verify_data_dir()

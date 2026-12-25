@@ -131,6 +131,43 @@ def test_a_server_that_is_not_ready_is_an_error(smtp, monkeypatch) -> None:
         assert "554" in mailer.check_login()[1]
 
 
+def test_the_port_check_tells_a_blocked_port_from_no_network(monkeypatch) -> None:
+    """登录失败时附上的诊断：25、465、587 连不上而 443 连得上，就是主机商封了发信端口。"""
+    class Socket:
+        def __init__(self, *_args): ...
+        def settimeout(self, seconds): ...
+        def close(self): ...
+
+        def connect(self, address):
+            host, port = address
+            if port in (25, 587):
+                raise socket.timeout("timed out")
+            if port == 465:
+                raise ConnectionRefusedError(61, "refused")
+
+    monkeypatch.setattr(mailer, "_ipv4_for", lambda host: "192.0.2.1")
+    monkeypatch.setattr(mailer.socket, "socket", Socket)
+    found = mailer.probe_egress()
+    answers = {key.split(" ")[0]: value for key, value in found.items()}
+    assert answers["smtp.gmail.com:587"] == answers["smtp.gmail.com:25"] == "❌ timed out (probably blocked)"
+    assert answers["smtp.gmail.com:465"].startswith("❌ ConnectionRefusedError") and answers["www.google.com:443"] == "✅ reachable"
+    monkeypatch.setattr(mailer, "_ipv4_for", lambda host: None)
+    assert set(mailer.probe_egress().values()) == {"DNS lookup failed"}
+
+
+def test_the_address_for_ipv4_comes_from_dns(monkeypatch) -> None:
+    asked: list[tuple] = []
+    answer = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.7", 0))]
+    monkeypatch.setattr(mailer.socket, "getaddrinfo", lambda *args: asked.append(args) or answer)
+    assert mailer._ipv4_for("smtp.example.org") == "192.0.2.7" and asked[0][2] == socket.AF_INET
+
+    def unknown(*_args):
+        raise socket.gaierror(8, "not known")
+
+    monkeypatch.setattr(mailer.socket, "getaddrinfo", unknown)
+    assert mailer._ipv4_for("smtp.example.org") is None
+
+
 def test_checking_the_login_sends_nothing(smtp) -> None:
     ok, says = mailer.check_login()
     assert ok and says.startswith("Login works") and any(line.startswith("AUTH") for line in smtp.heard)

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import html
+import io
 import re
+import zipfile
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -377,6 +379,44 @@ def test_the_relay_is_told_why_there_is_nothing_to_send(relay) -> None:
         assert db.last_delivery(store) is None
         store.execute("DELETE FROM papers")
     assert relay.post("/admin/preview-digest", headers=ADMIN).status_code == 404
+
+
+def test_a_check_started_by_hand_answers_with_its_result(relay, monkeypatch) -> None:
+    """管理台按这些字段显示结果。send_email=false 是演练：什么都不标记。"""
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", False)
+    dry = relay.post("/admin/run?send_email=false", headers=ADMIN).json()
+    assert (dry["status"], dry["new_count"], dry["new_paths"], dry["delivered"]) == ("ok", 1, ["/publ/work1400"], False)
+    assert dry["listed_count"] == 1 and dry["export_path"].endswith(".md") and dry["error"] == "" and _waiting() == ["/publ/work1400"]
+    real = relay.post("/admin/run", headers=ADMIN).json()
+    assert (real["delivered"], real["message"]) == (True, "Found 1 new paper.") and _waiting() == []
+
+    names = zipfile.ZipFile(io.BytesIO(relay.get("/admin/export.zip", headers=ADMIN).content)).namelist()
+    assert {name.split("/")[0] for name in names} == {"README.md", "digests", "papers"} and "papers/work1400.md" in names
+
+
+def test_the_relay_is_told_that_the_check_failed(relay, monkeypatch) -> None:
+    from test_pipeline import FakeClient, use_client
+
+    use_client(monkeypatch, FakeClient([]))         # 一条都没有的列表
+    monkeypatch.setattr(config, "MIN_LIST_RATIO", 0.9)
+    _run_finished(1, paths=())
+    answer = relay.post("/admin/prepare-digest", headers=ADMIN)
+    assert answer.status_code == 500 and "partial listing" in answer.json()["detail"]
+    with db.session() as store:
+        assert db.last_delivery(store) is None
+
+
+def test_without_a_token_nobody_gets_in(relay, monkeypatch) -> None:
+    """没设 ADMIN_TOKEN 时，管理接口全部关闭，而不是对谁都放行。"""
+    monkeypatch.setattr(config, "ADMIN_TOKEN", "")
+    from app.main import app
+
+    routes = [(route.path, method) for route in app.routes for method in getattr(route, "methods", None) or ()
+              if route.path.startswith("/admin/") and method in ("GET", "POST")]
+    assert len(routes) >= 9
+    for path, method in routes:
+        for headers in ({}, {"X-Admin-Token": ""}, ADMIN):
+            assert relay.request(method, path, headers=headers).status_code == 503, (path, headers)
 
 
 def _status(client) -> str:  # noqa: F811
