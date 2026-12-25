@@ -246,10 +246,12 @@ def test_empty_listing_fields_do_not_erase_stored_ones(conn) -> None:  # noqa: F
 
 def test_a_page_without_a_sidebar_keeps_the_stored_metadata(conn) -> None:  # noqa: F811
     db.insert_stub(conn, make_stub("1400"), baseline=False)
-    db.update_partial(conn, "/publ/work1400", PaperDetail(jel_codes=["F31"], topics=["Debt"], pdf_pages=30))
+    db.update_partial(conn, "/publ/work1400", PaperDetail(jel_codes=["F31"], keywords=["dollar"], topics=["Debt"], pdf_pages=30))
+    db.update_partial(conn, "/publ/work1400", PaperDetail(pdf_url="https://www.bis.org/x.pdf"))
     db.update_detail(conn, "/publ/work1400", PaperDetail(abstract="Body."))
     paper = db.row_to_dict(db.get_paper(conn, "/publ/work1400"))
-    assert (paper["abstract"], paper["jel_codes"], paper["topics"], paper["pdf_pages"]) == ("Body.", ["F31"], ["Debt"], 30)
+    assert (paper["abstract"], paper["jel_codes"], paper["keywords"], paper["topics"], paper["pdf_pages"], paper["pdf_url"]) == (
+        "Body.", ["F31"], ["dollar"], ["Debt"], 30, "https://www.bis.org/x.pdf")
     db.update_detail(conn, "/publ/work1400", PaperDetail(abstract="Body.", jel_codes=["E52"], pdf_pages=31))
     paper = db.row_to_dict(db.get_paper(conn, "/publ/work1400"))
     assert (paper["jel_codes"], paper["pdf_pages"]) == (["E52"], 31)

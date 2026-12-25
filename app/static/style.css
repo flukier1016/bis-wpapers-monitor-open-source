@@ -290,6 +290,7 @@ input::placeholder { color: var(--muted); }
 .prov { color: var(--muted); font-size: var(--t-xs); font-style: italic; margin: 0 0 var(--s-2); }
 .ok { color: var(--ok); font-weight: 600; }
 .bad { color: var(--danger-ink); font-weight: 600; }
+.tbl span.bad { font-weight: 400; }      /* whole sentences in the notes column */
 
 /* ============================================================ 提示块 */
 .note {

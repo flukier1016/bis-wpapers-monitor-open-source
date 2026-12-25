@@ -90,7 +90,7 @@ BIS_PDF_URL = f"{BIS_BASE}{{path}}.pdf"
 BIS_MENU_ID = 161                                          # Working Papers
 
 USER_AGENT = _str("USER_AGENT", site_defaults.USER_AGENT)
-HTTP_TIMEOUT = _int("HTTP_TIMEOUT", 30)
+HTTP_TIMEOUT = _int("HTTP_TIMEOUT", 30, 1)
 # 对 BIS 保持礼貌：串行抓取详情页，每次间隔
 FETCH_DELAY_MS = _int("FETCH_DELAY_MS", 400)
 # 超时、断连、429、5xx 时重试几次，以及第一次等多少秒（之后逐次翻倍）
@@ -175,7 +175,7 @@ CHECK_BUDGET_SECONDS = _int("CHECK_BUDGET_SECONDS", 600 if EXTERNAL_MAILER else 
 
 # ---------------------------------------------------------------- 邮件
 SMTP_HOST = _str("SMTP_HOST", "smtp.gmail.com")
-SMTP_PORT = _int("SMTP_PORT", 587)
+SMTP_PORT = _int("SMTP_PORT", 587, 1, 65535)
 SMTP_USER = _str("SMTP_USER")
 
 
