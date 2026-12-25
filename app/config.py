@@ -223,15 +223,15 @@ EMAIL_ENABLED = bool(SMTP_USER and SMTP_PASSWORD and MAIL_TO)
 def _mail_missing() -> list[str]:
     """想发信、却漏填了的变量。
 
-    填了密码，或者由外部代发，就是要发信的。这时把漏填的也当成「没配邮箱」的话，
-    论文会直接标成已报告：简报没人收到，以后补上了也不会再发。
+    三项都留空才是不要邮件；填了其中一项，或者由外部代发，就是要发信的。这时把漏填的
+    也当成「没配邮箱」的话，论文会直接标成已报告：简报没人收到，以后补上了也不会再发。
+    密码是最容易漏的一项：.env 里引号没配对，读出来就是空的。
     """
-    if EXTERNAL_MAILER:
-        needed = {"MAIL_TO": MAIL_TO}
-    elif SMTP_PASSWORD:
-        needed = {"SMTP_USER": SMTP_USER, "MAIL_TO": MAIL_TO}
-    else:
-        needed = {}
+    needed = {"MAIL_TO": MAIL_TO}
+    if not EXTERNAL_MAILER:
+        needed = {"SMTP_USER": SMTP_USER, "SMTP_PASSWORD": SMTP_PASSWORD, **needed}
+        if not any(needed.values()):
+            return []
     return [name for name, value in needed.items() if not value]
 
 

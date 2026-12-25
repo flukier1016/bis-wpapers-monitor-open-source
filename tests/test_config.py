@@ -205,7 +205,7 @@ def test_a_wrong_value_is_reported_and_replaced(monkeypatch, caplog, name, raw, 
 
 
 @pytest.mark.parametrize("env, missing", [
-    ({}, []), ({"MAIL_TO": "a@example.org"}, []), ({"SMTP_USER": "a@example.org", "MAIL_TO": "a@example.org"}, []),
+    ({}, []), ({"MAIL_TO": "a@example.org"}, ["SMTP_USER", "SMTP_PASSWORD"]), ({"SMTP_USER": "a@example.org", "MAIL_TO": "a@example.org"}, ["SMTP_PASSWORD"]),
     ({"SMTP_USER": "a@example.org", "SMTP_PASSWORD": "x"}, ["MAIL_TO"]),
     ({"SMTP_PASSWORD": "x"}, ["SMTP_USER", "MAIL_TO"]),
     ({"EXTERNAL_MAILER": "true"}, ["MAIL_TO"]), ({"EXTERNAL_MAILER": "true", "MAIL_TO": "a@example.org"}, []),

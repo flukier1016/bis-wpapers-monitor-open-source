@@ -134,7 +134,6 @@ def test_a_check_that_crashes_is_tried_again_too(monkeypatch, caplog) -> None:
 
 @pytest.mark.parametrize("missing, user, enabled, level, text", [
     (["MAIL_TO"], "me@example.org", False, "ERROR", "MAIL_TO is not set, so digests cannot be sent"),
-    ([], "me@example.org", False, "WARNING", "SMTP_PASSWORD is not set, so no email is sent"),
     ([], "", False, "INFO", "Email is off"),
     ([], "me@example.org", True, "INFO", "Email is on"),
 ])

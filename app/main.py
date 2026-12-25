@@ -384,8 +384,6 @@ async def lifespan(app: FastAPI):
         log.error(_("%s is not set, so digests cannot be sent; new papers wait until it is set"), ", ".join(config.MAIL_MISSING))
     elif config.EMAIL_ENABLED:
         log.info(_("Email is on: %s:%d, %d recipients"), config.SMTP_HOST, config.SMTP_PORT, len(config.MAIL_TO))
-    elif config.SMTP_USER:
-        log.warning(_("SMTP_PASSWORD is not set, so no email is sent; new papers count as reported once they are in the archive"))
     else:
         log.info(_("Email is off"))
     scheduler.start(on_startup=_startup_check if config.RUN_ON_STARTUP else None)

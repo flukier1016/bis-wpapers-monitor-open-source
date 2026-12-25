@@ -542,8 +542,6 @@ CATALOG: dict[str, str] = {
     "ADMIN_TOKEN is not set; the /admin endpoints are disabled": "未设置 ADMIN_TOKEN，/admin/* 端点已停用",
     "PUBLIC_URL is not set; digests do not link to this website": "未设置 PUBLIC_URL，简报里不会有本站的链接",
     "%s is not set, so digests cannot be sent; new papers wait until it is set": "没有设置 %s，简报发不出去；新论文先留着，设好之后一起发",
-    "SMTP_PASSWORD is not set, so no email is sent; new papers count as reported once they are in the archive":
-        "没有设置 SMTP_PASSWORD，不会发邮件；新论文写进归档就算已报告",
     "MAIL_TO is not set on this service, so the digest has no recipients.": "这个服务没有设置 MAIL_TO，简报没有收件人。",
     "MAIL_TO is not set": "没有设置 MAIL_TO",
     "{names} is not set; new papers wait until it is set": "没有设置 {names}；新论文先留着，设好之后一起发",
