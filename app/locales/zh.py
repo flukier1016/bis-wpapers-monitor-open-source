@@ -418,7 +418,10 @@ CATALOG: dict[str, str] = {
     "sent to {count} recipients": "sent（{count} 位收件人）",
     " ({count} refused)": "，另有 {count} 位被拒收",
     "The mail server refused some recipients: %s": "邮件服务器拒收了几位收件人：%s",
+    "MAIL_FROM needs an address, because SMTP_USER is not one": "SMTP_USER 不是邮箱地址，MAIL_FROM 里要写一个",
     "MAIL_TO takes one address after another, separated by commas. This is not one address: {entry}": "MAIL_TO 里的地址要用逗号隔开，这一段不是一个地址：{entry}",
+    "The mail server took the email but did not confirm it: %s": "邮件服务器收下了整封信，但没有确认：%s",
+    "probably sent (the mail server did not confirm it)": "大概率已送达（邮件服务器收下了，但没有确认）",
     "The email cannot be put together, check MAIL_FROM and MAIL_TO: {error}": "邮件生成不了，检查一下 MAIL_FROM 和 MAIL_TO：{error}",
     "The baseline listing has only {count} papers (minimum {minimum}). BIS probably returned a partial listing, so nothing was stored.":
         "基线播种时列表只有 {count} 篇（阈值 {minimum}），判定为 BIS 返回残缺响应，已中止以免播种出错误的基线",

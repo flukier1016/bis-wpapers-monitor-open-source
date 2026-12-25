@@ -121,6 +121,9 @@ def test_checking_the_login_explains_what_is_wrong(client, monkeypatch, error, s
     assert answer.json()["result"].startswith(says)
     monkeypatch.setattr(config, "MAIL_TO", ["alice@example.org bob@example.org"])
     assert "MAIL_TO" in client.post("/admin/check-smtp", headers=ADMIN).json()["result"], "用空格隔开的几个地址"
+    monkeypatch.setattr(config, "SMTP_USER", "apikey")
+    monkeypatch.setattr(config, "MAIL_FROM", "BIS Digest")
+    assert "MAIL_FROM needs an address" in client.post("/admin/check-smtp", headers=ADMIN).json()["result"]
     monkeypatch.setattr(config, "MAIL_FROM", "监控@example.org")
     for path in ("/admin/check-smtp", "/admin/test-email"):
         answer = client.post(path, headers=ADMIN)
@@ -266,7 +269,7 @@ def test_a_forgotten_recipient_does_not_lose_the_digest(client, monkeypatch, lan
     monkeypatch.setattr(config, "MAIL_MISSING", [])
     monkeypatch.setattr(config, "MAIL_TO", ["me@example.org"])
     monkeypatch.setattr(config, "EMAIL_ENABLED", True)
-    monkeypatch.setattr(mailer, "send_digest", lambda papers: (True, f"sent {len(papers)}"))
+    monkeypatch.setattr(mailer, "send_digest", lambda papers, register: (True, f"sent {len(papers)}"))
     with db.session() as store:
         assert pipeline.run_check(store).email_status == f"sent {result.new_count}", "补上之后一起发"
     assert _waiting() == [] and client.get("/healthz?strict=1").status_code == 200

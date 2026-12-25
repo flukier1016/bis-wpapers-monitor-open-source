@@ -191,7 +191,7 @@ def test_digest_goes_out_before_older_papers_are_completed(conn, monkeypatch) ->
 
     monkeypatch.setattr(config, "RETRY_REPORTED", 2)
     monkeypatch.setattr(config, "EMAIL_ENABLED", True)
-    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers: (order.append("mail"), (True, "sent"))[1])
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers, register: (order.append("mail"), (True, "sent"))[1])
     use_client(monkeypatch, Client(listing))
     result = pipeline.run_check(conn, trigger="test")
     assert result.status == "ok" and result.delivered

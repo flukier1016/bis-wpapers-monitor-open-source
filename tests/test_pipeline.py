@@ -1,6 +1,7 @@
 """去重 / 基线播种 / 简报流程测试（不触网，BisClient 全部打桩）。"""
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from typing import Iterable
 
@@ -264,7 +265,7 @@ def test_smtp_failure_does_not_mark_reported(conn, monkeypatch) -> None:
     monkeypatch.setattr(config, "EMAIL_ENABLED", True)
     monkeypatch.setattr(
         pipeline.mailer, "send_digest",
-        lambda papers: (False, "failed: SMTPAuthenticationError: 535"),
+        lambda papers, register: (False, "failed: SMTPAuthenticationError: 535"),
     )
     result = _seed_then_new(conn, monkeypatch)
 
@@ -274,7 +275,7 @@ def test_smtp_failure_does_not_mark_reported(conn, monkeypatch) -> None:
     assert db.get_paper(conn, "/publ/work1370")["reported_at"] is None
     # 下次运行必须重新报告它
     use_client(monkeypatch, client := FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")]))
-    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers: (True, "sent"))
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers, register: (True, "sent"))
     retry = pipeline.run_check(conn, trigger="retry")
     assert retry.new_count == 1 and retry.delivered is True
     assert client.fetched == [], "摘要上次就有了，不用再抓"
@@ -284,7 +285,7 @@ def test_smtp_failure_does_not_mark_reported(conn, monkeypatch) -> None:
 def test_dry_run_does_not_consume_papers(conn, monkeypatch) -> None:
     """演练模式不能把论文标记掉，否则演练一次就永远收不到那封简报。"""
     monkeypatch.setattr(config, "EMAIL_ENABLED", True)
-    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda p: (True, "sent"))
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda p, register: (True, "sent"))
     result = _seed_then_new(conn, monkeypatch, send_email=False)
 
     assert result.new_count == 1
@@ -294,7 +295,7 @@ def test_dry_run_does_not_consume_papers(conn, monkeypatch) -> None:
 
 def test_successful_send_marks_reported(conn, monkeypatch) -> None:
     monkeypatch.setattr(config, "EMAIL_ENABLED", True)
-    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda p: (True, "sent -> x"))
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda p, register: (True, "sent -> x"))
     result = _seed_then_new(conn, monkeypatch)
 
     assert result.delivered is True
@@ -307,7 +308,8 @@ def test_crash_in_send_window_is_reconciled_not_resent(conn, monkeypatch) -> Non
     """进程在"已发信、未打戳"的窗口里被杀：重启对账应按已送达处理，不重复发送。"""
     monkeypatch.setattr(config, "EMAIL_ENABLED", True)
 
-    def send_then_die(papers):
+    def send_then_die(papers, register):
+        register()
         raise KeyboardInterrupt("进程被杀")
 
     monkeypatch.setattr(pipeline.mailer, "send_digest", send_then_die)
@@ -330,7 +332,7 @@ def test_crash_in_send_window_is_reconciled_not_resent(conn, monkeypatch) -> Non
     sent: list[list[str]] = []
     monkeypatch.setattr(
         pipeline.mailer, "send_digest",
-        lambda papers: (sent.append([p["path"] for p in papers]), (True, "sent"))[1],
+        lambda papers, register: (sent.append([p["path"] for p in papers]), (True, "sent"))[1],
     )
     use_client(monkeypatch, FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")]))
     again = pipeline.run_check(conn, trigger="after-restart")
@@ -338,10 +340,48 @@ def test_crash_in_send_window_is_reconciled_not_resent(conn, monkeypatch) -> Non
     assert sent == []
 
 
+def test_a_stop_before_the_mail_server_answers_loses_nothing(conn, monkeypatch) -> None:
+    """主机封了 SMTP 端口时，连接要干等 45 秒，使用者多半就在这时重启。信没有交出去，不能当成「可能已送达」。"""
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+
+    def die_while_connecting(papers, register):
+        raise KeyboardInterrupt("进程被杀")
+
+    monkeypatch.setattr(pipeline.mailer, "send_digest", die_while_connecting)
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn, trigger="baseline")
+    use_client(monkeypatch, FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")]))
+    with pytest.raises(KeyboardInterrupt):
+        pipeline.run_check(conn, trigger="test")
+    assert db.reconcile_interrupted(conn)["papers"] == 0
+    assert [r["series"] for r in db.unreported(conn)] == ["1370"]
+
+
+def test_a_digest_that_could_not_be_recorded_is_not_sent_again(conn, monkeypatch) -> None:
+    """信发出去了，紧接着写库失败（库被别的程序锁着）。进程没有重启，下一次尝试也不能再寄一封。"""
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    sent: list[int] = []
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers, register: (register(), sent.append(len(papers)), (True, "sent"))[2])
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn, trigger="baseline")
+    use_client(monkeypatch, FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")]))
+
+    def locked(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "mark_reported", locked)
+        patch.setattr(db, "finish_run", locked)
+        with pytest.raises(sqlite3.OperationalError):
+            pipeline.run_check(conn, trigger="schedule")
+    assert pipeline.run_check(conn, trigger="retry").new_count == 0 and sent == [1]
+    assert [r["status"] for r in conn.execute("SELECT status FROM runs ORDER BY id")] == ["ok", "interrupted", "ok"]
+
+
 def test_delivery_and_reported_mark_are_saved_together(conn, monkeypatch, tmp_path) -> None:
     """分两次提交的话，进程死在中间就会把同一期再发一遍。"""
     monkeypatch.setattr(config, "EMAIL_ENABLED", True)
-    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers: (True, "sent"))
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers, register: (True, "sent"))
     use_client(monkeypatch, FakeClient([make_stub("1369")]))
     pipeline.run_check(conn, trigger="baseline")
     seen: list[tuple[bool, bool]] = []
@@ -462,7 +502,7 @@ def test_short_list_aborts_baseline(conn, monkeypatch, lang) -> None:
 def test_carried_over_paper_gets_detail_on_next_run(conn, monkeypatch) -> None:
     """上次发信失败留下的论文，这次必须补齐摘要，不能带着空摘要被发出去。"""
     monkeypatch.setattr(config, "EMAIL_ENABLED", True)
-    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda p: (False, "failed"))
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda p, register: (False, "failed"))
 
     use_client(monkeypatch, FakeClient([make_stub("1369")]))
     pipeline.run_check(conn, trigger="baseline")
@@ -476,7 +516,7 @@ def test_carried_over_paper_gets_detail_on_next_run(conn, monkeypatch) -> None:
     assert db.get_paper(conn, "/publ/work1370")["focus"] == ""
 
     # 第二次：列表里没有任何"新"论文，但遗留的那篇必须被补上摘要
-    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda p: (True, "sent"))
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda p, register: (True, "sent"))
     client = FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")])
     use_client(monkeypatch, client)
     result = pipeline.run_check(conn, trigger="second")

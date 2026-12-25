@@ -313,6 +313,9 @@ def run_check(
 def _check(
     conn: sqlite3.Connection, client: BisClient, *, trigger: str, send_email: bool
 ) -> RunResult:
+    # 同一时刻只有一次检查，所以这时还停在「进行中」的都是残局：进程没有重启，但上次信发出去之后
+    # 没能记下来（例如库被别的程序锁着）。不先处理的话，同一封简报会再发一遍
+    db.reconcile_interrupted(conn)
     run_id = db.start_run(conn, trigger)
     result = RunResult(run_id=run_id)
     try:
@@ -401,7 +404,8 @@ def _check(
             result.status = "error"
             return result
 
-        # 2) 发信。登记 -> 提交 -> 发送 -> 结算，崩溃也能被启动时的对账捞回来。
+        # 2) 发信。登录 -> 登记并提交 -> 发送 -> 结算，崩溃也能被下次的对账捞回来。
+        # 登录成功之后才登记：连不上服务器的时候信一定没出去，这时被重启不能当成「可能已送达」。
         if not send_email:
             result.delivered = False
             result.email_status = _("skipped (no email; papers remain unreported)")
@@ -419,12 +423,18 @@ def _check(
             result.delivered = True
             result.email_status = _("skipped (SMTP not configured; the archive is the delivery)")
         else:
-            delivery_id = db.open_delivery(conn, run_id, result.new_paths)
-            ok, status = mailer.send_digest(papers)
+            opened: list[int] = []
+
+            def register() -> None:
+                opened.append(db.open_delivery(conn, run_id, result.new_paths))
+
+            ok, status = mailer.send_digest(papers, register)
+            if not opened:                      # 没走到交信那一步，也留一条失败的记录
+                register()
             if ok:
                 # 和下面的结算同一个事务：分两次提交的话，进程恰好死在中间就会重发一遍
                 db.mark_reported(conn, result.new_paths)
-            db.settle_delivery(conn, delivery_id, "sent" if ok else "failed", status)
+            db.settle_delivery(conn, opened[0], "sent" if ok else "failed", status)
             result.delivered = ok
             result.email_status = status
 

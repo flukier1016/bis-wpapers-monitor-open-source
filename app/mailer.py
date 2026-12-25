@@ -70,6 +70,25 @@ def _ipv4_for(host: str) -> str | None:
     return infos[0][4][0] if infos else None
 
 
+class _Session:
+    """给 smtplib 的连接多记一件事：整封信是不是已经交给服务器了。"""
+
+    handed_over = False
+
+    def send(self, data: str | bytes) -> None:
+        super().send(data)                              # type: ignore[misc]
+        if isinstance(data, bytes):                     # 命令都是 str，只有信的正文是 bytes
+            self.handed_over = True
+
+
+class _Smtp(_Session, smtplib.SMTP):
+    pass
+
+
+class _SmtpOverTls(_Session, smtplib.SMTP_SSL):
+    pass
+
+
 def _connect(force_ipv4: bool = False) -> smtplib.SMTP:
     """建立并完成 TLS + 登录的 SMTP 连接，调用方负责关闭。"""
     host = config.SMTP_HOST
@@ -82,16 +101,16 @@ def _connect(force_ipv4: bool = False) -> smtplib.SMTP:
         log.info(_("Reconnecting to SMTP over IPv4: %s -> %s"), host, address)
 
     context = ssl.create_default_context()
-    if config.SMTP_PORT == 465:
-        server: smtplib.SMTP = smtplib.SMTP_SSL(
-            target, config.SMTP_PORT, context=context, timeout=45
-        )
-        # 直连 IP 时证书校验要用真实主机名
-        server._host = host        # type: ignore[attr-defined]
-    else:
-        server = smtplib.SMTP(target, config.SMTP_PORT, timeout=45)
-        # starttls() 用 _host 做 SNI 与证书校验，直连 IP 时必须改回主机名
-        server._host = host        # type: ignore[attr-defined]
+    direct_tls = config.SMTP_PORT == 465
+    server = _SmtpOverTls(context=context, timeout=45) if direct_tls else _Smtp(timeout=45)
+    # SNI 和证书校验都用 _host，直连 IP 时也要用服务器的名字。必须在连接之前设好：
+    # 465 端口一连上就开始 TLS 握手
+    server._host = host        # type: ignore[attr-defined]
+    code, answer = server.connect(target, config.SMTP_PORT)
+    if code != 220:
+        server.close()
+        raise smtplib.SMTPConnectError(code, answer)
+    if not direct_tls:
         server.ehlo(host)
         server.starttls(context=context)
         server.ehlo(host)
@@ -142,33 +161,43 @@ def _failed(exc: Exception) -> tuple[bool, str]:
     return False, f"failed: {type(exc).__name__}" + (f" {code}" if isinstance(code, int) else "")
 
 
-def _build_and_send(build: Callable[[], EmailMessage]) -> tuple[bool, str]:
+def _build_and_send(build: Callable[[], EmailMessage], before_sending: Callable[[], Any] | None = None) -> tuple[bool, str]:
     """邮件在生成这一步就会出错（发件人写错、标题前缀里有换行），后果和发不出去一样，见 _send。"""
     try:
         msg = build()
     except Exception as exc:
         return _failed(exc)
-    return _send(msg)
+    return _send(msg, before_sending)
 
 
-def _send(msg: EmailMessage) -> tuple[bool, str]:
-    """返回 (是否确认送达, 可读状态)。
+def _send(msg: EmailMessage, before_sending: Callable[[], Any] | None = None) -> tuple[bool, str]:
+    """返回 (是否确认送达, 可读状态)。before_sending 在登录成功之后、交出邮件之前调用。
 
     调用方必须依据布尔值决定要不要把论文标记为已报告 ——
     把失败藏在字符串里，是"发信失败却标记成功、论文永久消失"的根源。
     任何异常都算没发出去：漏掉一种，投递记录就会停在 sending，下次启动会当成
     「可能已送达」把论文标记掉（密码里混进不换行空格时抛的就是 UnicodeEncodeError）。
     """
+    server = None
     try:
         server, _used_ipv4 = _connect_with_fallback()
         try:
+            if before_sending:
+                before_sending()
+            # 服务器收下全文之后可能还要查毒，RFC 5321 要求至少等它十分钟
+            _wait_at_most(server, 600)
             refused = server.send_message(msg) or {}        # 全部被拒才会抛异常
         finally:
+            _wait_at_most(server, 10)
             try:
                 server.quit()
             except Exception:
                 pass
     except Exception as exc:
+        if getattr(server, "handed_over", False) and not isinstance(exc, smtplib.SMTPResponseException):
+            # 整封信都交出去了，只是没等到回话：多半已经送达。当成失败的话，每次重试都会再寄一封
+            log.error(_("The mail server took the email but did not confirm it: %s"), mask_addresses(f"{type(exc).__name__}: {exc}"))
+            return True, _("probably sent (the mail server did not confirm it)")
         return _failed(exc)
 
     status = _sent(len(config.MAIL_TO) - len(refused))
@@ -180,6 +209,11 @@ def _send(msg: EmailMessage) -> tuple[bool, str]:
     return True, status
 
 
+def _wait_at_most(server: smtplib.SMTP, seconds: int) -> None:
+    if sock := getattr(server, "sock", None):
+        sock.settimeout(seconds)
+
+
 def build_digest(papers: Sequence[dict[str, Any]], *, checked: str = "") -> EmailMessage:
     """一封完整的简报邮件，只生成、不发送。"""
     return _build(
@@ -188,10 +222,10 @@ def build_digest(papers: Sequence[dict[str, Any]], *, checked: str = "") -> Emai
     )
 
 
-def send_digest(papers: Sequence[dict[str, Any]]) -> tuple[bool, str]:
+def send_digest(papers: Sequence[dict[str, Any]], before_sending: Callable[[], Any] | None = None) -> tuple[bool, str]:
     if not config.EMAIL_ENABLED:
         return False, _("skipped (SMTP not configured)")
-    return _build_and_send(lambda: build_digest(papers))
+    return _build_and_send(lambda: build_digest(papers), before_sending)
 
 
 def send_empty_notice() -> tuple[bool, str]:
@@ -257,6 +291,8 @@ def check_login() -> tuple[bool, str]:
     except Exception as exc:
         return False, _("The email cannot be put together, check MAIL_FROM and MAIL_TO: {error}").format(
             error=f"{type(exc).__name__}: {exc}")
+    if "@" not in _sender()[1]:                 # 有些服务的登录名是 apikey 这样的词
+        return False, _("MAIL_FROM needs an address, because SMTP_USER is not one")
     if odd := next((entry for entry in config.MAIL_TO if entry.count("@") != 1), ""):
         return False, _("MAIL_TO takes one address after another, separated by commas. This is not one address: {entry}").format(entry=odd)
 
