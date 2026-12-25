@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import apscheduler.schedulers.base
 import pytest
 
 from app import config, db, mailer, main, pipeline, scheduler
@@ -147,6 +148,51 @@ def test_the_weekly_time_follows_the_local_clock() -> None:
     assert seen == ["2026-03-16T08:00:00+00:00", "2026-03-23T08:00:00+00:00", "2026-03-30T07:00:00+00:00", "2026-04-06T07:00:00+00:00"]
 
 
+@pytest.fixture
+def clock(monkeypatch) -> list[datetime]:
+    """APScheduler 看到的时间：第一项是现在几点，改它就是拨钟。"""
+    hands = [datetime.now(timezone.utc)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None) -> datetime:
+            return hands[0].astimezone(tz)
+
+    monkeypatch.setattr(apscheduler.schedulers.base, "datetime", Clock)
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", False)
+    return hands
+
+
+@pytest.mark.parametrize("now, due", [
+    ("2026-03-28T12:00", "2026-03-30T07:00"),           # 春天：那周末把钟拨快一小时
+    ("2026-10-25T00:30", "2026-10-25T01:30"),           # 秋天：两个都是当地的 2:30，隔着整整一小时
+])
+def test_the_timer_waits_the_right_time_when_the_clocks_change(clock, monkeypatch, now, due) -> None:
+    now, due = (datetime.fromisoformat(text).replace(tzinfo=timezone.utc) for text in (now, due))
+    clock[0] = now
+    monkeypatch.setattr(config, "TIMEZONE", "Europe/Berlin")
+    running = scheduler.start()
+    try:
+        scheduler._try_at(due, 1, "schedule")
+        assert running._process_jobs() == (due - now).total_seconds()
+    finally:
+        scheduler.shutdown()
+
+
+def test_a_check_missed_during_sleep_starts_soon_after_waking(clock, monkeypatch) -> None:
+    """电脑合着盖子的几小时，定时器不知道已经过去了。"""
+    started = threading.Event()
+    monkeypatch.setattr(scheduler, "_job", started.set)
+    monkeypatch.setattr(scheduler, "_LOOK_EVERY", 0.05)
+    scheduler.start()
+    try:
+        assert not started.wait(0.3)
+        clock[0] += timedelta(days=8)
+        assert started.wait(5)
+    finally:
+        scheduler.shutdown()
+
+
 def test_a_check_missed_while_the_computer_slept_still_runs(monkeypatch) -> None:
     monkeypatch.setattr(config, "EXTERNAL_MAILER", False)
     running = scheduler.start()
@@ -197,6 +243,16 @@ def test_stopping_waits_for_a_running_check_but_not_forever(caplog) -> None:
         scheduler._running.clear()
 
 
+def test_the_service_waits_for_a_check_when_it_is_stopped(calls, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(scheduler, "shutdown", lambda: calls.append("shutdown"))
+    monkeypatch.setattr(scheduler, "start", lambda on_startup: None)
+    with TestClient(main.app):
+        assert calls == []
+    assert calls == ["shutdown"]
+
+
 def test_every_check_logs_its_result(tmp_path, monkeypatch, caplog, lang) -> None:
     """首次部署的人盯着日志看，得知道检查跑完了没有、结果如何；以前只有定时触发的才写。"""
     from app import pipeline
@@ -245,6 +301,7 @@ def test_a_failed_weekly_check_is_tried_again_the_same_day(monkeypatch, caplog) 
         assert waiting() == (1.0, [1, "schedule"]) and scheduler.next_run_time() != weekly, "首页的下次检查要显示重试的时间"
         scheduler._job(1)
         assert waiting() == (3.0, [2, "schedule"])
+        assert running.get_job("retry-bis-check").misfire_grace_time is None, "主机睡过了点，重试也不能丢"
         results[:] = [failed, failed, pipeline.RunResult(notice_failed=True)]
         scheduler._job(2)
         assert waiting() == (8.0, [3, "schedule"])
@@ -254,6 +311,11 @@ def test_a_failed_weekly_check_is_tried_again_the_same_day(monkeypatch, caplog) 
         assert triggers == ["schedule"] * 3 + ["retry"] * 3
         scheduler._job()
         assert waiting() == (1.0, [1, "schedule"]), "“没有新论文”的通知没发出去，也要再试"
+        running.remove_job("retry-bis-check")
+
+        results[:] = [pipeline.RunResult(status="busy")]
+        scheduler._job()
+        assert waiting() == (1.0, [1, "schedule"]), "手动检查正占着，也要再来一次：那次可能是不发信的"
         running.remove_job("retry-bis-check")
 
         monkeypatch.setattr(config, "EMAIL_ENABLED", False)

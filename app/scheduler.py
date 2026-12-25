@@ -32,6 +32,8 @@ _scheduler: BackgroundScheduler | None = None
 
 # 自动检查没成功（BIS 打不开、邮件没发出去）时，隔几小时再试。不试的话就要等到下一周
 _RETRY_AFTER_HOURS = (1, 3, 8)
+# 隔多少秒看一次钟，见 _look_at_the_clock
+_LOOK_EVERY = 300
 
 
 class _Weekly(CronTrigger):
@@ -167,12 +169,21 @@ def catch_up() -> None:
     _job(trigger="startup-catchup")
 
 
+def _look_at_the_clock(scheduler: BackgroundScheduler) -> None:
+    """调度器一觉睡到下次检查，而电脑休眠的那几小时不算在里面：醒来之后它还要把剩下的睡完，才发现已经错过了。"""
+    while scheduler.running:
+        time.sleep(_LOOK_EVERY)
+        scheduler.wakeup()
+
+
 def start(on_startup: Callable[[], Any] | None = None) -> BackgroundScheduler:
     global _scheduler
     if _scheduler and _scheduler.running:
         return _scheduler
 
-    scheduler = BackgroundScheduler(timezone=config.TIMEZONE)
+    # 必须是 UTC：APScheduler 拿两个当地时间相减来算还要等多久，不管中间有没有换夏令时。
+    # 春天那周的检查会晚一小时，秋天重复的那一小时里又会算出「现在就该跑」而空转
+    scheduler = BackgroundScheduler(timezone=timezone.utc)
 
     if config.EXTERNAL_MAILER:
         # 由 GitHub Actions 驱动，进程内不再自己定时跑，避免两个调度器抢同一批论文
@@ -194,6 +205,7 @@ def start(on_startup: Callable[[], Any] | None = None) -> BackgroundScheduler:
     )
     scheduler.start()
     _scheduler = scheduler
+    threading.Thread(target=_look_at_the_clock, args=[scheduler], daemon=True, name="clock").start()
     log.info(
         _("Scheduler started: %s %02d:%02d (%s)"),
         config.CRON_DAY_OF_WEEK, config.CRON_HOUR, config.CRON_MINUTE, config.TIMEZONE,
