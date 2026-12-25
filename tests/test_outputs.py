@@ -89,7 +89,10 @@ def test_an_abstract_that_comes_later_updates_the_entry(site) -> None:
     assert updated("1366") == updated("1300") == "2026-12-21T09:00:00Z", "再读一遍不算新消息"
     with db.session() as conn:
         conn.execute("UPDATE papers SET detail_at = '2026-12-20T08:05:00+00:00'")
-    assert updated("1300") == "2025-01-15T00:00:00Z", "和基线同一天补上的摘要不算新消息"
+    assert updated("1300") == "2025-01-15T00:00:00Z", "建基线时顺带补上的摘要不算新消息"
+    with db.session() as conn:
+        conn.execute("UPDATE papers SET first_seen_at = '2026-12-20T23:58:00+00:00', detail_at = '2026-12-21T00:03:00+00:00'")
+    assert (updated("1366"), updated("1300")) == ("2026-12-21T00:03:00Z", "2025-01-15T00:00:00Z"), "半夜建的基线，前后也是同一次检查"
 
 
 def test_papers_without_a_score_are_not_called_unimportant(site, lang) -> None:

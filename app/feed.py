@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta
 from typing import Any, Sequence
 
 from . import config, i18n, render, scoring
@@ -32,10 +33,11 @@ def _updated(paper: dict[str, Any]) -> str:
     """When the paper turned up here, or its abstract if that came later.
 
     Papers from before the first check keep their publication date. Otherwise a new
-    subscriber would see all of them as news of the day the monitor was installed.
+    subscriber would see all of them as news of the day the monitor was installed. That
+    check also fetches the newest abstracts, which takes some minutes, also past midnight.
     """
     seen, abstract = (str(paper.get(name) or "")[:19] for name in ("first_seen_at", "detail_at"))
-    if paper.get("is_baseline") and abstract[:10] in ("", seen[:10]):
+    if paper.get("is_baseline") and (not abstract or datetime.fromisoformat(abstract) - datetime.fromisoformat(seen) < timedelta(hours=12)):
         return _published(paper) or f"{seen}Z"
     return f"{max(seen, abstract)}Z"
 
