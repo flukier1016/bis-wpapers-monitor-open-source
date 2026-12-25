@@ -49,28 +49,29 @@
          aria-label="{{ _("Search papers") }}">
   <input type="text" name="jel" value="{{ filters.jel }}" placeholder="{{ _("JEL, e.g. E52") }}"
          aria-label="{{ _("Filter by JEL classification") }}" class="search-jel">
-  <button type="submit">{{ _("Search") }}</button>
   <div class="search-more">
     <select name="year" aria-label="{{ _("Publication year") }}">
       <option value="">{{ _("Any year") }}</option>
-      {% for name, count in options.years %}
+      {% for name, count in facets.years.items() %}
       <option value="{{ name }}"{{ " selected" if name == filters.year }}>{{ name }} ({{ count }})</option>
       {% endfor %}
     </select>
     <select name="tier" aria-label="{{ _("Priority") }}">
       <option value="">{{ _("Any priority") }}</option>
-      {% for name in ("high", "medium", "low") %}
-      <option value="{{ name }}"{{ " selected" if name == filters.tier }}>{{ _("{level} priority").format(level=tier_label(name)) }}</option>
+      {% for name, count in facets.tiers.items() %}
+      <option value="{{ name }}"{{ " selected" if name == filters.tier }}>{{ _("{level} priority").format(level=tier_label(name)) }} ({{ count }})</option>
       {% endfor %}
     </select>
-    {% if options.topics or filters.topic %}
+    {% if facets.topics %}
     <select name="topic" aria-label="{{ _("BIS topic") }}">
       <option value="">{{ _("Any BIS topic") }}</option>
-      {% for name, count in options.topics %}
+      {% for name, count in facets.topics.items() %}
       <option value="{{ name }}"{{ " selected" if name | lower == filters.topic | lower }}>{{ name }} ({{ count }})</option>
       {% endfor %}
     </select>
     {% endif %}
+    {# 放在所有条件之后：只用键盘的人选完最后一项，下一站就是它，而不是「清除」 #}
+    <button type="submit">{{ _("Search") }}</button>
     {% if filters.active %}<a class="btn btn-ghost" href="{{ clear }}">{{ _("Clear") }}</a>{% endif %}
   </div>
   {# 换搜索词时保留当前的视图和排序 #}
@@ -79,11 +80,12 @@
 </form>
 
 {# 一千多篇里绝大多数只有标题、没有摘要，翻页几乎必然落进空表。
-   给出三个带数量的入口，让人知道点进去有没有内容。 #}
+   给出三个带数量的入口，让人知道点进去有没有内容；数量按当前的其他条件算。 #}
 <nav class="btn-row" style="margin-bottom:var(--s-3)" aria-label="{{ _("Filters") }}">
-  <a class="btn {{ 'btn-ghost' if filters.view }}" href="{{ filters.link(view='') }}">{{ _("All") }} {{ facets.total }}</a>
-  <a class="btn {{ 'btn-ghost' if filters.view != 'zh' }}" href="{{ filters.link(view='zh') }}">{{ _("Chinese notes") }} {{ facets.zh }}</a>
-  <a class="btn {{ 'btn-ghost' if filters.view != 'scored' }}" href="{{ filters.link(view='scored') }}">{{ _("Abstract available") }} {{ facets.scored }}</a>
+  {% for name, label, count in (("", _("All"), facets.views.total), ("zh", _("Chinese notes"), facets.views.zh),
+                                ("scored", _("Abstract available"), facets.views.scored)) %}
+  <a class="btn {{ 'btn-ghost' if filters.view != name }}" href="{{ filters.link(view=name) }}"{{ " aria-current=true" if filters.view == name }}>{{ label }} {{ count }}</a>
+  {% endfor %}
   <a class="btn btn-ghost" href="{{ filters.link(sort='date' if filters.sort == 'relevance' else 'relevance') }}">
     {{ _("Sort: {order}").format(order=_("Relevance") if filters.sort == 'relevance' else _("Publication date")) }} ⇅
   </a>
@@ -95,7 +97,7 @@
   · {{ _("Page {page} of {pages}").format(page=page, pages=pages) }}
   · <a href="{{ filters.link("/feed.atom", sort="") }}">
       {{- _("Subscribe to these results") if filters.active else _("Subscribe") }} (RSS)</a>
-  {%- if filters.q %} · {{ _("Every word has to appear; put a phrase in quotes") }}{% endif %}
+  {%- if filters.q %} · {{ _("Every word has to appear; quotes find the exact words") }}{% endif %}
 </p>
 
 <div class="tbl-wrap">

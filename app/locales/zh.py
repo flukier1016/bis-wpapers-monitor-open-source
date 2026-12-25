@@ -106,7 +106,7 @@ CATALOG: dict[str, str] = {
     "Web page": "网页",
     "Plain text": "纯文本",
     "Available formats: {formats}": "可用格式：{formats}",
-    "Every word has to appear; put a phrase in quotes": "每个词都要出现；要整句匹配就加引号",
+    "Every word has to appear; quotes find the exact words": "每个词都要出现；加引号就只找原词原句",
     "Publication year": "发布年份",
     "Any year": "全部年份",
     "Any priority": "全部优先级",

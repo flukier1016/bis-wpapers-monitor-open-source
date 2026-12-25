@@ -13,11 +13,12 @@ import json
 import logging
 import sqlite3
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
-from . import config, search
+from . import config, ranking, search
 from .bis import PaperDetail, PaperStub
 from .i18n import _
 from .search import Filters
@@ -487,33 +488,43 @@ def count_papers(conn: sqlite3.Connection, filters: Filters = Filters()) -> int:
     return int(conn.execute(f"SELECT COUNT(*) AS n FROM papers WHERE 1=1{where}", args).fetchone()["n"])
 
 
-def filter_options(conn: sqlite3.Connection) -> dict[str, list[tuple[str, int]]]:
-    """筛选框里的年份和主题，各带篇数。"""
-    years = conn.execute(
-        "SELECT substr(pub_date, 1, 4) AS name, COUNT(*) AS n FROM papers"
-        " WHERE pub_date GLOB '[0-9][0-9][0-9][0-9]*' GROUP BY 1 ORDER BY 1 DESC"
-    )
-    topics = conn.execute(
-        "SELECT t.value AS name, COUNT(*) AS n FROM papers,"
-        " json_each(CASE WHEN json_valid(papers.topics) THEN papers.topics ELSE '[]' END) t"
-        " GROUP BY 1 ORDER BY 1 COLLATE NOCASE"
-    )
-    return {name: [(row["name"], row["n"]) for row in rows] for name, rows in (("years", years), ("topics", topics))}
+def facets(conn: sqlite3.Connection, filters: Filters = Filters()) -> dict[str, dict[str, int]]:
+    """筛选框和按钮上的篇数：其余条件不变、只换这一项，会看到几篇。
 
+    全库的篇数在这里会误导人：在 2005 年的结果里，「有摘要 300」点进去是空的。
+    """
+    def counted(key: str, names: str, source: str = "", only: str = "", order: str = "1") -> dict[str, int]:
+        where, args = replace(filters, **{key: ""}).where()
+        rows = conn.execute(
+            f"SELECT {names} AS name, COUNT(*) AS n FROM papers{source} WHERE 1=1{only}{where} GROUP BY 1 ORDER BY {order}", args
+        )
+        found = {row["name"]: row["n"] for row in rows}
+        chosen = getattr(filters, key)
+        if chosen and chosen.casefold() not in {name.casefold() for name in found}:
+            found[chosen] = 0                   # 选中的那一项即使没有结果也要留在框里
+        return found
 
-def facet_counts(conn: sqlite3.Connection) -> dict[str, int]:
-    """筛选条上的三个数字。1369 篇里只有极少数有摘要，
-    不给出数量的话用户不知道点进去会不会是空表。"""
-    row = conn.execute(
-        "SELECT COUNT(*) AS total,"
-        " SUM(detail_fetched) AS scored,"
-        " (SELECT COUNT(*) FROM summaries) AS zh"
-        " FROM papers"
+    rules = ranking.current()
+    where, args = replace(filters, view="").where()
+    views = conn.execute(
+        "SELECT COUNT(*) AS total, COALESCE(SUM(detail_fetched), 0) AS scored,"
+        " COALESCE(SUM(EXISTS (SELECT 1 FROM summaries s WHERE s.series = papers.series)), 0) AS zh"
+        f" FROM papers WHERE 1=1{where}", args
     ).fetchone()
     return {
-        "total": row["total"] or 0,
-        "scored": row["scored"] or 0,
-        "zh": row["zh"] or 0,
+        "years": counted("year", "substr(pub_date, 1, 4)", only=" AND pub_date GLOB '[0-9][0-9][0-9][0-9]*'", order="1 DESC"),
+        "topics": counted(
+            "topic", "t.value", order="1 COLLATE NOCASE",
+            source=", json_each(CASE WHEN json_valid(papers.topics) THEN papers.topics ELSE '[]' END) t",
+        ),
+        "tiers": {
+            "high": 0, "medium": 0, "low": 0,
+            **counted(
+                "tier", f"CASE WHEN relevance >= {rules.high} THEN 'high' WHEN relevance >= {rules.medium} THEN 'medium' ELSE 'low' END",
+                only=f" AND {search.SCORED}",
+            ),
+        },
+        "views": dict(views),
     }
 
 

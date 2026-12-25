@@ -22,7 +22,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from . import config, db, exporter, feed, i18n, mailer, pipeline, ranking, render, scheduler, scoring, site_defaults, summaries
+from . import (
+    config, db, exporter, feed, i18n, mailer, pipeline, ranking, render, scheduler, scoring, search, site_defaults, summaries,
+)
 from .i18n import _, _n
 from .search import Filters
 
@@ -292,6 +294,7 @@ _BIBTEX_MONTHS = {
 
 templates.env.globals.update(_=_, _n=_n, html_lang=i18n.html_lang, tier_label=scoring.tier_label)
 templates.env.filters["local_time"] = render.local_time
+templates.env.filters["jel_code"] = search.jel_code
 templates.env.filters["emphasis"] = _emphasis
 templates.env.filters["zh_text"] = _zh_text
 templates.env.filters["evidence_citation"] = _evidence_citation
@@ -518,8 +521,7 @@ def index(
             pages=max(1, math.ceil(total / PAGE_SIZE)),
             filters=filters,
             clear=Filters(sort=filters.sort).link(),
-            options=db.filter_options(conn),
-            facets=db.facet_counts(conn),
+            facets=db.facets(conn, filters),
             stats=db.stats(conn),
             last_run=db.last_run(conn),
             freshness=_freshness(conn),

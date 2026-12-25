@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import html
+import json
 import re
+from dataclasses import replace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -60,6 +62,65 @@ def test_typographic_variants_do_not_matter(conn) -> None:
     assert _found(conn, q="Forward\u2013looking") == ["7"]
 
 
+WORDS = [
+    # 查询，应该找到的文字，不该找到的文字
+    ("bank", ["Banks", "banking", "the bank’s"], ["bankruptcy", "embankment"]),
+    ("banks", ["bank", "banks"], ["bankrupt"]),
+    ("repo", ["repos", "repo-rate"], ["we report", "reported"]),
+    ("fund", ["funds", "funding"], ["fundamental"]),
+    ("crypto", ["cryptoassets"], ["encrypted"]),
+    ("policy", ["policies", "policymakers"], ["police"]),
+    ("currencies", ["currency"], ["current"]),
+    ("crisis", ["crises"], ["cristal"]), ("crises", ["crisis"], ["cries"]),
+    ("premium", ["premia", "premiums"], ["premier"]),
+    ("hedge", ["hedging", "hedged"], ["hedonic"]),
+    ("swap", ["swaps", "swapped"], ["swamp"]),
+    ("losses", ["loss"], ["lost"]), ("news", ["news"], ["new"]), ("cases", ["case"], ["castle"]),
+    ("AI", ["AI", "AI-based"], ["aim", "said", "ai"]), ("ai", ["AI"], ["aim"]),
+    ("US", ["the US economy", "U.S. banks", "US-China"], ["it allows us to", "focus"]), ("us", ["US", "us"], ["use"]),
+    ("U.S.", ["US"], ["us"]), ("SMEs", ["an SME"], ["smell"]), ("EMs", ["EM bonds"], ["them", "emerging"]),
+    ("US TREASURY MARKET", ["the US Treasury market"], ["the US market"]),
+    ("E5", ["E52", "E58 - Central Banks"], ["E4"]), ("19", ["19 countries"], ["1990"]), ("3.5", ["3.5 percent"], ["35", "3 or 5"]),
+    ("co-movement", ["comovement", "co-movement"], ["movement"]), ("cross-border", ["cross border flows"], ["cross the border"]),
+    ("R&D", ["R&D"], ["red"]), ("O'Neill", ["O’Neill"], ["Neill"]), ("China's", ["China"], ["Chinchilla"]), ("Li", ["Li, Wei"], ["policy"]),
+    ("*coin", ["stablecoins"], ["coincide"]), ("eur*", ["Eurosystem"], ["neuro"]), ("a**b", ["ab"], ["a b"]),
+    ('"interest rate"', ["interest rate", "interest-rate risk"], ["interest rates", "rate of interest"]),
+    ('"bank"', ["a bank."], ["banks"]), ('"Bordier, Angelo"', ["Cara Bordier, Angelo Ranaldo"], ["Angelo Bordier"]),
+    ("monetary/policy", ["monetary policy", "policy, monetary"], ["monetary"]), ("mone\u00adtary", ["monetary"], ["money"]),
+    ("拨备、信贷", ["信贷与拨备"], ["拨备"]), ("拨备", ["银行拨备政策"], ["准备"]), ("“货币政策”", ["货币政策传导"], ["货币 与 政策"]),
+    ("AI模型", ["用AI模型预测"], ["模型"]),
+]
+
+
+@pytest.mark.parametrize("query, found, missed", WORDS, ids=[row[0] for row in WORDS])
+def test_words_are_found_in_their_usual_forms(query, found, missed) -> None:
+    """按子串找时，AI 会找到 aim 和 said，repo 会找到 report。"""
+    assert [text for text in found if not search._matches(query, "1", text)] == []
+    assert [text for text in missed if search._matches(query, "1", text)] == []
+
+
+def test_the_usual_ways_to_write_a_paper_number() -> None:
+    for query in ("1404", "No 1404", "no.1404", "#1404", "WP1404", "WP-1404", "WP No. 1404", "BIS WP 1404", "work1404", "Working Paper 1404",
+                  "BIS Working Paper 1404", "BIS Working Papers No 1404", "BIS Working Papers, No 1404", "number 1404",
+                  "https://www.bis.org/publ/work1404.htm", "https://www.bis.org/publications/working-paper-1404-the-term-structure"):
+        assert search._matches(query, "1404", "x"), query
+        assert not search._matches(query, "140", "x"), query
+    assert not search._matches("crisis 2008", "2008", "x") and not search._matches("work 2008", "2008", "x")
+
+
+def test_all_that_the_notes_show_can_be_found_but_not_the_names_of_their_fields(conn) -> None:
+    summaries.upsert(conn, {
+        "series": "1404", "title_zh": "美元融资的期限结构", "method_and_data": "用 Bloomberg 数据做双重差分", "contribution": "首次分解期限溢价",
+        "core_findings": ["溢价随波动上升"], "key_evidence": [{"anchor": "表 3", "number": "0.35", "detail": "系数显著", "coef": 0.35, "column": "第 4 列"}],
+        "thesis": {"theme": "融资", "data_sources": "国泰安", "related_series": ["1403"], "research_gaps": ["回购市场"]},
+    })
+    for query in ("bloomberg", "双重差分", "分解期限溢价", "溢价随波动", "表 3", "系数显著", "国泰安", "回购市场"):
+        assert _found(conn, q=query) == ["1404"], query
+    for query in ("anchor", "coef", "related_series", "theme", '["', "detail", "第 4 列"):
+        assert _found(conn, q=query) == [], query
+    assert _found(conn, q="1403") == ["1403"], "相关论文的刊号不算"
+
+
 @pytest.mark.parametrize("jel, expected", [
     ("E52", ["1310"]), ("e5", ["1310"]), ("E", ["1404", "1310"]), ("e43 f31", ["1404"]), ("E43, E52", []),
     ("G21 - Banks; Mortgages", ["1403"]), ("mortgages", ["1403"]), ("5", ["1310"]), ("F3 ", ["1404"]), ("100%", []), ("%", []), ("_", []),
@@ -77,9 +138,28 @@ def test_other_filters_combine(conn) -> None:
     assert _found(conn, sort="relevance", view="scored") == ["1404", "1403", "1310"]
     conn.execute("UPDATE papers SET topics = 'broken' WHERE series = '42'")
     assert _found(conn, topic="Banking") == ["1403"]
-    options = db.filter_options(conn)
-    assert options["years"] == [("2026", 2), ("2025", 1), ("1997", 1)]
-    assert dict(options["topics"]) == {"Banking": 1, "Exchange rates": 1, "exchange rates": 1}
+    facets = db.facets(conn)
+    assert list(facets["years"].items()) == [("2026", 2), ("2025", 1), ("1997", 1)]
+    assert facets["topics"] == {"Banking": 1, "Exchange rates": 1, "exchange rates": 1}
+
+
+@pytest.mark.parametrize("filters", [
+    Filters(), Filters(q="dollar"), Filters(year="2026"), Filters(topic="exchange rates"), Filters(tier="high", q="dollar"),
+    Filters(view="scored", year="2025"), Filters(jel="E", year="1997"), Filters(year="1850", topic="Gone", view="zh"),
+])
+def test_the_number_next_to_a_choice_is_what_it_shows(conn, filters) -> None:
+    """数字要按当前的其他条件算，否则点进去和写的对不上。"""
+    summaries.upsert(conn, {"series": "1404", "title_zh": "x"})
+    facets = db.facets(conn, filters)
+    for name, count in facets["years"].items():
+        assert db.count_papers(conn, replace(filters, year=name)) == count
+    for name, count in facets["tiers"].items():
+        assert db.count_papers(conn, replace(filters, tier=name)) == count
+    for name, count in facets["topics"].items():
+        assert db.count_papers(conn, replace(filters, topic=name)) >= count, "主题不分大小写，同名的几种写法各算各的"
+    for view, name in (("", "total"), ("scored", "scored"), ("zh", "zh")):
+        assert db.count_papers(conn, replace(filters, view=view)) == facets["views"][name]
+    assert {filters.year, filters.topic} - {""} <= facets["years"].keys() | {name.lower() for name in facets["topics"]} | {"Gone"}
 
 
 def test_a_pasted_wall_of_letters_is_answered(conn) -> None:
@@ -120,6 +200,17 @@ def test_the_form_keeps_what_was_chosen(site, lang) -> None:
     assert "Debt & <credit>" not in body and '<a href="/paper/1366">' in body
 
 
+def test_the_search_button_comes_after_every_condition(site, lang) -> None:
+    """只用键盘的人选完最后一个下拉框，再按一次 Tab 应该到「搜索」，不是「清除」或别的列表。"""
+    body = site.get("/", params={"year": "2026", "view": "scored"}).text
+    form = re.search(r'<form class="search".*?</form>', body, re.S).group()
+    order = re.findall(r'<(?:input type="(?:search|text)" name="(\w+)"|select name="(\w+)"|(button) |a (class))', form)
+    assert ["".join(found) for found in order] == ["q", "jel", "year", "tier", "topic", "button", "class"]
+    current = re.findall(r'<a class="btn[^>]*aria-current=true>([^<]+)</a>', body)
+    assert current == [lang("Abstract available 1", "已抓摘要 1")]
+    assert lang("All 2", "全部 2") in body and "1369" in site.get("/", params={"year": "2026"}).text
+
+
 def test_the_api_takes_the_same_filters(site) -> None:
     def series(**params):
         answer = site.get("/api/papers.json", params=params).json()
@@ -141,3 +232,14 @@ def test_tags_on_the_paper_page_lead_to_similar_papers(client) -> None:  # noqa:
     assert len(tags) == 2
     for link in tags:
         assert '<a href="/paper/1366">' in client.get(html.unescape(link)).text
+
+
+def test_a_very_long_jel_label_still_works_as_a_link(client) -> None:  # noqa: F811
+    label = "C32 - Time-Series Models; Dynamic Quantile Regressions; Dynamic Treatment Effect Models; Diffusion Processes; State Space Models"
+    with db.session() as store:
+        store.execute("UPDATE papers SET jel_codes = ? WHERE series = '1366'", (json.dumps([label]),))
+    page = client.get("/paper/1366").text
+    assert f">{label}</a>" in page
+    link = html.unescape(re.search(r'<a class="tag" href="([^"]+)">', page).group(1))
+    assert link == "/?jel=C32" and '<a href="/paper/1366">' in client.get(link).text
+    assert search.jel_code("Mortgages") == "Mortgages"

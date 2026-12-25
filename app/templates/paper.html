@@ -72,7 +72,7 @@
 
   {% if paper.jel_codes or paper.keywords or paper.topics %}
   <div class="tags">
-    {% for c in paper.jel_codes %}<a class="tag" href="/?jel={{ c | urlencode }}">{{ c }}</a>{% endfor %}
+    {% for c in paper.jel_codes %}<a class="tag" href="/?jel={{ c | jel_code | urlencode }}">{{ c }}</a>{% endfor %}
     {% for t in paper.topics %}<a class="tag" href="/?topic={{ t | urlencode }}">{{ t }}</a>{% endfor %}
     {% for k in paper.keywords %}<span class="tag">{{ k }}</span>{% endfor %}
   </div>
