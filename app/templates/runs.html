@@ -45,9 +45,9 @@
     <tr>
       <td data-label="#" class="num">{{ r.id }}</td>
       <td data-label="{{ _("Started ({zone})").format(zone=timezone) }}" class="num">{{ r.started_at | local_time }}</td>
-      <td data-label="{{ _("Trigger") }}" class="muted">{{ r.trigger }}</td>
+      <td data-label="{{ _("Trigger") }}" class="muted">{{ r.trigger | run_word }}</td>
       <td data-label="{{ _("Status") }}">
-        <b class="{{ 'ok' if r.status == 'ok' else 'bad' }}">{{ r.status }}</b>
+        <b class="{{ {'ok': 'ok', 'running': 'muted'}.get(r.status, 'bad') }}">{{ r.status | run_word }}</b>
       </td>
       <td data-label="{{ _("Listed") }}" class="num">{{ r.listed_count }}</td>
       <td data-label="{{ _("New") }}" class="num"><b>{{ r.new_count }}</b></td>

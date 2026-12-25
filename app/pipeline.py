@@ -24,14 +24,13 @@
 """
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 import traceback
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any, Callable, Sequence
 
 from . import config, db, exporter, identity, mailer, ranking, scoring, search
 from .bis import BisClient, PaperDetail, PaperStub

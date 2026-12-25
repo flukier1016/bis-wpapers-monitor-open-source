@@ -301,7 +301,18 @@ _BIBTEX_MONTHS = {
     "7": "jul", "8": "aug", "9": "sep", "10": "oct", "11": "nov", "12": "dec",
 }
 
+def _run_word(value: str) -> str:
+    """运行记录里存的是固定的英文词，给人看时换成界面语言。"""
+    words = {
+        "ok": _("ok", "run"), "error": _("error", "run"), "interrupted": _("interrupted", "run"), "running": _("running", "run"),
+        "schedule": _("schedule", "run"), "retry": _("retry", "run"), "manual": _("manual", "run"),
+        "startup-baseline": _("startup-baseline", "run"), "startup-catchup": _("startup-catchup", "run"),
+    }
+    return words.get(value, value)
+
+
 templates.env.globals.update(_=_, _n=_n, html_lang=i18n.html_lang, tier_label=scoring.tier_label)
+templates.env.filters["run_word"] = _run_word
 templates.env.filters["local_time"] = render.local_time
 templates.env.filters["jel_code"] = search.jel_code
 templates.env.filters["emphasis"] = _emphasis
@@ -569,8 +580,10 @@ def index(
     page: int = Query(1, ge=1, le=500),
     conn=Depends(get_conn),
 ) -> Response:
-    rows = db.list_papers(conn, filters, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE)
     total = db.count_papers(conn, filters)
+    pages = max(1, math.ceil(total / PAGE_SIZE))
+    page = min(page, pages)             # 旧链接里的页码可能已经超出：给最后一页，别说「没有论文」
+    rows = db.list_papers(conn, filters, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE)
     papers = [db.row_to_dict(r) for r in rows]
     with_zh = summaries.series_with_summary(conn)
     for paper in papers:
@@ -586,7 +599,7 @@ def index(
             zh_count=len(with_zh),
             total=total,
             page=page,
-            pages=max(1, math.ceil(total / PAGE_SIZE)),
+            pages=pages,
             filters=filters,
             clear=Filters(sort=filters.sort).link(),
             facets=db.facets(conn, filters),

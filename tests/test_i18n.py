@@ -173,7 +173,7 @@ def test_chinese_pages_have_no_english_leftovers(zh_client, path: str) -> None:
     """中文界面里不该剩下英文句子。论文标题、专有名词和代码除外。"""
     body = zh_client.get(path).text
     assert '<html lang="zh-CN">' in body
-    content = (r'<p class="clamp takeaway">.*?</p>|<p class="sum-meta">.*?</p>|<div class="sum-title">.*?</div>'
+    content = (r'<p class="clamp takeaway"[^>]*>.*?</p>|<p class="sum-meta">.*?</p>|<div class="sum-title">.*?</div>'
                r"|<script.*?</script>|<style.*?</style>|<code>.*?</code>")
     text = re.sub(content, " ", body, flags=re.S)
     attributes = " ".join(re.findall(r'(?:title|placeholder|aria-label|data-label|data-confirm)="([^"]*)"', text))

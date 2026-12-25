@@ -12,7 +12,7 @@
 
   <nav class="btn-row" style="margin:var(--s-4) 0" aria-label="{{ _("Jump to theme") }}">
     {% for theme, items in by_theme.items() %}
-    <a class="btn btn-ghost" href="#theme-{{ loop.index }}">{{ theme }}{{ _(" ({note})").format(note=items | length) }}</a>
+    <a class="btn btn-ghost" href="#theme-{{ loop.index }}"><span lang="zh-CN">{{ theme }}</span>{{ _(" ({note})").format(note=items | length) }}</a>
     {% endfor %}
   </nav>
 
@@ -37,7 +37,7 @@
 {% for theme, items in by_theme.items() %}
 <div class="card" id="theme-{{ loop.index }}">
   <div class="card-head">
-    <h2 style="margin:0">{{ theme }}</h2>
+    <h2 style="margin:0" lang="zh-CN">{{ theme }}</h2>
     <span class="muted">{{ _n("{count} paper", "{count} papers", items | length) }}</span>
   </div>
 
@@ -45,7 +45,7 @@
   {% set notes_url = '/paper/' ~ it.series if it.paper else '/thesis/' ~ it.series ~ '.md' %}
   <article class="sum-item">
     <div class="sum-title">
-      <a href="{{ notes_url }}">No {{ it.series }}　{{ it.title_zh }}</a>
+      <a href="{{ notes_url }}">No {{ it.series }}　<span lang="zh-CN">{{ it.title_zh }}</span></a>
       {% if not it.review_ok %}
       <span class="badge t-medium">{{ it.review_label }}</span>
       {% endif %}
@@ -53,12 +53,12 @@
 
     {% if not it.review_ok %}
     {# 能不能引用全看这一条，不能只放在 title 属性里：手机上没有 hover #}
-    <p class="note note-warn" style="margin:var(--s-2) 0">{{ it.review_note }}{{ _(". ") }}{{ _("Verify against the original paper before use.") }}</p>
+    <p class="note note-warn" style="margin:var(--s-2) 0"><span lang="zh-CN">{{ it.review_note }}</span>{{ _(". ") }}{{ _("Verify against the original paper before use.") }}</p>
     {% endif %}
 
     {% if it.paper %}
     <p class="sum-meta">
-      {{ it.paper.title }}<br>
+      <span lang="en">{{ it.paper.title }}</span><br>
       {{ it.paper.authors | join(', ') }} · {{ it.paper.pub_date }}
       {%- if it.paper.pdf_pages %} · {{ _n("{count} page", "{count} pages", it.paper.pdf_pages) }}{% endif %}
     </p>
@@ -67,7 +67,7 @@
     {# 索引页不该比文章还长（takeaway 中位数 637 字，13 篇全展开就没法扫了），
        所以截断显示。原先把 .clamp 套在 <details> 里，折叠时是 0 行而不是 2 行，
        整个索引页看不到任何摘要；展开控件也是多余的，下面就有读全文的链接。 #}
-    <p class="clamp takeaway">{{ it.key_takeaway | emphasis }}</p>
+    <p class="clamp takeaway" lang="zh-CN">{{ it.key_takeaway | emphasis }}</p>
 
     <p class="muted" style="margin:var(--s-2) 0 0">
       <a href="{{ notes_url }}">{{ _("Read notes") }}</a>

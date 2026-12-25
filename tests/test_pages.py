@@ -12,13 +12,14 @@ import shutil
 import subprocess
 import threading
 import unicodedata
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db, summaries
+from app import config, db, i18n, main, summaries
 
 REAL_FILES = sorted(
     (Path(__file__).resolve().parent.parent / "summaries").glob("work*.json")
@@ -865,3 +866,86 @@ def test_run_history_shows_only_what_applies(client, monkeypatch, lang) -> None:
     body = client.get("/runs").text
     assert f"{schedule} <b>" not in body, "进程内的定时器关着，不该显示它的时间"
     assert lang("Set by GitHub Actions", "由 GitHub Actions 安排") in body
+
+
+def _outside(body: str, code: str) -> str:
+    """The visible text that is not inside an element with this lang attribute."""
+    class Reader(HTMLParser):
+        open: list[tuple[str, bool]] = []
+        text = ""
+
+        def handle_starttag(self, tag, attrs) -> None:
+            if tag not in ("br", "img", "input", "meta", "link", "hr"):
+                inside = bool(self.open) and self.open[-1][1]
+                self.open = [*self.open, (tag, inside or tag in ("script", "style", "title") or (dict(attrs).get("lang") == code and tag != "html"))]
+
+        def handle_endtag(self, tag) -> None:
+            while self.open and self.open[-1][0] != tag:
+                self.open = self.open[:-1]
+            self.open = self.open[:-1]
+
+        def handle_data(self, data) -> None:
+            if not (self.open and self.open[-1][1]):
+                self.text += data
+
+    reader = Reader()
+    reader.feed(body)
+    return reader.text
+
+
+@pytest.mark.parametrize("path", ["/", "/paper/1366", "/thesis"])
+def test_each_text_names_its_language(client, monkeypatch, path) -> None:
+    """读屏软件按 lang 选嗓音：中文笔记标成英文，念出来是一串乱码。"""
+    monkeypatch.setattr(i18n, "LANG", "en")
+    # 除外的是英文句子里的主题名，和测试数据里的打分说明
+    left = _outside(re.sub('<span class="dir">.*?</span>', "", client.get(path).text), "zh-CN")
+    assert re.findall("[\u4e00-\u9fff]{2,}", re.sub("命中|主题词", "", left)) == []
+    monkeypatch.setattr(i18n, "LANG", "zh")
+    left = _outside(client.get(path).text, "en")
+    assert not [text for text in ("Assessing the effects", "Focus text", "Abstract text") if text in left]
+
+
+def test_an_old_link_to_a_page_that_is_gone_shows_the_last_page(client, monkeypatch) -> None:
+    monkeypatch.setattr(main, "PAGE_SIZE", 2)
+    with db.session(config.DB_PATH) as conn:
+        for number in ("1400", "1401"):
+            db.insert_stub(conn, PaperStub(f"/publ/work{number}", number, "Credit cycles"), baseline=True)
+    body = client.get("/?page=9").text
+    assert _papers_listed(body) == _papers_listed(client.get("/?page=2").text) and len(_papers_listed(body)) == 1
+    assert "2 / 2" in body and "9 / 2" not in body
+    found = client.get("/?q=credit&page=9").text
+    assert len(_papers_listed(found)) == 1 and "No matching papers" not in found
+
+
+def test_filters_say_how_many_papers_they_can_know(client) -> None:
+    """JEL、主题、优先级要读过论文页才有。首次部署只读最新 60 篇，按 E5 筛选只有几篇，会让人以为 BIS 就写了这些。"""
+    note = "known only for papers whose page was read"
+    assert note not in client.get("/?jel=G2").text, "全都读过了，不必说"
+    with db.session(config.DB_PATH) as conn:
+        db.insert_stub(conn, PaperStub("/publ/work7", "7", "Credit cycles"), baseline=True)
+    for query in ("jel=G2", "tier=low", "topic=Banking"):
+        assert f"{note}: 1 of 2." in client.get(f"/?{query}").text, query
+    assert note not in client.get("/?q=credit").text and note not in client.get("/").text
+
+
+@pytest.mark.parametrize("status, style", [("ok", "ok"), ("running", "muted"), ("error", "bad"), ("interrupted", "bad")])
+def test_the_state_of_a_check_is_shown_in_the_language_of_the_page(client, lang, status, style) -> None:
+    with db.session(config.DB_PATH) as conn:
+        conn.execute("INSERT INTO runs (trigger, started_at, status) VALUES ('startup-catchup', '2026-12-21T01:00:00+00:00', ?)", (status,))
+    word = {"ok": "成功", "running": "进行中", "error": "失败", "interrupted": "被中断"}[status]
+    body = client.get("/runs").text
+    assert f'<b class="{style}">{lang(status, word)}</b>' in body and lang("startup-catchup", "启动后补查") in body
+
+
+def test_the_way_back_leads_to_the_list_one_came_from(client) -> None:
+    """用无头浏览器验证过行为；这里只防整段脚本被误删。"""
+    body = client.get("/paper/1366").text
+    assert re.search(r'<a href="/" data-back>', body) and "querySelectorAll('a[data-back]')" in body and "sessionStorage.setItem('papers'" in body
+
+
+def test_dark_colors_are_not_printed() -> None:
+    """勾了“背景图形”再打印时，深色主题会印成黑底黑字。"""
+    css = (Path(main.__file__).parent / "static/style.css").read_text(encoding="utf-8")
+    for match in re.finditer(r'prefers-color-scheme: dark|data-theme="dark"', css):
+        before = css[:match.start()]
+        assert "@media screen" in before[before.rfind("\n@media"):], css[match.start() - 60:match.end()]

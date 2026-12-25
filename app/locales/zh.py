@@ -428,6 +428,8 @@ CATALOG: dict[str, str] = {
     " ({count} refused)": "，另有 {count} 位被拒收",
     "The mail server refused some recipients: %s": "邮件服务器拒收了几位收件人：%s",
     "none": "无",
+    "JEL codes, BIS topics and priorities are known only for papers whose page was read: {known} of {total}.":
+        "JEL 代码、BIS 主题和优先级只有读过论文页的才有：{total} 篇里的 {known} 篇。",
     "MAIL_FROM needs an address, because SMTP_USER is not one": "SMTP_USER 不是邮箱地址，MAIL_FROM 里要写一个",
     "MAIL_TO takes one address after another, separated by commas. This is not one address: {entry}": "MAIL_TO 里的地址要用逗号隔开，这一段不是一个地址：{entry}",
     "The mail server took the email but did not confirm it: %s": "邮件服务器收下了整封信，但没有确认：%s",
@@ -441,6 +443,15 @@ CATALOG: dict[str, str] = {
     "The listing has only {count} papers, far fewer than the {previous} seen before (minimum {ratio}). BIS probably returned a partial listing, so nothing was stored.":
         "列表只返回 {count} 篇，明显少于历史最高的 {previous} 篇（阈值 {ratio}），判定为残缺响应，已中止",
     "The process was stopped during the check": "进程在运行期间被终止",
+    "ok|run": "成功",
+    "error|run": "失败",
+    "interrupted|run": "被中断",
+    "running|run": "进行中",
+    "schedule|run": "定时",
+    "retry|run": "重试",
+    "manual|run": "手动",
+    "startup-baseline|run": "首次启动",
+    "startup-catchup|run": "启动后补查",
     "The external mailer did not confirm; treated as not delivered and retried at the next check":
         "外部代发未回调确认，判为未送达，下次运行会重试",
 

@@ -12,7 +12,7 @@
     {% for label, provenance, text in sections %}
         <div class="sec-head"><h3>{{ label }}</h3></div>
         <p class="prov">{{ provenance }}</p>
-        <p>{{ text }}</p>
+        <p lang="en">{{ text }}</p>
     {% endfor %}
   </div>
 </div>
@@ -29,7 +29,7 @@
   <p class="muted" style="margin-bottom:var(--s-1)">
     BIS Working Papers No {{ paper.series }} · {{ paper.pub_date }}
   </p>
-  <h1>{{ paper.title }}</h1>
+  <h1 lang="en">{{ paper.title }}</h1>
   <p class="muted">{{ paper.authors | join(', ') if paper.authors else _("Authors not yet available") }}</p>
 
   <div class="btn-row" style="margin:var(--s-4) 0 0">
@@ -107,8 +107,8 @@
         <button class="icon-btn" data-copy="#zh-body" data-copy-label="{{ _("Full summary") }}">{{ _("Copy full summary") }}</button>
       </div>
       <p class="muted" style="margin-bottom:var(--s-3)">
-        {% if zh.title_zh %}{{ zh.title_zh }}<br>{% endif %}
-        {{ _("Based on a reading of the full PDF") }} · {{ zh.generated_by }} · {{ zh.generated_at }}<br>
+        {% if zh.title_zh %}<span lang="zh-CN">{{ zh.title_zh }}</span><br>{% endif %}
+        {{ _("Based on a reading of the full PDF") }} · <span lang="zh-CN">{{ zh.generated_by }}</span> · {{ zh.generated_at }}<br>
         {{ _("Unofficial notes, not a BIS translation; BIS does not guarantee their accuracy or completeness.") }}
         {% if paper.abstract_url %}<a href="{{ paper.abstract_url }}" target="_blank" rel="noopener">{{ _("Original paper") }} ↗</a>{% endif %}
       </p>
@@ -119,7 +119,7 @@
       </div>
       {% else %}
       <div class="note note-warn">
-        <b>⚠️ {{ zh.review_label }}</b>{{ _(": ") }}{{ zh.review_note }}{{ _(". ") }}{{ _("Verify against the original paper before use.") }}
+        <b>⚠️ {{ zh.review_label }}</b>{{ _(": ") }}<span lang="zh-CN">{{ zh.review_note }}</span>{{ _(". ") }}{{ _("Verify against the original paper before use.") }}
         {% if paper.pdf_url or paper.abstract_url %}<a href="{{ paper.pdf_url or paper.abstract_url }}" target="_blank" rel="noopener">{{ _("Original paper") }} ↗</a>{% endif %}
       </div>
       {% endif %}
@@ -129,7 +129,7 @@
         <div class="note note-warn">
           <b>{{ _("Check these points before citing") }}</b>
           <ul style="margin:var(--s-2) 0 0;padding-left:var(--s-5)">
-            {% for c in zh.review.caveats %}<li>{{ c | zh_text(zh, paper.pdf_url) }}</li>{% endfor %}
+            {% for c in zh.review.caveats %}<li lang="zh-CN">{{ c | zh_text(zh, paper.pdf_url) }}</li>{% endfor %}
           </ul>
         </div>
       </section>
@@ -144,7 +144,7 @@
           </div>
         </div>
         <div class="citation">
-          <p id="citation-text">{{ zh.citation }}</p>
+          <p id="citation-text" lang="en">{{ zh.citation }}</p>
           <button class="icon-btn" data-copy="#citation-text" data-copy-label="{{ _("Citation") }}">{{ _("Copy") }}</button>
         </div>
         {% if bibtex %}
@@ -154,7 +154,7 @@
           <div class="citation" style="margin-top:var(--s-2)">
             {# 必须是 pre：BibTeX 的 10 个换行在 <p> 里会被折叠成一坨，
                复制出来也是单行，粘进 .bib 文件虽仍可解析但完全没法读 #}
-            <pre id="bibtex-text" class="bibtex">{{ bibtex }}</pre>
+            <pre id="bibtex-text" class="bibtex" lang="en">{{ bibtex }}</pre>
             <button class="icon-btn" data-copy="#bibtex-text" data-copy-label="BibTeX">{{ _("Copy") }}</button>
           </div>
         </details>
@@ -177,16 +177,16 @@
           <div id="body-{{ key }}">
             {% if key == 'core_findings' %}
               <ol style="margin:0;padding-left:var(--s-5)">
-                {% for f in val %}<li style="margin-bottom:var(--s-2)">{{ f | zh_text(zh, paper.pdf_url) }}</li>{% endfor %}
+                {% for f in val %}<li style="margin-bottom:var(--s-2)" lang="zh-CN">{{ f | zh_text(zh, paper.pdf_url) }}</li>{% endfor %}
               </ol>
             {% elif key == 'key_evidence' %}
               {% for e in val %}
               <div class="evidence">
                 <div class="evidence-head">
-                  {% if e.anchor %}<span class="tag">{{ e.anchor }}</span>{% endif %}
+                  {% if e.anchor %}<span class="tag" lang="zh-CN">{{ e.anchor }}</span>{% endif %}
                   {# 徽标显示的必须与「复制括注」是同一个数，否则读者以为复制错了 #}
                   {% set badge = e | evidence_badge %}
-                  {% if badge %}<span class="evidence-num">{{ badge }}</span>{% endif %}
+                  {% if badge %}<span class="evidence-num" lang="zh-CN">{{ badge }}</span>{% endif %}
                   {% set cite = e | evidence_citation %}
                   {% if cite %}
                   <button class="evidence-cite" type="button"
@@ -196,11 +196,11 @@
                   </button>
                   {% endif %}
                 </div>
-                <p>{{ e.detail | zh_text(zh, paper.pdf_url) }}</p>
+                <p lang="zh-CN">{{ e.detail | zh_text(zh, paper.pdf_url) }}</p>
               </div>
               {% endfor %}
             {% else %}
-              <p>{{ val | zh_text(zh, paper.pdf_url) }}</p>
+              <p lang="zh-CN">{{ val | zh_text(zh, paper.pdf_url) }}</p>
             {% endif %}
           </div>
         </section>
@@ -215,7 +215,7 @@
             <button class="icon-btn" data-copy="#body-takeaway" data-copy-label="Key Takeaway">{{ _("Copy section") }}</button>
           </div>
         </div>
-        <div id="body-takeaway"><p>{{ zh.key_takeaway | zh_text(zh, paper.pdf_url) }}</p></div>
+        <div id="body-takeaway"><p lang="zh-CN">{{ zh.key_takeaway | zh_text(zh, paper.pdf_url) }}</p></div>
       </section>
       {% endif %}
       </div>
@@ -227,16 +227,16 @@
       <div class="prose">
         {% if zh.thesis.data_sources %}
           <div class="sec-head"><h3>{{ _("Data sources and availability") }}</h3></div>
-          <p>{{ zh.thesis.data_sources | zh_text(zh, paper.pdf_url) }}</p>
+          <p lang="zh-CN">{{ zh.thesis.data_sources | zh_text(zh, paper.pdf_url) }}</p>
         {% endif %}
         {% if zh.thesis.replicability %}
           <div class="sec-head"><h3>{{ _("Replication in China") }}</h3></div>
-          <p>{{ zh.thesis.replicability | zh_text(zh, paper.pdf_url) }}</p>
+          <p lang="zh-CN">{{ zh.thesis.replicability | zh_text(zh, paper.pdf_url) }}</p>
         {% endif %}
         {% if zh.thesis.research_gaps %}
           <div class="sec-head"><h3>{{ _("Research directions") }}</h3></div>
           <ul style="padding-left:var(--s-5)">
-            {% for g in zh.thesis.research_gaps %}<li style="margin-bottom:var(--s-2)">{{ g | zh_text(zh, paper.pdf_url) }}</li>{% endfor %}
+            {% for g in zh.thesis.research_gaps %}<li style="margin-bottom:var(--s-2)" lang="zh-CN">{{ g | zh_text(zh, paper.pdf_url) }}</li>{% endfor %}
           </ul>
         {% endif %}
         {% if zh.thesis.related_series %}
@@ -256,13 +256,13 @@
       {% if prev_doc %}
       <a href="/paper/{{ prev_doc.series }}">
         <span class="dir">{{ _("← Previous ({theme})").format(theme=prev_doc.theme) }}</span>
-        {{ prev_doc.title_zh }}
+        <span lang="zh-CN">{{ prev_doc.title_zh }}</span>
       </a>
       {% else %}<span></span>{% endif %}
       {% if next_doc %}
       <a class="next" href="/paper/{{ next_doc.series }}">
         <span class="dir">{{ _("Next ({theme}) →").format(theme=next_doc.theme) }}</span>
-        {{ next_doc.title_zh }}
+        <span lang="zh-CN">{{ next_doc.title_zh }}</span>
       </a>
       {% endif %}
     </nav>

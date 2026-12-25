@@ -54,7 +54,7 @@
 {% if last_run %}
 <p class="muted">
   {{ _("Last check {time} ({zone})").format(time=last_run.started_at | local_time, zone=timezone) }} ·
-  <b class="{{ 'ok' if last_run.status == 'ok' else 'bad' }}">{{ last_run.status }}</b> ·
+  <b class="{{ {'ok': 'ok', 'running': 'muted'}.get(last_run.status, 'bad') }}">{{ last_run.status | run_word }}</b> ·
   {{ _("Listed {count}").format(count=last_run.listed_count) }} · {{ _("New papers") }} <b>{{ last_run.new_count }}</b>
   {%- if last_run.is_baseline %} {{ _("(baseline, no digest sent)") }}{% endif %}
   · <a href="/runs">{{ _("Run history") }}</a>
@@ -96,6 +96,10 @@
   {% if filters.view %}<input type="hidden" name="view" value="{{ filters.view }}">{% endif %}
   {% if filters.sort != "date" %}<input type="hidden" name="sort" value="{{ filters.sort }}">{% endif %}
 </form>
+
+{% if (filters.jel or filters.topic or filters.tier) and stats.with_detail < stats.total %}
+<p class="muted">{{ _("JEL codes, BIS topics and priorities are known only for papers whose page was read: {known} of {total}.").format(known=stats.with_detail, total=stats.total) }}</p>
+{% endif %}
 
 {# 一千多篇里绝大多数只有标题、没有摘要，翻页几乎必然落进空表。
    给出三个带数量的入口，让人知道点进去有没有内容；数量按当前的其他条件算。 #}
@@ -144,7 +148,7 @@
       </td>
       <td data-label="{{ _("Number") }}" class="num">No {{ p.series }}</td>
       <td data-label="{{ _("Title") }}">
-        <a href="/paper/{{ p.series }}">{{ p.title }}</a>
+        <a href="/paper/{{ p.series }}"><span lang="en">{{ p.title }}</span></a>
         {% if p.has_zh %}<span class="badge badge-zh">{{ _("Chinese notes") }}</span>{% endif %}
         {# 排序理由默认收起：56 字挂在每行下面会让一屏只剩四五篇 #}
         {% if p.relevance_why %}

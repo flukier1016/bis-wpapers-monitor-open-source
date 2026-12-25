@@ -139,20 +139,22 @@
     if (btn) window.copyText(btn.dataset.cite, btn.dataset.name);
   });
 
-  // ---- 「返回」保住来处的搜索词与页码 ----
-  // href 仍指向 /，所以没有 JS 或直接打开链接时依然可用；
-  // 只有确认来自本站时才改成后退，否则会退到站外去。
+  // ---- 「返回」回到刚才那份列表，搜索词和页码都在 ----
+  // 每个标签页各记各的；在新标签页里打开论文时，来处写在 referrer 里。没有 JS 就回列表首页
+  var fromList = false, entries = history.length;
+  try {
+    var from = document.referrer ? new URL(document.referrer) : location;
+    fromList = from !== location && from.origin === location.origin && from.pathname === '/';
+    if (location.pathname === '/') sessionStorage.setItem('papers', location.search);
+    else if (fromList) sessionStorage.setItem('papers', from.search);
+    document.querySelectorAll('a[data-back]').forEach(function (link) {
+      link.href = '/' + (sessionStorage.getItem('papers') || '');
+    });
+  } catch (err) { /* 浏览器不让存 */ }
   document.addEventListener('click', function (e) {
-    var link = e.target.closest('a[data-back]');
-    if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-    var ref = document.referrer;
-    if (!ref) return;
-    try {
-      if (new URL(ref).origin !== location.origin) return;
-    } catch (err) { return; }
-    if (new URL(ref).pathname === location.pathname) return;  // 刷新过，别退回自己
-    e.preventDefault();
-    history.back();
+    if (!e.target.closest('a[data-back]') || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    // 刚从列表点进来、没在页内跳过目录的：后退一步，连滚动到哪儿都还在
+    if (fromList && entries > 1 && history.length === entries && !location.hash) { e.preventDefault(); history.back(); }
   });
 
   // ---- 按 / 聚焦搜索框 ----
