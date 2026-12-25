@@ -556,6 +556,75 @@ def test_corrected_title_is_refreshed(conn, monkeypatch) -> None:
     assert after["reported_at"] == before["reported_at"]
 
 
+def _paper(number: str, title: str, *authors: str) -> PaperStub:
+    return PaperStub(f"/publ/work{number}", number, title, list(authors), "2026-07-16", f"https://www.bis.org/publications/{number}-x")
+
+
+TARIFFS, PROTECTION = ("Tariffs and trade diversion", "X. Example"), ("Who pays for protection?", "X. Example")
+SAVING, GOLD = ("Household saving in ageing societies", "Y. Beispiel"), ("Gold", "Z. Ejemplo")
+
+
+def _checks(conn, monkeypatch, *listings: dict[str, tuple[str, ...]]) -> list[list[str]]:
+    """逐周检查，返回每周报了哪几篇（标题）。摘要里写着抓取时的标题，用来看内容有没有张冠李戴。"""
+    monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)
+    reported = []
+    for listing in listings:
+        stubs = [_paper(number, *paper) for number, paper in listing.items()]
+        use_client(monkeypatch, FakeClient(stubs, {
+            s.path: PaperDetail(abstract=f"Text of {s.title}.", jel_codes=["E52"]) for s in stubs}))
+        result = pipeline.run_check(conn, trigger="test")
+        assert result.status == "ok", result.error
+        reported.append([db.get_paper(conn, path)["title"] for path in result.new_paths])
+    for row in conn.execute("SELECT * FROM papers WHERE detail_fetched = 1"):
+        assert row["abstract"] == f"Text of {row['title']}.", "标题和摘要要是同一篇的"
+    return reported
+
+
+@pytest.mark.parametrize("listings, expected", [
+    # 新论文先标成 1324，下周改成 1325，真正的 1324 上架
+    ([{"1": GOLD}, {"1": GOLD, "1324": TARIFFS}, {"1": GOLD, "1325": TARIFFS, "1324": SAVING}],
+     [[], [TARIFFS[0]], [SAVING[0]]]),
+    # 两篇标反了，下周对调：都报过了，谁也不再报
+    ([{"1": GOLD}, {"1": GOLD, "1324": TARIFFS, "1325": SAVING}, {"1": GOLD, "1325": TARIFFS, "1324": SAVING}],
+     [[], [TARIFFS[0], SAVING[0]], []]),
+    # 挤到别人的刊号上，原来那篇从列表里消失了
+    ([{"1": GOLD}, {"1": GOLD, "1324": TARIFFS, "1325": SAVING}, {"1": GOLD, "1325": TARIFFS}],
+     [[], [TARIFFS[0], SAVING[0]], []]),
+    ([{"1": GOLD}, {"1": GOLD, "1324": TARIFFS, "1325": PROTECTION}, {"1": GOLD, "1325": TARIFFS}],
+     [[], [TARIFFS[0], PROTECTION[0]], []]),
+    # 标错的在基线里：真正的 1324 是没见过的，要报
+    ([{"1": GOLD, "1324": TARIFFS}, {"1": GOLD, "1325": TARIFFS, "1324": SAVING}], [[], [SAVING[0]]]),
+    # 刊号给了另一篇，原来那篇不知去向：报过的要重新报，基线里的只换内容
+    ([{"1": GOLD}, {"1": GOLD, "1324": TARIFFS}, {"1": GOLD, "1324": SAVING}], [[], [TARIFFS[0]], [SAVING[0]]]),
+    ([{"1": GOLD, "1324": TARIFFS}, {"1": GOLD, "1324": SAVING}], [[], []]),
+    # 标题改得面目全非，但作者没换：还是那一篇
+    ([{"1": GOLD}, {"1": GOLD, "1324": TARIFFS}, {"1": GOLD, "1324": PROTECTION}], [[], [TARIFFS[0]], []]),
+])
+def test_a_corrected_number_moves_with_its_paper(conn, monkeypatch, listings, expected) -> None:
+    if listings[-1].get("1324") == PROTECTION:          # 同一篇换了标题，摘要不会重抓
+        conn.execute("CREATE TRIGGER same AFTER UPDATE OF title ON papers BEGIN"
+                     " UPDATE papers SET abstract = 'Text of ' || new.title || '.' WHERE path = new.path; END")
+    assert [sorted(week) for week in _checks(conn, monkeypatch, *listings)] == [sorted(week) for week in expected]
+
+
+def test_the_archive_follows_a_corrected_number(conn, monkeypatch) -> None:
+    _checks(conn, monkeypatch, {"1": GOLD}, {"1": GOLD, "1324": TARIFFS}, {"1": GOLD, "1325": TARIFFS, "1324": SAVING})
+    archived = {p.stem: p.read_text(encoding="utf-8") for p in (Path(config.EXPORT_DIR) / "papers").iterdir()}
+    assert set(archived) == {"work1324", "work1325"}
+    assert SAVING[0] in archived["work1324"] and TARIFFS[0] in archived["work1325"] and "No 1325" in archived["work1325"]
+
+
+def test_many_other_titles_at_once_are_a_layout_change(conn, monkeypatch, caplog) -> None:
+    """版面变了、标题读错时，不能把一批旧论文当成新的发出去。"""
+    before = {str(n): (f"{word} in the long run", f"{word} Author") for n, word in enumerate(["Gold", "Rates", "Debt", "Trade"], 1)}
+    after = {n: (f"Working paper series, item {n}", "Bank for International Settlements") for n in before}
+    use_client(monkeypatch, FakeClient([_paper(n, *paper) for n, paper in before.items()]))
+    pipeline.run_check(conn, trigger="baseline")
+    use_client(monkeypatch, FakeClient([_paper(n, *paper) for n, paper in after.items()]))
+    result = pipeline.run_check(conn, trigger="test")
+    assert (result.status, result.new_count) == ("ok", 0) and "4 known papers" in caplog.text
+
+
 def test_switch_to_new_bis_site_keeps_state_and_uses_new_urls(conn, monkeypatch) -> None:
     """2026-08 BIS 换新站：旧站时期入库的论文不能被当成新论文，地址要换成新站的。"""
     use_client(monkeypatch, FakeClient([make_stub("1369")]))   # 旧站列表，没有 source_url

@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from typing import Any, Iterable, Iterator, Sequence
 
 from . import config, ranking, search
 from .bis import PaperDetail, PaperStub
@@ -263,6 +263,15 @@ def insert_stub(conn: sqlite3.Connection, stub: PaperStub, *, baseline: bool) ->
             stub.teaser,
         ),
     )
+
+
+def renumber(conn: sqlite3.Connection, moves: dict[str, PaperStub], dropped: Iterable[str]) -> None:
+    """moves：原来的 path -> 它现在在列表上的条目。dropped：列表上已经没有的论文，删掉。"""
+    conn.executemany("DELETE FROM papers WHERE path = ?", [(path,) for path in dropped])
+    # 两篇可能互换刊号，直接改会撞上主键，所以先挪到临时名下
+    conn.executemany("UPDATE papers SET path = 'moving ' || path WHERE path = ?", [(path,) for path in moves])
+    conn.executemany("UPDATE papers SET path = ?, series = ? WHERE path = 'moving ' || ?",
+                     [(stub.path, stub.series, path) for path, stub in moves.items()])
 
 
 def update_detail(

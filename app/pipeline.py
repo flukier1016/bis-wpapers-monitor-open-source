@@ -24,10 +24,12 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import traceback
 from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -305,6 +307,50 @@ def _guard_listing(conn: sqlite3.Connection, count: int, baseline: bool) -> None
         )
 
 
+# 一次最多替几篇论文换刊号。再多就不像录入时的笔误，而是列表的版面变了、标题读错了
+MAX_RENUMBERED = 3
+
+
+def _follow_renumbering(conn: sqlite3.Connection, stubs: Sequence[PaperStub]) -> None:
+    """BIS 有时先把刊号标错，过后再改：同一个刊号下换成了另一篇论文。
+
+    这里认论文只认刊号，不处理的话，改了刊号的那篇会再报一遍，真正属于这个刊号的那篇永远不报，
+    页面上还是一篇的标题配另一篇的摘要。所以存下的内容跟着论文走，腾出来的刊号按新论文算。
+    """
+    stored = {row["path"]: row for row in conn.execute("SELECT path, title, authors, is_baseline FROM papers")}
+    listed = {stub.path: stub for stub in stubs}
+    settled = {path for path in stored.keys() & listed.keys()
+               if stored[path]["title"].casefold() == listed[path].title.casefold()}
+    # 标题 -> 它现在的条目。标题没变的刊号不算，免得和同名的旧论文弄混
+    now = {stub.title.casefold(): stub for stub in stubs if stub.path not in settled}
+    moves: dict[str, PaperStub] = {}
+    gone: list[PaperStub] = []
+    for path in stored.keys() - settled:
+        old, stub = stored[path], listed.get(path)
+        if home := now.pop(old["title"].casefold(), None):
+            moves[path] = home
+        elif stub and not set(json.loads(old["authors"])) & set(stub.authors) and (
+            SequenceMatcher(None, old["title"].casefold(), stub.title.casefold()).ratio() < 0.5
+        ):
+            gone.append(stub)
+    if not moves and not gone:
+        return
+    if len(moves) + len(gone) > MAX_RENUMBERED:
+        log.error(_("%d known papers now have another title and other authors; BIS may have changed its layout"), len(moves) + len(gone))
+        return
+    for path, stub in moves.items():
+        log.warning(_("BIS renumbered %r: %s is now %s"), stub.title, path, stub.path)
+    for stub in gone:
+        log.warning(_("%s is now another paper: %r instead of %r"), stub.path, stub.title, stored[stub.path]["title"])
+    # 搬过去的刊号下若还有别的论文，它已经不在列表上了
+    taken = {stub.path for stub in moves.values()} - set(moves)
+    db.renumber(conn, moves, {stub.path for stub in gone} | taken)
+    for stub in gone:                           # 基线里的只换内容，不当新论文报
+        db.insert_stub(conn, stub, baseline=bool(stored[stub.path]["is_baseline"]))
+    for stub in moves.values():
+        _update_archive(conn, stub.path)
+
+
 def _archive_digest(conn: sqlite3.Connection, papers: Sequence[dict[str, Any]]) -> Path:
     """写下这期简报。上一份里的论文这次还全在，就是那份没送出去：换成这份，免得归档里留下一串重复的。"""
     paths = [paper["path"] for paper in papers]
@@ -355,6 +401,7 @@ def _check(
         db.set_left_out(conn, run_id, client.unreadable)
         _guard_listing(conn, len(stubs), baseline)
 
+        _follow_renumbering(conn, stubs)
         for stub in stubs:
             # 对已知论文也走一遍：顺带刷新 BIS 事后更正过的标题/作者
             db.insert_stub(conn, stub, baseline=baseline)
