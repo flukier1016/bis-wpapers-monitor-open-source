@@ -661,3 +661,33 @@ def test_public_runs_hide_recipient_and_error_details(client, monkeypatch):
     body = client.get('/runs').text
     assert 'private-recipient@example.com' not in body
     assert 'An error occurred; check private server logs.' in body
+
+
+def test_admin_refresh_pdf_links_endpoint(client, monkeypatch) -> None:
+    from app import pipeline
+
+    monkeypatch.setattr(
+        pipeline, "refresh_pdf_links",
+        lambda conn, limit: {"refreshed": limit, "failed": 0, "remaining": 0},
+    )
+    assert client.post("/admin/refresh-pdf-links").status_code == 401
+    headers = {"X-Admin-Token": "test-token"}
+    r = client.post("/admin/refresh-pdf-links?limit=7", headers=headers)
+    assert r.status_code == 200
+    assert r.json() == {"refreshed": 7, "failed": 0, "remaining": 0}
+    assert client.post("/admin/refresh-pdf-links?limit=501", headers=headers).status_code == 422
+    assert "/admin/refresh-pdf-links" in client.get("/admin").text
+
+
+def test_paper_without_bis_links_shows_a_note_instead_of_empty_buttons(client) -> None:
+    """WP1323：BIS 新站不再列出，旧地址会跳到 WP1242，链接被清空后不能留下 href="" 的按钮。"""
+    conn = db.connect()
+    db.insert_stub(conn, PaperStub("/publ/work1323", "1323", "Banks and capital requirements"),
+                   baseline=True)
+    db.clear_links(conn, "/publ/work1323")
+    conn.commit()
+    conn.close()
+    body = client.get("/paper/1323").text
+    assert "BIS no longer lists a page for this paper" in body
+    assert "BIS abstract ↗" not in body and "Full PDF" not in body
+    assert 'href=""' not in body

@@ -155,8 +155,9 @@ def is_empty(conn: sqlite3.Connection) -> bool:
 def insert_stub(conn: sqlite3.Connection, stub: PaperStub, *, baseline: bool) -> None:
     """插入一条新发现的论文。
 
-    已存在时只刷新列表级字段（标题/作者/日期）—— BIS 事后更正标题的情况确实存在，
-    而抓来的摘要、评分、reported_at 等状态字段一律保持不动。
+    已存在时只刷新列表级字段（标题/作者/日期/论文页地址）—— BIS 事后更正标题的情况
+    确实存在，2026-08 换新站后论文页地址也全变了；抓来的摘要、评分、reported_at 等
+    状态字段一律保持不动。
     """
     conn.execute(
         """
@@ -168,8 +169,10 @@ def insert_stub(conn: sqlite3.Connection, stub: PaperStub, *, baseline: bool) ->
             title    = excluded.title,
             authors  = CASE WHEN excluded.authors != '[]'
                             THEN excluded.authors ELSE papers.authors END,
-            pub_date = excluded.pub_date,
-            abstract_url = excluded.abstract_url
+            pub_date = CASE WHEN excluded.pub_date != ''
+                            THEN excluded.pub_date ELSE papers.pub_date END,
+            abstract_url = CASE WHEN excluded.abstract_url != ''
+                                THEN excluded.abstract_url ELSE papers.abstract_url END
         """,
         (
             stub.path,
@@ -201,7 +204,8 @@ def update_detail(
             focus = ?, contribution = ?, findings = ?, abstract = ?,
             jel_codes = ?, keywords = ?, pdf_pages = ?, pdf_size_kb = ?,
             authors = CASE WHEN ? != '[]' THEN ? ELSE authors END,
-            relevance = ?, relevance_why = ?, pdf_url = CASE WHEN ? != '' THEN ? ELSE pdf_url END, detail_fetched = 1
+            pdf_url = CASE WHEN ? != '' THEN ? ELSE pdf_url END,
+            relevance = ?, relevance_why = ?, detail_fetched = 1
         WHERE path = ?
         """,
         (
@@ -215,10 +219,11 @@ def update_detail(
             detail.pdf_size_kb,
             json.dumps(detail.authors, ensure_ascii=False),
             json.dumps(detail.authors, ensure_ascii=False),
+            # 新站的 PDF 地址只能从论文页上拿；旧站接口不给，保留原值
+            detail.pdf_url,
+            detail.pdf_url,
             relevance,
             relevance_why,
-            detail.pdf_url,
-            detail.pdf_url,
             path,
         ),
     )
@@ -244,6 +249,81 @@ def unreported(conn: sqlite3.Connection) -> list[sqlite3.Row]:
             ORDER BY relevance DESC, pub_date DESC, CAST(series AS INTEGER) DESC
             """
         )
+    )
+
+
+# 旧站 PDF 地址 /publ/workNNNN.pdf 在 2026-08 换新站后 301 到论文网页，而不是 PDF
+_LEGACY_PDF_LIKE = "%/publ/work%.pdf"
+# 换站后每次检查都会把论文页地址换成新站的；还留着旧站 .htm 的，是新列表里已经没有的论文
+_LEGACY_PAGE_LIKE = "%/publ/work%.htm"
+
+
+def _stale_pdf_filter() -> tuple[str, tuple[str, ...]]:
+    """PDF 地址为空、还是旧站的、或是 BIS 标着「0 页」的坏链接，且还有论文页地址可去取。"""
+    return (
+        "(p.pdf_url = '' OR p.pdf_url LIKE ? OR p.pdf_pages = 0)"
+        " AND (p.abstract_url LIKE ? OR p.abstract_url LIKE ?)",
+        (_LEGACY_PDF_LIKE, f"{config.BIS_BASE}/publications/%", _LEGACY_PAGE_LIKE),
+    )
+
+
+def stale_pdf_paths(conn: sqlite3.Connection, limit: int) -> list[str]:
+    """需要刷新 PDF 地址的论文，按优先级排序。
+
+    有中文深度总结的排最前：总结里「跳到 PDF 第 N 页」的链接全靠它。
+    其次是已抓过摘要的（仪表盘上点得最多），再按发布日期倒序。
+    """
+    if limit <= 0:
+        return []
+    where, params = _stale_pdf_filter()
+    has_summaries = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'summaries'"
+    ).fetchone() is not None
+    summary_first = "(p.series IN (SELECT series FROM summaries)) DESC," if has_summaries else ""
+    return [
+        row["path"]
+        for row in conn.execute(
+            f"""
+            SELECT p.path FROM papers p
+            WHERE {where}
+            ORDER BY {summary_first} p.detail_fetched DESC,
+                     p.pub_date DESC, CAST(p.series AS INTEGER) DESC
+            LIMIT ?
+            """,
+            (*params, limit),
+        )
+    ]
+
+
+def count_stale_pdf(conn: sqlite3.Connection) -> int:
+    where, params = _stale_pdf_filter()
+    return conn.execute(f"SELECT COUNT(*) AS n FROM papers p WHERE {where}", params).fetchone()["n"]
+
+
+def update_pdf(
+    conn: sqlite3.Connection, path: str, pdf_url: str, pdf_pages: int | None
+) -> None:
+    """只换 PDF 地址；页数原来没有才补上。摘要、JEL、评分一律不动。"""
+    conn.execute(
+        "UPDATE papers SET pdf_url = ?, pdf_pages = COALESCE(pdf_pages, ?) WHERE path = ?",
+        (pdf_url, pdf_pages, path),
+    )
+
+
+def clear_pdf(conn: sqlite3.Connection, path: str) -> None:
+    """清掉一个坏 PDF 链接（以及随之存进来的「0 页」）。网页上会退回显示论文页。"""
+    conn.execute(
+        "UPDATE papers SET pdf_url = '', pdf_pages = NULLIF(pdf_pages, 0) WHERE path = ?",
+        (path,),
+    )
+
+
+def clear_links(conn: sqlite3.Connection, path: str) -> None:
+    """论文页和 PDF 链接都清掉：BIS 新站不再列出这篇，旧地址又跳到了别的论文。"""
+    conn.execute(
+        "UPDATE papers SET abstract_url = '', pdf_url = '', pdf_pages = NULLIF(pdf_pages, 0)"
+        " WHERE path = ?",
+        (path,),
     )
 
 

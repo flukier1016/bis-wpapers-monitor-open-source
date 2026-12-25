@@ -746,6 +746,23 @@ def admin_backfill(
     return {"filled": done, "remaining": remaining}
 
 
+@app.post("/admin/refresh-pdf-links", response_class=JSONResponse)
+def admin_refresh_pdf_links(
+    limit: int = Query(100, ge=1, le=500),
+    _: None = Depends(require_admin),
+) -> dict[str, Any]:
+    """把旧站 PDF 地址换成新站论文页上的链接，有中文总结的优先。分批调用到 remaining 为 0。
+
+    每篇要抓一次论文页（约 1 秒），500 篇以内一批，留在 Railway 单个请求 15 分钟的上限内。
+    """
+    from . import pipeline
+
+    if scheduler.is_running():
+        raise HTTPException(status_code=409, detail="A check is already running; try again later.")
+    with db.session() as conn:
+        return pipeline.refresh_pdf_links(conn, limit)
+
+
 # ---------------------------------------------------------------- 外部代发
 # Railway 封禁了全部出站 SMTP 端口（25/465/587/2525 全超时，443 正常），
 # 所以发信改由 GitHub Actions 代劳。分成两步是为了保住"发失败就不打标记"：

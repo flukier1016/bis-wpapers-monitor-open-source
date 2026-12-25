@@ -24,6 +24,7 @@
   <div class="btn-row">
     <button onclick="call('/admin/run?send_email=false', 'Dry run')">Dry run (no email)</button>
     <button onclick="call('/admin/backfill?limit=30', 'Backfill abstracts')">Backfill 30 abstracts</button>
+    <button onclick="call('/admin/refresh-pdf-links?limit=100', 'Refresh PDF links')">Refresh 100 old PDF links</button>
     {% if not external_mailer %}
     <button onclick="call('/admin/check-smtp', 'Check SMTP login')">Check SMTP (no email)</button>
     <button onclick="confirmSend()">Send test email</button>

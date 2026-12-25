@@ -13,13 +13,18 @@
     {% if paper.pdf_url %}<a class="btn btn-ghost" href="{{ paper.pdf_url }}" target="_blank" rel="noopener">
       Full PDF ↗{% if paper.pdf_pages %}（{{ paper.pdf_pages }} pages）{% endif %}
     </a>{% endif %}
-    <a class="btn btn-ghost" href="{{ paper.abstract_url }}" target="_blank" rel="noopener">
+    {% if paper.abstract_url %}<a class="btn btn-ghost" href="{{ paper.abstract_url }}" target="_blank" rel="noopener">
       BIS abstract ↗
-    </a>
+    </a>{% endif %}
     {% if zh %}
     <a class="btn btn-ghost" href="/thesis/{{ paper.series }}.md">Export Markdown</a>
     {% endif %}
   </div>
+
+  {% if not paper.abstract_url %}
+  {# BIS 2026-08 换新站后，个别论文不再列出，旧地址还会跳到别的论文（如 WP1323 -> WP1242） #}
+  <p class="muted">BIS no longer lists a page for this paper, so no links are shown.</p>
+  {% endif %}
 
   {% if paper.detail_fetched %}
   <p class="muted" style="margin-top:var(--s-4)">
@@ -55,7 +60,7 @@
 {% elif not zh %}
 <div class="card">
   <p class="muted">
-    A structured abstract is not available yet. The next check will retry failed fetches. See the <a href="{{ paper.abstract_url }}" target="_blank" rel="noopener">BIS paper page</a>.
+    A structured abstract is not available yet. The next check will retry failed fetches.{% if paper.pdf_url or paper.abstract_url %} See the <a href="{{ paper.pdf_url or paper.abstract_url }}" target="_blank" rel="noopener">{{ 'full PDF' if paper.pdf_url else 'BIS paper page' }}</a>.{% endif %}
   </p>
 </div>
 {% endif %}
@@ -88,7 +93,7 @@
       </div>
       <p class="muted" style="margin-bottom:var(--s-3)">
         {% if zh.title_zh %}{{ zh.title_zh }}<br>{% endif %}
-        Based on a reading of the full PDF · {{ zh.generated_by }} · {{ zh.generated_at }}<br>These unofficial notes are not BIS translations; BIS does not guarantee their accuracy or completeness. The original is available at the <a href="{{ paper.abstract_url }}">BIS website</a>.
+        Based on a reading of the full PDF · {{ zh.generated_by }} · {{ zh.generated_at }}<br>These unofficial notes are not BIS translations; BIS does not guarantee their accuracy or completeness. {% if paper.abstract_url %}The original is available at the <a href="{{ paper.abstract_url }}">BIS website</a>.{% endif %}
       </p>
 
       {% if zh.review_ok %}
@@ -97,7 +102,7 @@
       </div>
       {% else %}
       <div class="note note-warn">
-        <b>⚠️ {{ zh.review_label }}</b>: {{ zh.review_note }}. Verify against the <a href="{{ paper.pdf_url or paper.abstract_url }}" target="_blank" rel="noopener">original paper</a> before use.
+        <b>⚠️ {{ zh.review_label }}</b>: {{ zh.review_note }}. Verify against the {% if paper.pdf_url or paper.abstract_url %}<a href="{{ paper.pdf_url or paper.abstract_url }}" target="_blank" rel="noopener">original paper</a>{% else %}original paper{% endif %} before use.
       </div>
       {% endif %}
 

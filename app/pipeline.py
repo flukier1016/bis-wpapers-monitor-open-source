@@ -106,6 +106,68 @@ def backfill_details(conn: sqlite3.Connection, limit: int) -> int:
     return done
 
 
+def refresh_pdf_links(conn: sqlite3.Connection, limit: int) -> dict[str, int]:
+    """把旧站 PDF 地址换成新站论文页上的真实链接。
+
+    2026-08 BIS 换新站后，旧的 /publ/workNNNN.pdf 会 301 到论文网页而不是 PDF，
+    中文总结里「跳到 PDF 第 N 页」的链接因此失效。新地址推不出来（抽查 43 篇有 4 篇
+    不是「论文页地址 + .pdf」），只能逐篇抓论文页取链接。新旧 PDF 是同一份文件
+    （13 篇有总结的逐页比对过），所以页码锚点照样有效。
+
+    已抓过摘要的论文只换 PDF 地址（和缺失的页数），不重写正文、JEL 和评分：
+    旧站接口给的 JEL 带释义，比新站的全。还没抓过摘要的顺带把摘要补上。
+
+    BIS 新站自己的数据错误也在这里收拾（cleared）：
+      * 新列表里没有、旧地址又被跳到别的论文的（WP1323 -> WP1242），两个链接都清掉；
+      * 论文页上只挂着「0 页」坏文件、之前被存进来的（WP1287），清掉 PDF 地址。
+    可分批多次调用，直到 refreshed 为 0；remaining 是还没有可用 PDF 链接的篇数。
+    """
+    paths = db.stale_pdf_paths(conn, limit)
+    refreshed = cleared = failed = 0
+    if paths:
+        with BisClient() as client:
+            for path in paths:
+                row = db.get_paper(conn, path)
+                if row is None:
+                    continue
+                try:
+                    detail = client.fetch_detail(path, row["abstract_url"])
+                    if detail.moved_to:
+                        db.clear_links(conn, path)
+                        conn.commit()
+                        cleared += 1
+                        log.warning("%s: BIS redirects the old address to WP%s; cleared its links", path, detail.moved_to)
+                        continue
+                    if not detail.pdf_url:
+                        if row["pdf_pages"] == 0:
+                            db.clear_pdf(conn, path)
+                            conn.commit()
+                            cleared += 1
+                            log.warning("%s: cleared a broken PDF link (0 pages)", path)
+                        else:
+                            failed += 1
+                            log.warning("No usable PDF link on the paper page: %s", path)
+                        continue
+                    if not row["detail_fetched"] and detail.has_summary:
+                        score = scoring.score_paper(row["title"], detail)
+                        db.update_detail(
+                            conn, path, detail, relevance=score.total, relevance_why=score.why
+                        )
+                    else:
+                        db.update_pdf(conn, path, detail.pdf_url, detail.pdf_pages)
+                    conn.commit()
+                    refreshed += 1
+                except Exception:  # 单篇失败不应中断整批
+                    failed += 1
+                    log.exception("Could not refresh the PDF link: %s", path)
+    remaining = db.count_stale_pdf(conn)
+    log.info(
+        "PDF links: %d refreshed, %d broken links cleared, %d failed, %d remaining",
+        refreshed, cleared, failed, remaining,
+    )
+    return {"refreshed": refreshed, "cleared": cleared, "failed": failed, "remaining": remaining}
+
+
 # ---------------------------------------------------------------- 护栏
 def _guard_listing(conn: sqlite3.Connection, count: int, baseline: bool) -> None:
     """BIS 偶发的残缺响应必须挡住。

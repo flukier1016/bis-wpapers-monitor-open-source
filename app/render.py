@@ -81,7 +81,7 @@ def to_markdown(papers: Sequence[dict[str, Any]]) -> str:
     add(f"# {digest_title(len(papers))}")
     add("")
     add(f"> Checked：{stamp()}  ")
-    add(f"> Source：<https://www.bis.org/publications/working-paper>")
+    add(f"> Source: <{config.BIS_SOURCE_PAGE}>")
     add("")
 
     if not papers:
@@ -323,7 +323,7 @@ def to_html(papers: Sequence[dict[str, Any]]) -> str:
     add("<div class='card'>")
     add(f"<h1>{_h(digest_title(len(papers)))}</h1>")
     add(f"<p class='meta'>Checked：{_h(stamp())}</p>")
-    add("<p class='meta'>Source：<a href='https://www.bis.org/publications/working-paper'>"
+    add(f"<p class='meta'>Source: <a href='{_h(config.BIS_SOURCE_PAGE)}'>"
         "BIS Working Papers</a></p>")
     if config.PUBLIC_URL:
         add(f"<p class='meta'>Dashboard：<a href='{_h(config.PUBLIC_URL)}'>"

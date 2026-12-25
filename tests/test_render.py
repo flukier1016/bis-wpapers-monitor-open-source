@@ -127,3 +127,17 @@ def test_html_has_structure() -> None:
 def test_digest_title() -> None:
     assert "no new papers found" in render.digest_title(0)
     assert "3 new papers" in render.digest_title(3)
+
+
+def test_paper_without_pdf_url_renders_no_empty_link() -> None:
+    """新站论文的 PDF 地址要抓到论文页才有；没抓到时不能在邮件里放一个空链接。"""
+    paper = dict(PAPER, abstract_url="https://www.bis.org/publications/working-paper-1370-x",
+                 pdf_url="")
+    md = render.to_markdown([paper])
+    html_out = render.to_html([paper])
+    assert "**PDF**" not in md and "<b>PDF</b>" not in html_out
+    assert "working-paper-1370-x" in md and "working-paper-1370-x" in html_out
+    # 旧的系列入口 wpapers/index.htm 现在会跳到 BIS Papers（另一个系列）
+    for out in (md, html_out):
+        assert "wpapers/index.htm" not in out
+        assert "https://www.bis.org/publications/working-paper" in out

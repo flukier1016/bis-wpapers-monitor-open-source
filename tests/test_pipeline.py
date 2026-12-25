@@ -17,6 +17,7 @@ class FakeClient:
         self.stubs = stubs
         self.details = details or {}
         self.fetched: list[str] = []
+        self.sources: dict[str, str] = {}   # path -> 抓详情时传进来的论文页地址
 
     def __enter__(self) -> "FakeClient":
         return self
@@ -32,6 +33,7 @@ class FakeClient:
 
     def fetch_detail(self, path: str, source_url: str = "") -> PaperDetail:
         self.fetched.append(path)
+        self.sources[path] = source_url
         return self.details.get(
             path,
             PaperDetail(
@@ -463,6 +465,38 @@ def test_corrected_title_is_refreshed(conn, monkeypatch) -> None:
     assert after["reported_at"] == before["reported_at"]
 
 
+def test_switch_to_new_bis_site_keeps_state_and_uses_new_urls(conn, monkeypatch) -> None:
+    """2026-08 BIS 换新站：旧站时期入库的论文不能被当成新论文，地址要换成新站的。"""
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))   # 旧站列表，没有 source_url
+    pipeline.run_check(conn, trigger="baseline")
+    before = db.get_paper(conn, "/publ/work1369")
+    assert before["abstract_url"] == "https://www.bis.org/publ/work1369.htm"
+
+    new_site = "https://www.bis.org/publications/working-paper-{}-example"
+    old = make_stub("1369")
+    old.source_url = new_site.format(1369)
+    fresh = make_stub("1370", "2026-11-13")
+    fresh.source_url = new_site.format(1370)
+    detail = PaperDetail(
+        focus="Focus.", findings="Findings.", abstract="Abstract about FX swaps.",
+        jel_codes=["F31"], pdf_pages=31, pdf_url=new_site.format(1370) + "-paper.pdf",
+    )
+    client = FakeClient([fresh, old], {"/publ/work1370": detail})
+    use_client(monkeypatch, client)
+    result = pipeline.run_check(conn, trigger="test", send_email=False)
+
+    assert result.new_paths == ["/publ/work1370"], "只有真正的新论文进简报"
+    assert client.sources == {"/publ/work1370": new_site.format(1370)}, "详情要从新站论文页抓"
+    row = db.get_paper(conn, "/publ/work1370")
+    assert row["abstract_url"] == new_site.format(1370)
+    assert row["pdf_url"] == new_site.format(1370) + "-paper.pdf"
+
+    kept = db.get_paper(conn, "/publ/work1369")
+    assert kept["abstract_url"] == new_site.format(1369), "老论文的论文页地址跟着换成新站的"
+    assert kept["reported_at"] == before["reported_at"]
+    assert kept["pdf_url"] == before["pdf_url"], "没抓过新站论文页之前，PDF 地址保持原样"
+
+
 def test_markdown_archive_written(conn, monkeypatch, tmp_path: Path) -> None:
     use_client(monkeypatch, FakeClient([make_stub("1369")]))
     pipeline.run_check(conn, trigger="baseline")
@@ -474,3 +508,93 @@ def test_markdown_archive_written(conn, monkeypatch, tmp_path: Path) -> None:
     assert list((archive / "digests").glob("*.md")), "未写出简报归档"
     assert (archive / "papers" / "work1370.md").exists()
     assert Path(result.export_path).exists()
+
+
+# ---------------------------------------------------------------- 旧站 PDF 地址刷新
+def _legacy_then_new_site(conn, series: str, date: str) -> None:
+    """模拟线上的老记录：旧站时期入库（PDF 是 /publ/workNNNN.pdf），之后论文页地址换成新站的。"""
+    db.insert_stub(conn, make_stub(series, date), baseline=True)
+    moved = make_stub(series, date)
+    moved.source_url = f"https://www.bis.org/publications/working-paper-{series}-example"
+    db.insert_stub(conn, moved, baseline=True)
+    conn.commit()
+
+
+def test_refresh_pdf_links_fixes_legacy_urls_without_touching_abstracts(conn, monkeypatch) -> None:
+    from app import summaries
+
+    summaries.init(conn)
+    for series, date in [("1360", "2026-05-01"), ("1369", "2026-07-16"), ("1368", "2026-07-10"),
+                         ("1367", "2026-07-01"), ("1287", "2025-09-04")]:
+        _legacy_then_new_site(conn, series, date)
+    conn.execute("INSERT INTO summaries (series) VALUES ('1360')")   # 有中文总结的那篇
+    old_detail = PaperDetail(abstract="Old abstract.", findings="Old findings.",
+                             jel_codes=["F34 - International Lending"], pdf_pages=37)
+    db.update_detail(conn, "/publ/work1369", old_detail, relevance=55, relevance_why="JEL 命中 F3")
+    # WP1287：上一版刷新存进来的坏链接（BIS 页上挂的测试文件，标 0 页）
+    db.update_detail(conn, "/publ/work1287", PaperDetail(abstract="Kept.", pdf_pages=0,
+                     pdf_url="https://www.bis.org/publications/working-paper-4444-test-cloned.pdf"))
+    # WP1323：新列表里没有了，论文页还是旧站地址（BIS 会把它跳到 WP1242）
+    db.insert_stub(conn, make_stub("1323", "2026-01-20"), baseline=True)
+    # 已经有新 PDF 的论文不在刷新范围内
+    done = make_stub("1396", "2026-11-13")
+    done.source_url = "https://www.bis.org/publications/working-paper-1396-example"
+    db.insert_stub(conn, done, baseline=True)
+    db.update_detail(conn, "/publ/work1396", PaperDetail(abstract="A.", pdf_url=done.source_url + ".pdf"))
+    conn.commit()
+    assert db.count_stale_pdf(conn) == 6
+
+    def new_pdf(series: str) -> str:
+        return f"https://www.bis.org/publications/working-paper-{series}-example-file.pdf"
+
+    full = dict(focus="Focus.", findings="Findings.", abstract="New abstract.", jel_codes=["E52"])
+    client = FakeClient([], {
+        "/publ/work1360": PaperDetail(**full, pdf_pages=50, pdf_url=new_pdf("1360")),
+        "/publ/work1369": PaperDetail(**full, pdf_pages=38, pdf_url=new_pdf("1369")),
+        "/publ/work1368": PaperDetail(**full, pdf_pages=31, pdf_url=new_pdf("1368")),
+        "/publ/work1367": PaperDetail(),                              # 论文页上没有 PDF 链接
+        "/publ/work1287": PaperDetail(**full),                        # 坏链接被解析层拒收后没有 PDF
+        "/publ/work1323": PaperDetail(moved_to="1242"),               # 旧地址跳到了别的论文
+    })
+    use_client(monkeypatch, client)
+
+    result = pipeline.refresh_pdf_links(conn, limit=10)
+
+    assert result == {"refreshed": 3, "cleared": 2, "failed": 1, "remaining": 2}
+    assert client.fetched == [
+        "/publ/work1360",                      # 有中文总结的最先
+        "/publ/work1369", "/publ/work1287",    # 其次是已抓过摘要的，按日期倒序
+        "/publ/work1368", "/publ/work1367", "/publ/work1323",
+    ]
+    assert client.sources["/publ/work1369"].startswith("https://www.bis.org/publications/")
+    assert client.sources["/publ/work1323"] == "https://www.bis.org/publ/work1323.htm"
+
+    kept = db.get_paper(conn, "/publ/work1369")
+    assert kept["pdf_url"] == new_pdf("1369")
+    assert kept["abstract"] == "Old abstract." and kept["relevance"] == 55, "已抓过的摘要和评分不动"
+    assert "F34 - International Lending" in kept["jel_codes"], "旧接口带释义的 JEL 保留"
+    assert kept["pdf_pages"] == 37, "页数原来就有，不改"
+
+    filled = db.get_paper(conn, "/publ/work1368")
+    assert filled["detail_fetched"] == 1 and filled["abstract"] == "New abstract."
+    assert filled["pdf_url"] == new_pdf("1368") and filled["pdf_pages"] == 31
+
+    bogus = db.get_paper(conn, "/publ/work1287")
+    assert bogus["pdf_url"] == "" and bogus["pdf_pages"] is None, "死链清掉，网页退回论文页"
+    assert bogus["abstract"] == "Kept." and bogus["abstract_url"].endswith("1287-example")
+
+    moved = db.get_paper(conn, "/publ/work1323")
+    assert moved["abstract_url"] == "" and moved["pdf_url"] == "", "不能让人点进别的论文"
+
+    assert db.get_paper(conn, "/publ/work1367")["pdf_url"].endswith("/publ/work1367.pdf")
+    assert db.get_paper(conn, "/publ/work1360")["reported_at"], "刷新不改报告状态"
+    assert "/publ/work1396" not in client.fetched
+
+
+def test_refresh_pdf_links_is_a_no_op_when_nothing_is_stale(conn, monkeypatch) -> None:
+    client = FakeClient([])
+    use_client(monkeypatch, client)
+    assert pipeline.refresh_pdf_links(conn, limit=10) == {
+        "refreshed": 0, "cleared": 0, "failed": 0, "remaining": 0
+    }
+    assert client.fetched == []
