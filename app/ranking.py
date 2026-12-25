@@ -10,14 +10,14 @@ what to fix; the website shows that text.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import math
+import os
 import re
 import tomllib
-from collections.abc import Iterator
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -30,9 +30,9 @@ log = logging.getLogger(__name__)
 BUILT_IN = Path(__file__).with_name("ranking.toml")
 FILE_NAME = "ranking.toml"
 
-# Raise this when scoring.py changes in a way that alters scores, so that
-# stored papers are scored again after an update.
-ALGORITHM = 2
+# No number in the file may be larger. Far above any useful value, and low enough
+# that no sum of points leaves the range of an SQLite integer.
+LIMIT = 10_000
 
 # setting -> type; None marks a table of weights
 _SETTINGS: dict[str, dict[str, Any]] = {
@@ -69,12 +69,6 @@ class Rules:
     long_pages: int
     long_points: int
 
-    @property
-    def fingerprint(self) -> str:
-        """Changes whenever a stored score could change."""
-        text = json.dumps([ALGORITHM, asdict(self)], sort_keys=True, ensure_ascii=False)
-        return hashlib.sha256(text.encode()).hexdigest()[:16]
-
     @cached_property
     def _patterns(self) -> list[tuple[str, int, re.Pattern[str]]]:
         """Terms with the largest weight first, so that reasons list what mattered most."""
@@ -103,28 +97,54 @@ class Rules:
 
 
 # ---------------------------------------------------------------- terms
-def _plural(word: str) -> str:
-    """Regex for a word and its plural, or its singular forms as written."""
-    if "*" in word:
-        return re.escape(word).replace(r"\*", f"{_LETTERS}*")
-    if word.endswith("ium"):
-        return re.escape(word[:-2]) + "(?:um|ums|a)"            # premium, premiums, premia
-    if re.search(r"[^aeiou]y$", word):
-        return re.escape(word[:-1]) + "(?:y|ies)"               # currency, currencies
-    if word.endswith("is"):
-        return re.escape(word[:-2]) + "(?:is|es)"               # crisis, crises
-    return re.escape(word) + "(?:s|es)?"
+_GAP = r"[\s\-\u2010-\u2015]+"       # between the words of a term: spaces and every kind of hyphen
+
+
+def _words(term: str) -> list[str]:
+    return [word for word in re.split(_GAP, term) if word]
+
+
+def _same(term: str) -> str:
+    """Terms with the same result here find the same words, so only one of them may be listed."""
+    return " ".join(_words(term)).casefold()
+
+
+def _wildcards(text: str) -> str:
+    return re.escape(text).replace(r"\*", f"{_LETTERS}*")
+
+
+def _word_pattern(word: str) -> str:
+    return f"{_LETTERS}+" if word == "*" else _wildcards(word)          # a lone "*" is one whole word
+
+
+def _with_plural(word: str) -> str:
+    """Regex for the last word of a term and its plural."""
+    head, star, stem = word.rpartition("*")
+    if len(stem) < 3:
+        return _word_pattern(word)                                      # "US" must not find "uses"
+    start = _wildcards(head + star)
+    if stem.lower().endswith("ium"):
+        return start + re.escape(stem[:-2]) + "(?:um|ums|a)"            # premium, premiums, premia
+    if re.search(r"[^aeiou]y$", stem, re.IGNORECASE):
+        return start + re.escape(stem[:-1]) + "(?:y|ies)"               # currency, currencies
+    if stem.lower().endswith("is"):
+        return start + re.escape(stem[:-2]) + "(?:is|es)"               # crisis, crises
+    if re.search(r"(?:s|x|z|ch|sh)$", stem, re.IGNORECASE):
+        return start + re.escape(stem) + "(?:es)?"                      # tax, taxes
+    return start + re.escape(stem) + ("(?:e?s)?" if stem[-1] in "oO" else "s?")         # embargoes, repos, bonds
 
 
 def term_pattern(term: str) -> re.Pattern[str]:
-    """Match a term as whole words, whatever the case, plural or hyphenation.
+    """Match a term as whole words, whatever the case, hyphenation or a plural at the end.
 
     Plain substring search counted "repo" in "reported" and "spread" in "widespread".
+    A term in capitals finds only capitals; otherwise "US" would find "us".
     """
-    words = [word for word in re.split(r"[\s\-\u2010-\u2015]+", term.strip().casefold()) if word]
-    parts = [f"{_LETTERS}+" if w == "*" else re.escape(w).replace(r"\*", f"{_LETTERS}*") for w in words[:-1]]
-    parts.append(f"{_LETTERS}+" if words[-1] == "*" else _plural(words[-1]))
-    return re.compile(rf"(?<!{_LETTERS})" + r"[\s\-\u2010-\u2015]+".join(parts) + rf"(?!{_LETTERS})", re.IGNORECASE)
+    words = _words(term)
+    parts = [_word_pattern(word) for word in words[:-1]] + [_with_plural(words[-1])]
+    return re.compile(
+        rf"(?<!{_LETTERS}){_GAP.join(parts)}(?!{_LETTERS})", 0 if term.isupper() else re.IGNORECASE
+    )
 
 
 def plain_term(term: str) -> str:
@@ -134,8 +154,11 @@ def plain_term(term: str) -> str:
 
 # ---------------------------------------------------------------- reading a file
 def _number(name: str, value: Any, kind: type) -> int | float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    # isfinite is for floats only: it cannot take an integer of 400 digits
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or (isinstance(value, float) and not math.isfinite(value)):
         raise RulesError(_("{name} must be a number, not {value}").format(name=name, value=json.dumps(value, default=str)))
+    if abs(value) > LIMIT:
+        raise RulesError(_("{name} must be between -{limit} and {limit}").format(name=name, limit=LIMIT))
     if kind is int and value != int(value):
         raise RulesError(_("{name} must be a whole number, not {value}").format(name=name, value=value))
     return kind(value)
@@ -148,6 +171,15 @@ def _weights(name: str, value: Any) -> dict[str, int]:
     for key, weight in value.items():
         out[key] = int(_number(f"[{name}] {key}", weight, int))
     return out
+
+
+def _refuse_duplicates(keys: Iterable[str], same: Callable[[str], str]) -> None:
+    """Two spellings of one entry would count twice, or one would silently win."""
+    seen: dict[str, str] = {}
+    for key in keys:
+        if first := seen.get(same(key)):
+            raise RulesError(_("“{first}” and “{second}” are the same entry; keep one").format(first=first, second=key))
+        seen[same(key)] = key
 
 
 def _merge(custom: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
@@ -193,13 +225,15 @@ def parse(text: str, base: dict[str, Any] | None = None) -> Rules:
                 values[section][key] = _number(name, value, kind)
 
     tiers, jel, topics, length = (values[name] for name in ("tiers", "jel", "topics", "length"))
+    _refuse_duplicates(jel["weights"], lambda code: code.strip().upper())
     codes = {code.strip().upper(): weight for code, weight in jel["weights"].items()}
     for code in codes:
         if not _JEL_PREFIX.fullmatch(code):
             raise RulesError(_("{code} is not a JEL code; write E, E4 or E43").format(code=code))
     for term in (*topics["weights"], *topics["ignore"]):
-        if not plain_term(term):
-            raise RulesError(_("A topic or phrase to ignore is empty"))
+        if not re.search(_LETTERS, term):
+            raise RulesError(_("“{term}” has no letters or numbers").format(term=term))
+    _refuse_duplicates(topics["weights"], _same)
     if not tiers["high"] > tiers["medium"] > 0:
         raise RulesError(_("[tiers] high must be greater than medium, and medium greater than 0"))
     if length["long_pages"] < length["short_pages"]:
@@ -213,7 +247,7 @@ def parse(text: str, base: dict[str, Any] | None = None) -> Rules:
         high=tiers["high"], medium=tiers["medium"],
         jel_max_groups=max(jel["max_groups"], 0), jel_max_points=max(jel["max_points"], 0), jel=codes,
         in_title=topics["title"], in_keywords=topics["keywords"], in_text=topics["text"],
-        ignore=topics["ignore"], topics={term.casefold(): weight for term, weight in topics["weights"].items()},
+        ignore=topics["ignore"], topics={term.strip(): weight for term, weight in topics["weights"].items()},
         structure=values["structure"],
         short_pages=length["short_pages"], short_points=length["short_points"],
         long_pages=length["long_pages"], long_points=length["long_points"],
@@ -249,7 +283,8 @@ def custom_path() -> Path | None:
     if config.RANKING_FILE:
         return Path(config.RANKING_FILE)
     path = config.DATA_DIR / FILE_NAME
-    return path if path.is_file() else None
+    # A folder or a broken link of that name counts: it must be reported, not passed over
+    return path if os.path.lexists(path) else None
 
 
 def load() -> Rules:

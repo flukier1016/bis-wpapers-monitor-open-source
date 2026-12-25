@@ -325,11 +325,14 @@ def update_partial(conn: sqlite3.Connection, path: str, detail: PaperDetail) -> 
 
 def update_score(
     conn: sqlite3.Connection, path: str, relevance: int, why: str, parts: Sequence[Any] = ()
-) -> None:
-    conn.execute(
-        "UPDATE papers SET relevance = ?, relevance_why = ?, relevance_parts = ? WHERE path = ?",
-        (relevance, why, json.dumps(parts, ensure_ascii=False), path),
-    )
+) -> bool:
+    """存下得分和它的组成；和原来一样就不写。返回有没有变化。"""
+    values = (relevance, why, json.dumps(parts, ensure_ascii=False))
+    return conn.execute(
+        "UPDATE papers SET relevance = ?, relevance_why = ?, relevance_parts = ?"
+        " WHERE path = ? AND (relevance, relevance_why, relevance_parts) IS NOT (?, ?, ?)",
+        (*values, path, *values),
+    ).rowcount > 0
 
 
 def mark_reported(conn: sqlite3.Connection, paths: Sequence[str]) -> None:

@@ -49,7 +49,7 @@ Point an uptime monitor at `/healthz?strict=1`. It answers 503 when no check has
 
 The built-in rules favor fixed income, FX and monetary policy. The page `/ranking` lists the rules in use, and every paper page shows how its score adds up.
 
-1. Copy [`app/ranking.toml`](app/ranking.toml) to `ranking.toml` in the data directory (`./data` unless `DATA_DIR` is set), or set `RANKING_FILE` to another path. The comments in the file explain each setting. Keep only what you change; anything left out keeps its built-in value.
+1. Copy [`app/ranking.toml`](app/ranking.toml) to `ranking.toml` in the data directory (`./data` unless `DATA_DIR` is set), or set `RANKING_FILE` to another path. The comments in the file explain each setting. Keep only what you change; anything left out keeps its built-in value. The two tables of weights are the exception: yours replace the built-in ones as a whole.
 2. Edit it. For example, to follow labor markets instead:
 
    ```toml
@@ -66,7 +66,7 @@ The built-in rules favor fixed income, FX and monetary policy. The page `/rankin
    "crypto*" = -10        # a negative weight moves papers down
    ```
 
-3. See the effect on the papers you already have. This changes nothing:
+3. Compare with the ranking on the site. This changes nothing, and it names the topics that none of your papers mention:
 
    ```sh
    .venv/bin/python tools/ranking_preview.py data/ranking.toml

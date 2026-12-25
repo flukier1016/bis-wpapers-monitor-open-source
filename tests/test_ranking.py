@@ -45,6 +45,13 @@ def _points(score: scoring.Score, kind: str) -> dict[str, int]:
     ("*inflation*", "disinflationary", True), ("dollar*", "dollarization", True), ("dollar*", "petrodollar", False),
     ("on a * basis", "on a daily basis", True), ("on a * basis", "on a basis", False),
     ("fx", "FX", True), ("fx", "effects", False), ("c++", "written in C++", True), ("a.b", "axb", False),
+    # 复数：词尾带 * 前缀的也认；es 只跟在 s、x、ch 这些后面；写成复数的只找复数（futures 不是 future）
+    ("*coin", "Stablecoins and tokens", True), ("*coin", "a coin", True), ("*coin", "coinage", False),
+    ("tax", "Taxes", True), ("branch", "branches", True), ("embargo", "embargoes", True), ("bank", "bankes", False),
+    ("futures", "in the future", False), ("wages", "wage growth", False), ("ETF", "bond ETFs", True),
+    # 两个字母的缩写没有复数；全大写的只找大写
+    ("US", "The paper uses survey data", False), ("US", "This allows us to test", False), ("US", "US banks", True),
+    ("US dollar", "the us dollar", True), ("IT", "it is", False),
 ])
 def test_terms_match_whole_words(term, text, found) -> None:
     assert bool(ranking.term_pattern(term).search(text)) is found
@@ -52,6 +59,8 @@ def test_terms_match_whole_words(term, text, found) -> None:
 
 def test_ignored_phrases_do_not_count_and_do_not_join_their_neighbors() -> None:
     assert not _points(_score("Rates rose ten basis points on a daily basis"), "topic")
+    for phrase in ("on an annual basis", "reviewed on a case-by-case basis", "eroded tax bases", "The market carries a premium"):
+        assert not _points(_score(phrase), "topic"), phrase
     assert _points(_score("Basis points and the cross-currency basis"), "topic") == {"currency": 16, "basis": 14}
     joined = '[topics]\nignore = ["very"]\n[topics.weights]\n"high yield" = 5'
     assert not _points(_score("high very yield", joined), "topic")
@@ -83,7 +92,11 @@ def test_topics_count_once_where_they_are_worth_the_most() -> None:
 def test_the_most_specific_jel_code_counts() -> None:
     """G28 列在规则里（5 分），就不该拿 G2 的 6 分；没列的 G29 才退回 G2。"""
     assert _points(_score(jel_codes=["G28"]), "jel") == {"G28": 5}
-    assert _points(_score(jel_codes=["G29 - Other"]), "jel") == {"G2": 6}
+    listed = _score(jel_codes=["G29 - Other"])
+    assert _points(listed, "jel") == {"G29": 6} and "G29" in listed.why, "写论文自己的代码"
+    assert scoring.describe(listed.parts[0]) == "JEL code G29 (listed as G2)"
+    broad = _score(rules="[jel.weights]\nJ = 8", jel_codes=["J31", "J64", "J21"])
+    assert broad.why.startswith("JEL matches: J21/J31/J64"), "三个都写成 J 就看不出是哪几个"
     assert _points(_score(jel_codes=["E43", "E44", "Q54"]), "jel") == {"E43": 12}
     assert _points(_score(jel_codes=["not a code", "", "E521"]), "jel") == {}
     score = _score(jel_codes=["E43", "E52", "F31", "G12"])
@@ -95,7 +108,15 @@ def test_negative_weights_move_papers_down(lang) -> None:
     score = _score("Stablecoins and bonds", rules, jel_codes=["G21", "E43"])
     assert score.total == 0
     assert _points(score, "topic") == {"bond": 16, "stablecoin*": -40} and _points(score, "floor") == {"": 17}
-    assert lang("Lowered by: G2, stablecoin", "减分项 G2、stablecoin") in score.why
+    assert lang("Lowered by: G21, stablecoin", "减分项 G21、stablecoin") in score.why
+
+
+def test_an_abstract_is_complete_only_with_all_four_parts(lang) -> None:
+    parts = {"focus": "A.", "contribution": "B.", "findings": "C.", "abstract": "D."}
+    label = lang("Complete four-part abstract", "四段式摘要完整")
+    assert label in _score(**parts).why
+    for name in parts:
+        assert label not in _score(**{**parts, name: ""}).why, name
 
 
 def test_reasons_name_the_custom_focus(lang) -> None:
@@ -108,14 +129,6 @@ def test_a_partial_file_keeps_everything_else() -> None:
     assert (rules.high, rules.medium) == (60, 22)
     assert rules.jel == {"J2": 9}, "权重表整张替换"
     assert rules.topics == plain.topics and rules.ignore == plain.ignore
-    assert rules.fingerprint != plain.fingerprint == ranking.current().fingerprint
-
-
-def test_a_new_algorithm_also_counts_as_new_rules(monkeypatch) -> None:
-    """改了打分代码、没改规则文件时，旧论文同样要重算。"""
-    before = ranking.current().fingerprint
-    monkeypatch.setattr(ranking, "ALGORITHM", ranking.ALGORITHM + 1)
-    assert ranking.current().fingerprint != before
 
 
 @pytest.mark.parametrize("text, message", [
@@ -123,9 +136,16 @@ def test_a_new_algorithm_also_counts_as_new_rules(monkeypatch) -> None:
     ("[tiers]\nhgih = 50", "Unknown setting: [tiers] hgih"), ('[tiers]\nhigh = "50"', '[tiers] high must be a number, not "50"'),
     ("[tiers]\nhigh = true", "must be a number"), ("[tiers]\nhigh = 50.5", "whole number"), ("[tiers]\nhigh = 10", "greater than medium"),
     ("[jel.weights]\nE432 = 5", "E432 is not a JEL code"), ("[jel]\nweights = 5", "must be a table"),
-    ('[topics.weights]\n"*" = 5', "is empty"), ('[topics]\nignore = "x"', "list of phrases"), ("[topics]\ntitle = -1", "negative"),
+    ('[topics.weights]\n"*" = 5', "“*” has no letters"), ('[topics]\nignore = "x"', "list of phrases"), ("[topics]\ntitle = -1", "negative"),
     ("[length]\nlong_pages = 10", "long_pages"), ("description = 5", "text in quotes"), ("[topics.weights]\nbond = nan", "number"),
     ("[topics]\ntitle = inf", "number"),
+    # 这几种以前能通过检查，然后让服务起不来
+    ('[topics.weights]\n"-" = 5', "“-” has no letters"), ('[topics]\nignore = ["", "x"]', "“” has no letters"),
+    ('[topics]\nignore = ["–"]', "has no letters"), ("[topics.weights]\nfx = 10000000000000000000", "[topics.weights] fx must be between"),
+    ("[topics]\ntitle = 1e308", "[topics] title must be between"), (f"[jel.weights]\nE4 = {'9' * 400}", "[jel.weights] E4 must be between"), ("[tiers]\nhigh = 10001", "between -10000 and 10000"),
+    # 同一项写两遍：以前要么悄悄只剩一个，要么算两次
+    ("[topics.weights]\nFX = 20\nfx = 1", "“FX” and “fx” are the same entry"), ("[jel.weights]\ne4 = 1\nE4 = 2", "same entry"),
+    ('[topics.weights]\n"exchange rate" = 1\n"exchange-rate" = 2', "same entry"),
 ])
 def test_a_file_with_a_mistake_is_rejected_with_a_reason(monkeypatch, tmp_path, caplog, text, message) -> None:
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
@@ -135,6 +155,14 @@ def test_a_file_with_a_mistake_is_rejected_with_a_reason(monkeypatch, tmp_path, 
     assert rules == _rules(""), "错一处就整份不用"
     assert message in ranking.error() and message in caplog.text
     assert not ranking.is_custom()
+
+
+def test_examples_in_the_readme_work() -> None:
+    import re
+
+    for example in re.findall(r"```toml\n(.*?)```", (ROOT / "README.md").read_text(encoding="utf-8"), re.S):
+        lines = "\n".join(line.strip() for line in example.splitlines())
+        assert _rules(lines).topics != _rules("").topics
 
 
 def test_where_the_file_comes_from(monkeypatch, tmp_path) -> None:
@@ -147,6 +175,14 @@ def test_where_the_file_comes_from(monkeypatch, tmp_path) -> None:
     assert ranking.load().high == 45 and ranking.error() == "The file does not exist", "指定了就不悄悄换成别的文件"
     named.write_bytes("[tiers]\nhigh = 55 # caf\u00e9".encode("latin-1"))
     assert ranking.load().high == 45 and "cannot be read" in ranking.error() and str(tmp_path) not in ranking.error()
+    monkeypatch.setattr(config, "RANKING_FILE", "")
+    (tmp_path / "ranking.toml").unlink()
+    (tmp_path / "ranking.toml").mkdir()
+    assert ranking.load().high == 45 and "directory" in ranking.error(), "放成了文件夹也要说出来"
+    (tmp_path / "ranking.toml").rmdir()
+    (tmp_path / "ranking.toml").symlink_to(tmp_path / "gone.toml")
+    assert ranking.load().high == 45 and ranking.error() == "The file does not exist"
+    monkeypatch.setattr(config, "RANKING_FILE", str(named))
     named.write_text("\ufeff[tiers]\nhigh = 55", encoding="utf-8")
     assert ranking.load().high == 55 and ranking.file_name() == "mine.toml", "Windows 记事本会在开头加 BOM"
 
@@ -157,7 +193,8 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     with db.session(tmp_path / "t.db") as conn:
         for number in ("1400", "1401", "1402"):
-            db.insert_stub(conn, PaperStub(f"/publ/work{number}", number, "Repo markets", teaser="On swaps."), baseline=False)
+            old = number == "1402"
+            db.insert_stub(conn, PaperStub(f"/publ/work{number}", number, "Repo markets", teaser="On swaps."), baseline=old)
         db.update_detail(conn, "/publ/work1400", PaperDetail(abstract="Bonds.", findings="F.", jel_codes=["E43"]))
         db.update_score(conn, "/publ/work1401", 1, "Provisional")
         yield conn
@@ -180,6 +217,44 @@ def test_changed_rules_apply_to_stored_papers_once(store, monkeypatch, tmp_path)
     assert pipeline.rescore(store) == 2 and _stored(store, "1400")["relevance"] == 12 + 60 + 6 + 3
     monkeypatch.setattr(i18n, "LANG", "zh")
     assert pipeline.rescore(store) == 2 and "主题词" in _stored(store, "1400")["relevance_why"], "理由跟着界面语言走"
+
+
+def test_scores_follow_new_scoring_code(store, monkeypatch) -> None:
+    """改了打分代码、没改规则文件时，旧论文同样要重算。"""
+    pipeline.rescore(store)
+    real = scoring.score_paper
+    monkeypatch.setattr(scoring, "score_paper", lambda *args, **kwargs: real("The yield curve", *args[1:], **kwargs))
+    assert pipeline.rescore(store) == 2 and _stored(store, "1400")["relevance"] == 12 + 24 + 8 + 6 + 3
+
+
+def test_scores_follow_later_changes_to_a_paper(store, monkeypatch) -> None:
+    """打分之后标题、JEL 和页数都可能再变，分数和它的组成要跟着变。"""
+    pipeline.rescore(store)
+    db.mark_reported(store, ["/publ/work1400", "/publ/work1401"])
+    renamed = PaperStub("/publ/work1400", "1400", "Money markets", teaser="On swaps.")
+    rest = [PaperStub(f"/publ/work{n}", n, "Repo markets", teaser="On swaps.") for n in ("1401", "1402")]
+    # 摘要还没上、JEL 先有了：发过简报的论文走 complete_reported
+    fake = FakeClient([renamed, *rest], details={"/publ/work1401": PaperDetail(jel_codes=["F31"], pdf_pages=20)})
+    use_client(monkeypatch, fake)
+    monkeypatch.setattr(config, "MIN_BASELINE_PAPERS", 1)
+    assert pipeline.run_check(store, send_email=False).status == "ok"
+    paper, waiting = _stored(store, "1400"), _stored(store, "1401")
+    assert paper["title"] == "Money markets" and paper["relevance"] == 12 + 8 + 6 + 3
+    assert waiting["relevance"] == 12 + 18 + 8 + 3 and waiting["relevance_why"].startswith("Provisional (abstract not available yet); JEL matches: F31")
+
+    db.update_pdf(store, "/publ/work1400", "https://www.bis.org/x.pdf", 90)
+    use_client(monkeypatch, FakeClient([], details={}))
+    store.execute("UPDATE papers SET pdf_url = '/publ/work1402.pdf' WHERE series = '1402'")
+    pipeline.refresh_pdf_links(store, 5)
+    assert _stored(store, "1400")["relevance"] == 12 + 8 + 6 + 3 - 6
+
+
+def test_text_from_an_older_parser_is_not_called_missing(store) -> None:
+    """旧解析器只存下一部分的论文会重新排队，但页面上已经有摘要，不能写「尚无摘要」。"""
+    store.execute("UPDATE papers SET detail_fetched = 0 WHERE series = '1400'")
+    pipeline.rescore(store)
+    paper = _stored(store, "1400")
+    assert "Provisional" not in paper["relevance_why"] and paper["relevance"] == 12 + 18 + 8 + 6 + 3
 
 
 def test_fetching_and_rescoring_agree(store, monkeypatch) -> None:
@@ -255,7 +330,8 @@ def test_preview_compares_without_changing_anything(store, monkeypatch, tmp_path
     assert preview.main([str(mine), "--limit", "1"]) == 0
     out = capsys.readouterr().out
     assert out.splitlines()[1].split()[:7] == ["1", "3", "63", "21", "high", "No", "1402"]
-    assert "No 1400" not in out and "3 of 3 papers change their rank." in out
+    assert "No 1400" not in out and "3 of 3 papers get another score, 3 another rank." in out
+    assert "none of these papers" not in out
     assert [tuple(row) for row in store.execute("SELECT * FROM papers")] == before
     store.execute("UPDATE papers SET pub_date = '2026-12-0' || substr(series, 4)")
     store.commit()
@@ -265,5 +341,16 @@ def test_preview_compares_without_changing_anything(store, monkeypatch, tmp_path
     assert listed == ["1402", "1401", "1400"], "同分时新的在前"
     mine.write_text("[tiers]\nhigh = 1", encoding="utf-8")
     assert preview.main([str(mine)]) == 1 and "greater than medium" in capsys.readouterr().err
+
+    # README 的做法：文件已经放进数据目录，网站还没重启。旧分数要取网站现在显示的，不能自己比自己
+    placed = tmp_path / "ranking.toml"
+    placed.write_text("[tiers]\nhigh = 30\nmedium = 5\n[topics.weights]\ntree = 60\nshrub = 1", encoding="utf-8")
+    ranking.load()
+    for argv in ([str(placed)], []):
+        assert preview.main(argv) == 0
+        out = capsys.readouterr().out
+        assert out.splitlines()[1].split()[:7] == ["1", "3", "63", "21", "high", "No", "1402"]
+        assert "now   high: 1  medium: 1  low: 1" in out, "旧标签按网站正在用的分档"
+        assert "Topics found in none of these papers: shrub" in out
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "none" / "x.db")
     assert preview.main([]) == 2 and not (tmp_path / "none").exists()

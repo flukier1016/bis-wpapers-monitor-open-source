@@ -100,37 +100,29 @@ def _rank(conn: sqlite3.Connection, path: str) -> None:
     db.update_score(conn, path, score.total, score.why, score.parts)
 
 
-def score_provisionally(conn: sqlite3.Connection) -> int:
-    """给没抓到摘要的新论文按标题和列表摘要暂评一个分，免得在简报里显示成「0 分，低」。
-
-    之后抓到正文时会按完整内容重新评分。
-    """
-    scored = 0
-    for row in db.unreported(conn):
-        if row["detail_fetched"]:
-            continue
-        _rank(conn, row["path"])
-        scored += 1
-    conn.commit()
-    return scored
-
-
 def rescore(conn: sqlite3.Connection) -> int:
-    """排序规则或界面语言变了，就把已入库的论文重算一遍；没变就什么都不做。启动时调用。
+    """让分数和库里现有的内容、现在的规则一致，返回改了几篇。启动时、每次检查和补抓之后都调用。
 
-    不重算的话，改了规则只影响之后的新论文，新旧分数混在一起没法比。
+    分数过期的原因很多：换了规则或界面语言、升级了打分代码，BIS 事后更正标题，后来才补上
+    JEL 或页数。逐处去补容易漏，所以每次都从头核一遍（1400 篇约 0.7 秒），只写有变化的。
+
+    还没报告的新论文即使没抓到摘要，也按标题和列表摘要暂评一个分，免得在简报里显示成
+    「0 分，低」。从没评过分的旧论文不动。
     """
-    key = f"{ranking.current().fingerprint} {i18n.LANG}"
-    if db.get_meta(conn, "ranking") == key:
-        return 0
-    rows = conn.execute("SELECT path FROM papers WHERE detail_fetched = 1 OR relevance_why != ''").fetchall()
+    changed = 0
+    rows = conn.execute(
+        "SELECT * FROM papers WHERE detail_fetched = 1 OR relevance_why != '' OR reported_at IS NULL"
+    ).fetchall()
     for row in rows:
-        _rank(conn, row["path"])
-    db.set_meta(conn, "ranking", key)
+        score = scoring.score_stored(db.row_to_dict(row))
+        if db.update_score(conn, row["path"], score.total, score.why, score.parts):
+            changed += 1
+    # 预览工具要按网站正在用的分档显示旧标签，而规则文件那时往往已经换成新的了
+    db.set_meta(conn, "tiers", f"{ranking.current().high} {ranking.current().medium}")
     conn.commit()
-    if rows:
-        log.info(_("The ranking rules changed; %d papers were scored again"), len(rows))
-    return len(rows)
+    if changed:
+        log.info(_("%d papers have a new score"), changed)
+    return changed
 
 
 def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -> int:
@@ -147,6 +139,7 @@ def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -
         except Exception:  # 补旧论文失败不影响这次检查；归档没写成就整篇回滚，下次重来
             conn.rollback()
             log.exception(_("Could not complete %s"), path)
+    rescore(conn)
     if done:
         log.info(_("Added abstracts to %d papers from earlier digests"), done)
     return done
@@ -170,6 +163,7 @@ def backfill_details(conn: sqlite3.Connection, limit: int) -> int:
                     done += 1
             except Exception:  # 单篇失败不应中断整批
                 log.exception(_("Backfill failed: %s"), path)
+    rescore(conn)
     log.info(_("Backfilled %d of %d papers"), done, len(paths))
     return done
 
@@ -228,6 +222,7 @@ def refresh_pdf_links(conn: sqlite3.Connection, limit: int) -> dict[str, int]:
                 except Exception:  # 单篇失败不应中断整批
                     failed += 1
                     log.exception(_("Could not refresh the PDF link: %s"), path)
+        rescore(conn)           # 页数补上了，篇幅分可能跟着变
     remaining = db.count_stale_pdf(conn)
     log.info(
         _("PDF links: %d refreshed, %d broken links cleared, %d failed, %d remaining"),
@@ -328,7 +323,7 @@ def _check(
             except Exception:
                 log.exception(_("Could not fetch details: %s"), path)
 
-        score_provisionally(conn)
+        rescore(conn)
 
         # 重新从库里读，拿到打分后的完整记录并按优先级排序
         rows = db.unreported(conn)

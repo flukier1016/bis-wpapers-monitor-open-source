@@ -65,16 +65,21 @@ G01 = 8
 G18 = 5
 
 # Whole words and phrases in the title, the keywords and the Focus and Abstract
-# text. Case, plurals and hyphens do not matter: "exchange rate" also finds
-# "exchange rates" and "exchange-rate". Each term counts once, where it is worth
-# the most. "*" stands for any letters at the start or end of a term:
-# "dollar*" finds "dollarization" and "*liquidity" finds "illiquidity".
+# text. Each term counts once, where it is worth the most.
+#   "exchange rate"  also finds "exchange rates" and "Exchange-rate"; a term in
+#                    the plural finds only the plural, so write the singular
+#   "US"             a term in capitals finds only capitals, not "us"
+#   "dollar*"        finds "dollarization"; "*liquidity" finds "illiquidity"
 [topics]
 title = 2.0             # the weight is multiplied by this in the title,
 keywords = 1.5          # by this in the keywords
 text = 1.0              # and by this in the text
-# Phrases to skip. "basis" below means the cross-currency basis, not these.
-ignore = ["basis point", "on the basis of", "on a * basis", "carry out"]
+# Phrases to skip. "basis" and "carry" below mean the cross-currency basis and
+# the carry trade, not these.
+ignore = [
+    "basis point", "on the basis of", "on a * basis", "on an * basis",
+    "case-by-case basis", "bases", "carries", "carry out",
+]
 
 [topics.weights]
 "yield curve" = 12

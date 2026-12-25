@@ -565,7 +565,7 @@ def test_refresh_pdf_links_fixes_legacy_urls_without_touching_abstracts(conn, mo
     conn.execute("INSERT INTO summaries (series) VALUES ('1360')")   # 有中文总结的那篇
     old_detail = PaperDetail(abstract="Old abstract.", findings="Old findings.",
                              jel_codes=["F34 - International Lending"], pdf_pages=37)
-    db.update_detail(conn, "/publ/work1369", old_detail, relevance=55, relevance_why="JEL 命中 F3")
+    db.update_detail(conn, "/publ/work1369", old_detail)
     # WP1287：上一版刷新存进来的坏链接（BIS 页上挂的测试文件，标 0 页）
     db.update_detail(conn, "/publ/work1287", PaperDetail(abstract="Kept.", pdf_pages=0,
                      pdf_url="https://www.bis.org/publications/working-paper-4444-test-cloned.pdf"))
@@ -593,6 +593,10 @@ def test_refresh_pdf_links_fixes_legacy_urls_without_touching_abstracts(conn, mo
     })
     use_client(monkeypatch, client)
 
+    pipeline.rescore(conn)
+    before = dict(db.get_paper(conn, "/publ/work1369"))
+    assert before["relevance"] > 0
+
     result = pipeline.refresh_pdf_links(conn, limit=10)
 
     assert result == {"refreshed": 3, "cleared": 2, "failed": 1, "remaining": 2}
@@ -605,8 +609,7 @@ def test_refresh_pdf_links_fixes_legacy_urls_without_touching_abstracts(conn, mo
     assert client.sources["/publ/work1323"] == "https://www.bis.org/publ/work1323.htm"
 
     kept = db.get_paper(conn, "/publ/work1369")
-    assert kept["pdf_url"] == new_pdf("1369")
-    assert kept["abstract"] == "Old abstract." and kept["relevance"] == 55, "已抓过的摘要和评分不动"
+    assert dict(kept) == {**before, "pdf_url": new_pdf("1369")}, "已抓过的只换 PDF 地址，摘要、JEL 和评分都不动"
     assert "F34 - International Lending" in kept["jel_codes"], "旧接口带释义的 JEL 保留"
     assert kept["pdf_pages"] == 37, "页数原来就有，不改"
 

@@ -25,9 +25,9 @@ class Part(NamedTuple):
     """One line of a score. Stored as a JSON list, so new fields go at the end."""
 
     kind: str               # jel | jel_limit | topic | structure | length | floor
-    name: str               # the JEL prefix, the topic, the part of the summary or the page count
+    name: str               # the JEL code of the paper, the topic, the part of the summary or the page count
     points: int
-    place: str = ""         # topics only: title | keywords | text
+    place: str = ""         # topics: title | keywords | text; JEL: the listed prefix, unless it is the code itself
 
 
 @dataclass(frozen=True)
@@ -43,23 +43,22 @@ def _jel_parts(rules: ranking.Rules, codes: list[str]) -> list[Part]:
 
     Without the limits, a paper would rank high for listing many codes.
     """
-    best: dict[str, tuple[int, str]] = {}
+    best: dict[str, tuple[int, str, str]] = {}
     for text in codes:
         found = re.match(r"\s*([A-Za-z]\d{0,2})(?![A-Za-z\d])", text)      # "F34 - International Lending"
         if not found:
             continue
         code = found.group(1).upper()
         prefix, weight = rules.jel_weight(code)
-        if weight and weight > best.get(code[:2], (float("-inf"), ""))[0]:
-            best[code[:2]] = (weight, prefix)
+        if weight and (code[:2] not in best or weight > best[code[:2]][0]):
+            best[code[:2]] = (weight, code, "" if prefix == code else prefix)
 
-    ordered = sorted(best.values(), key=lambda item: (-item[0], item[1]))
-    raised = [(weight, prefix) for weight, prefix in ordered if weight > 0][: rules.jel_max_groups]
-    parts = [Part("jel", prefix, weight) for weight, prefix in raised]
-    over = sum(weight for weight, _prefix in raised) - rules.jel_max_points
+    ordered = [Part("jel", code, weight, prefix) for weight, code, prefix in sorted(best.values(), key=lambda b: (-b[0], b[1]))]
+    parts = [part for part in ordered if part.points > 0][: rules.jel_max_groups]
+    over = sum(part.points for part in parts) - rules.jel_max_points
     if over > 0:
         parts.append(Part("jel_limit", "", -over))
-    return parts + [Part("jel", prefix, weight) for weight, prefix in ordered if weight < 0]
+    return parts + [part for part in ordered if part.points < 0]
 
 
 def _topic_parts(rules: ranking.Rules, title: str, detail: PaperDetail) -> list[Part]:
@@ -112,18 +111,22 @@ def score_paper(
     if total < 0:
         parts.append(Part("floor", "", -total))
         total = 0
-    complete = not provisional and all(getattr(detail, name) for name in rules.structure)
+    complete = not provisional and all((detail.focus, detail.contribution, detail.findings, detail.abstract))
     return Score(total, _why(rules, parts, provisional=provisional, complete=complete), tuple(parts))
 
 
 def score_stored(paper: dict[str, Any], rules: ranking.Rules | None = None) -> Score:
     """Score a paper from the database (a dictionary from db.row_to_dict)."""
     detail = PaperDetail(
-        focus=paper["focus"], contribution=paper["contribution"], findings=paper["findings"],
-        abstract=paper["abstract"] or ("" if paper["detail_fetched"] else paper["teaser"]),
+        focus=paper["focus"], contribution=paper["contribution"], findings=paper["findings"], abstract=paper["abstract"],
         jel_codes=paper["jel_codes"], keywords=paper["keywords"], pdf_pages=paper["pdf_pages"],
     )
-    return score_paper(paper["title"], detail, provisional=not paper["detail_fetched"], rules=rules)
+    # Not detail_fetched alone: a paper that an older parser stored in part waits to be
+    # fetched again, but its page already shows that part, so it counts
+    provisional = not paper["detail_fetched"] and not detail.has_summary
+    if provisional:
+        detail.abstract = paper["teaser"]
+    return score_paper(paper["title"], detail, provisional=provisional, rules=rules)
 
 
 def _why(rules: ranking.Rules, parts: list[Part], *, provisional: bool, complete: bool) -> str:
@@ -154,6 +157,8 @@ def _why(rules: ranking.Rules, parts: list[Part], *, provisional: bool, complete
 
 def describe(part: Part) -> str:
     """One part of a score in words, for the paper page."""
+    if part.kind == "jel" and part.place:
+        return _("JEL code {code} (listed as {prefix})").format(code=part.name, prefix=part.place)
     if part.kind == "jel":
         return _("JEL code {code}").format(code=part.name)
     if part.kind == "jel_limit":
