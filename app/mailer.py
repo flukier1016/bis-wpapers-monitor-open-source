@@ -149,21 +149,24 @@ def _send(msg: EmailMessage) -> tuple[bool, str]:
     return True, status
 
 
+def build_digest(papers: Sequence[dict[str, Any]], *, checked: str = "") -> EmailMessage:
+    """一封完整的简报邮件，只生成、不发送。"""
+    return _build(
+        render.digest_title(len(papers)),
+        render.to_text(papers, checked=checked), render.to_html(papers, checked=checked),
+    )
+
+
 def send_digest(papers: Sequence[dict[str, Any]]) -> tuple[bool, str]:
     if not config.EMAIL_ENABLED:
         return False, _("skipped (SMTP not configured)")
-    subject = render.digest_title(len(papers))
-    msg = _build(subject, render.to_markdown(papers), render.to_html(papers))
-    return _send(msg)
+    return _send(build_digest(papers))
 
 
 def send_empty_notice() -> tuple[bool, str]:
     if not config.EMAIL_ENABLED:
         return False, _("skipped (SMTP not configured)")
-    msg = _build(
-        render.digest_title(0), render.to_markdown([]), render.to_html([])
-    )
-    return _send(msg)
+    return _send(build_digest([]))
 
 
 def probe_egress() -> dict[str, str]:

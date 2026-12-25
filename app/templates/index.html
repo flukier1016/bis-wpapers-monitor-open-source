@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import expander %}
+{% block feed %}{{ filters.link("/feed.atom", sort="") }}{% endblock %}
 {% block content %}
 
 {# 全站每页都要有 h1：顶栏的品牌名是链接不是标题，屏幕阅读器按标题导航时
@@ -92,6 +93,8 @@
   {% if filters.active %}{{ _n("{count} matching result", "{count} matching results", total) }}
   {%- else %}{{ _n("{count} result", "{count} results", total) }}{% endif %}
   · {{ _("Page {page} of {pages}").format(page=page, pages=pages) }}
+  · <a href="{{ filters.link("/feed.atom", sort="") }}">
+      {{- _("Subscribe to these results") if filters.active else _("Subscribe") }} (RSS)</a>
   {%- if filters.q %} · {{ _("Every word has to appear; put a phrase in quotes") }}{% endif %}
 </p>
 

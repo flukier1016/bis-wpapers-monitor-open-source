@@ -125,6 +125,14 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     return conn
 
 
+def connect_read_only(path: Path) -> sqlite3.Connection:
+    """给只看不改的命令行工具用。文件不存在时抛 sqlite3.OperationalError，不会新建一个空库。"""
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    search.register(conn)
+    return conn
+
+
 def ensure_columns(
     conn: sqlite3.Connection, table: str, columns: dict[str, str]
 ) -> list[str]:
@@ -455,6 +463,9 @@ def needs_detail(conn: sqlite3.Connection, limit: int) -> list[str]:
 _ORDERINGS = {
     "date": "pub_date DESC, CAST(series AS INTEGER) DESC",
     "relevance": "relevance DESC, pub_date DESC, CAST(series AS INTEGER) DESC",
+    # 订阅源用：BIS 偶尔补挂旧日期的论文，按发布日排会沉下去，订阅的人就看不到
+    "arrival": "CASE WHEN is_baseline = 1 THEN pub_date ELSE substr(first_seen_at, 1, 10) END DESC,"
+               " pub_date DESC, CAST(series AS INTEGER) DESC",
 }
 
 
@@ -589,6 +600,15 @@ def last_digest_run(conn: sqlite3.Connection) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT * FROM runs WHERE status = 'ok' AND new_paths != '[]' ORDER BY id DESC LIMIT 1"
     ).fetchone()
+
+
+def latest_digest(conn: sqlite3.Connection) -> tuple[list[dict[str, Any]], str]:
+    """最近一期简报里的论文（按优先级排好）和那次检查的完成时间。还没有过就是空列表。"""
+    run = last_digest_run(conn)
+    paths = json.loads(run["new_paths"] or "[]") if run else []
+    papers = [row_to_dict(row) for path in paths if (row := get_paper(conn, path))]
+    papers.sort(key=lambda paper: -paper["relevance"])
+    return papers, (run["finished_at"] or "") if run else ""
 
 
 def last_success(conn: sqlite3.Connection) -> str:

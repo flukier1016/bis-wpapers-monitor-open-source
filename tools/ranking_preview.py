@@ -9,7 +9,6 @@ Reads the papers stored by the monitor (DATA_DIR) and changes nothing.
 from __future__ import annotations
 
 import argparse
-import sqlite3
 import sys
 from collections import Counter
 from pathlib import Path
@@ -23,9 +22,8 @@ LABELS = ("high", "medium", "low")
 
 def stored_papers(path: Path) -> list[dict]:
     """Every paper that has a score, newest first."""
-    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    conn = db.connect_read_only(path)
     try:
-        conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT * FROM papers WHERE detail_fetched = 1 OR relevance_why != ''"
             " ORDER BY pub_date DESC, CAST(series AS INTEGER) DESC"

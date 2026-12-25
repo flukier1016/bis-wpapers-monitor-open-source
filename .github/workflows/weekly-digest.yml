@@ -101,6 +101,8 @@ jobs:
           echo "subject=$(jq -r '.subject' response.json)" >> "$GITHUB_OUTPUT"
           echo "recipients=$(jq -r '.recipients | join(",")' response.json)" >> "$GITHUB_OUTPUT"
           jq -r '.html' response.json > digest.html
+          # Services older than this workflow have no .text
+          jq -r '.text // .markdown // ""' response.json > digest.txt
           echo "Preview generated."
 
       - name: Dry run (no email or delivery record)
@@ -140,6 +142,7 @@ jobs:
           echo "subject=$(jq -r '.subject' response.json)" >> "$GITHUB_OUTPUT"
           echo "recipients=$(jq -r '.recipients | join(",")' response.json)" >> "$GITHUB_OUTPUT"
           jq -r '.html' response.json > digest.html
+          jq -r '.text // .markdown // ""' response.json > digest.txt
           jq -r '.paths[]' response.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: 发送邮件
@@ -157,6 +160,7 @@ jobs:
           from: BIS Working Papers Monitor <${{ secrets.SMTP_USER }}>
           to: ${{ steps.preview.outputs.recipients || steps.prepare.outputs.recipients }}
           subject: ${{ steps.preview.outputs.subject || steps.prepare.outputs.subject }}
+          body: file://digest.txt
           html_body: file://digest.html
           convert_markdown: false
 
@@ -180,7 +184,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: digest-${{ github.run_number }}
-          path: digest.html
+          path: |
+            digest.html
+            digest.txt
           retention-days: 14
 
       - name: 结果小结

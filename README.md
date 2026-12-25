@@ -76,13 +76,45 @@ The built-in rules favor fixed income, FX and monetary policy. The page `/rankin
 
 A file with a mistake is not used: the built-in rules stay in place, and `/ranking` and the log say what is wrong.
 
+## Pages, feed and formats
+
+| Address | What it gives |
+|---|---|
+| `/` | The papers, with search and filters |
+| `/paper/1404` | One paper, with the parts of its score |
+| `/feed.atom` | The newest papers for any RSS reader; `limit` up to 100 |
+| `/api/papers.json` | The papers as JSON; `sort=relevance`, `limit` up to 500, `offset` |
+| `/digest/latest.html`, `.txt`, `.md` | The latest digest as a web page, plain text or Markdown |
+| `/ranking`, `/runs`, `/healthz` | The ranking rules, the history of checks, the state of the service |
+| `/thesis` | Chinese-language research notes |
+
+The home page, the feed and the JSON take the same filters:
+
+| Parameter | Example | Finds |
+|---|---|---|
+| `q` | `dollar "term structure"` | Papers that contain every word, in any field; quotes keep a phrase together |
+| `jel` | `E5` | Papers with a code that starts like this, such as E52 or E58 |
+| `year` | `2026` | Papers published in that year |
+| `topic` | `Exchange rates` | Papers with that BIS topic |
+| `tier` | `high` | `high`, `medium` or `low` priority |
+| `view` | `scored` | Papers with an abstract; `zh` finds papers with Chinese notes |
+
+To follow only some papers, subscribe to a filtered list, for example `/feed.atom?tier=high` or `/feed.atom?jel=E5`.
+
+To see a digest without sending anything:
+
+```sh
+.venv/bin/python tools/digest.py                             # the latest digest as plain text
+.venv/bin/python tools/digest.py --format eml > digest.eml   # the complete email, for a mail client
+```
+
 ## How it works
 
 The app walks the paginated BIS publications listing and queries paper pages, stores identifiers in SQLite, and compares each list with the existing baseline. Minimum-list-size checks help detect incomplete responses. Priorities combine JEL classifications, topics, abstract completeness and page count; see [Change the ranking](#change-the-ranking). Rankings express system rules, not the authors' views.
 
 The BIS website can change without notice, which may break retrieval. A full check currently requests about 140 listing pages, using a configurable delay; if the advertised total changes or the parsed count is incomplete, the check fails without changing the baseline. BIS also lists supplemental appendices without a working-paper number; those are counted for completeness but are not treated as separate papers. Duplicate series numbers are combined only when dates match and either titles or author sets agree; ambiguous conflicts stop the check. Tests use saved page fixtures; they detect regressions against those snapshots but do **not** detect an upstream change by themselves. Review service logs and verify live behavior separately.
 
-The dashboard provides `/`, `/paper/{series}`, `/ranking`, `/runs`, `/thesis`, `/digest/latest.md`, `/api/papers.json`, and `/healthz`. `/api/papers.json` takes the same filters as the home page: `q` (every word has to appear, `"a phrase"` in quotes), `jel` (`E5` also finds E52 and E58), `year`, `topic`, `tier` (`high`, `medium` or `low`), `view=scored` for papers with an abstract, `sort=relevance`, plus `limit` and `offset`. The optional `/thesis` collection contains existing **Chinese-language research notes**. Their review statuses describe the project's checks, not a guarantee of accuracy. Verify figures and attribution against the original paper before citing. Notes are unofficial, not BIS translations, and the BIS does not guarantee their accuracy or completeness. Each note links to its original source when the corresponding paper is available.
+The optional `/thesis` collection contains existing **Chinese-language research notes**. Their review statuses describe the project's checks, not a guarantee of accuracy. Verify figures and attribution against the original paper before citing. Notes are unofficial, not BIS translations, and the BIS does not guarantee their accuracy or completeness. Each note links to its original source when the corresponding paper is available.
 
 ## Tests
 

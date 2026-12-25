@@ -1,12 +1,14 @@
 """FastAPI 应用：只读仪表盘 + 受保护的管理端点。"""
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import re
 import secrets
 import unicodedata
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from html import escape as html_escape, unescape as html_unescape
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from . import config, db, exporter, i18n, mailer, pipeline, ranking, render, scheduler, scoring, site_defaults, summaries
+from . import config, db, exporter, feed, i18n, mailer, pipeline, ranking, render, scheduler, scoring, site_defaults, summaries
 from .i18n import _, _n
 from .search import Filters
 
@@ -384,16 +386,21 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=config.SITE_TITLE, lifespan=lifespan, docs_url=None, redoc_url=None)
 
 
+def _wants_json(request: Request) -> bool:
+    """接口、管理端点和给程序读的文件，出错时回 JSON；其余回一个能点回去的页面。"""
+    path = request.url.path
+    return (
+        path.startswith(("/api/", "/admin/"))
+        or path.endswith((".json", ".md", ".txt", ".atom"))
+        or "application/json" in request.headers.get("accept", "")
+    )
+
+
 # 浏览器里访问不存在的页面时，FastAPI 默认回一个裸 JSON，
 # 既没有导航也没有返回入口，是个死胡同。API 路径仍保持 JSON。
 @app.exception_handler(StarletteHTTPException)
 async def _http_error(request: Request, exc: StarletteHTTPException) -> Response:
-    wants_json = (
-        request.url.path.startswith(("/api/", "/admin/"))
-        or request.url.path.endswith((".json", ".md"))
-        or "application/json" in request.headers.get("accept", "")
-    )
-    if wants_json:
+    if _wants_json(request):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
     return templates.TemplateResponse(
         request,
@@ -413,7 +420,7 @@ async def _validation_error(
     或手改 URL 把 page 调到 500 以上。回一个能点回去的页面，
     比一段 JSON 报错有用得多。
     """
-    if request.url.path.startswith(("/api/", "/admin/")):
+    if _wants_json(request):
         return JSONResponse({"detail": exc.errors()}, status_code=422)
     return templates.TemplateResponse(
         request,
@@ -731,19 +738,50 @@ def api_papers(
     return {"total": db.count_papers(conn, filters), "items": items}
 
 
-@app.get("/digest/latest.md", response_class=PlainTextResponse)
-def latest_digest_md(conn=Depends(get_conn)) -> str:
-    """最近一期有新论文的简报，Markdown 格式（可直接 curl 下来 commit 进仓库）。"""
-    last = db.last_digest_run(conn)
-    if not last:
-        return _("No digest yet: no check has found new papers.") + "\n"
-    import json as _json
+@app.api_route("/feed.atom", methods=["GET", "HEAD"])
+def atom_feed(
+    request: Request,
+    filters: Filters = Depends(paper_filters),
+    limit: int = Query(30, ge=1, le=100),
+    conn=Depends(get_conn),
+) -> Response:
+    """订阅源。参数和首页一样，所以可以只订阅某个 JEL 代码或高优先级的论文；始终新的在前。"""
+    filters = replace(filters, sort="date")
+    rows = db.list_papers(conn, replace(filters, sort="arrival"), limit=limit)
+    views = {"scored": _("Abstract available"), "zh": _("Chinese notes")}
+    body = feed.build(
+        [db.row_to_dict(row) for row in rows],
+        base=config.PUBLIC_URL or str(request.base_url).rstrip("/"),
+        link=filters.link("/feed.atom", limit="" if limit == 30 else limit),
+        page=filters.link(),
+        about=" · ".join(filter(None, [
+            filters.q, filters.jel and f"JEL {filters.jel}", filters.year, filters.topic,
+            filters.tier and _("{level} priority").format(level=scoring.tier_label(filters.tier)), views.get(filters.view),
+        ])),
+    )
+    # 阅读器每隔几十分钟就来一次，内容没变就不必重发
+    etag = f'"{hashlib.sha256(body).hexdigest()[:32]}"'
+    seen = {tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")}
+    if seen & {etag, "*"}:
+        return Response(status_code=304, headers={"ETag": etag})
+    return Response(body, media_type=feed.CONTENT_TYPE, headers={"ETag": etag})
 
-    paths = _json.loads(last["new_paths"] or "[]")
-    papers = [db.row_to_dict(r) for p in paths if (r := db.get_paper(conn, p))]
-    papers.sort(key=lambda x: -int(x.get("relevance") or 0))
-    checked = f"{render.local_time(last['finished_at'])} ({config.TIMEZONE})"
-    return render.to_markdown(papers, checked=checked)
+
+@app.api_route("/digest/latest.{kind}", methods=["GET", "HEAD"])
+def latest_digest(kind: str, conn=Depends(get_conn)) -> Response:
+    """最近一期有新论文的简报：md 可以 curl 下来存档，html 就是邮件的样子，txt 是邮件的文字部分。"""
+    formats = {
+        "md": (render.to_markdown, PlainTextResponse),
+        "html": (render.to_html, HTMLResponse),
+        "txt": (render.to_text, PlainTextResponse),
+    }
+    if kind not in formats:
+        raise HTTPException(status_code=404, detail=_("Available formats: {formats}").format(formats=", ".join(formats)))
+    papers, finished = db.latest_digest(conn)
+    if not papers:
+        return PlainTextResponse(_("No digest yet: no check has found new papers.") + "\n")
+    draw, answer = formats[kind]
+    return answer(draw(papers, checked=f"{render.local_time(finished)} ({config.TIMEZONE})"))
 
 
 # ---------------------------------------------------------------- 管理端点
@@ -852,6 +890,7 @@ def admin_prepare_digest(admin: None = Depends(require_admin)) -> dict[str, Any]
         "subject": f"{config.MAIL_SUBJECT_PREFIX} {render.digest_title(len(papers))}".strip(),
         "recipients": config.MAIL_TO,
         "html": render.to_html(papers),
+        "text": render.to_text(papers),
         "markdown": render.to_markdown(papers),
     }
 
@@ -892,6 +931,7 @@ def admin_preview_digest(
         "subject": subject,
         "recipients": config.MAIL_TO,
         "html": html,
+        "text": render.to_text(papers, title=title),
         "markdown": render.to_markdown(papers, title=title),
     }
 

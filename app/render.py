@@ -1,4 +1,4 @@
-"""简报渲染：同一份数据分别产出 Markdown（归档）与 HTML（邮件）。
+"""简报渲染：同一份数据分别产出 HTML（邮件）、纯文本（邮件的文字部分）和 Markdown（归档）。
 
 关于内容边界的原则（必须基于原文、区分作者结论与分析）：
   * Focus / Contribution / Findings / Abstract 四段**逐字来自 BIS 官方摘要页**，
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
 from datetime import datetime
 from typing import Any, Sequence
 from zoneinfo import ZoneInfo
@@ -217,6 +218,74 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|")
 
 
+# ---------------------------------------------------------------- 纯文本
+_TEXT_WIDTH = 76
+# 汉字之间可以断行，但句读不能落到行首；其他文字只在空格处断，网址因此保持完整
+_PIECE = re.compile(r"\s+|[“‘（《「]?[\u3400-\u9fff][，。；：、！？）”’》」]*|[^\s\u3400-\u9fff]+")
+
+
+def _columns(text: str) -> int:
+    """等宽字体下占几列：汉字和全角标点占两列。"""
+    return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in text)
+
+
+def _wrap(text: str, indent: str = "") -> str:
+    """折行。indent：第二行起的缩进。"""
+    lines: list[str] = []
+    for paragraph in text.splitlines():
+        line = ""
+        for piece in _PIECE.findall(paragraph):
+            if line.strip() and _columns(line + piece.rstrip()) > _TEXT_WIDTH:
+                lines.append(line.rstrip())
+                line = indent
+            line += piece if line.strip() else piece.lstrip()
+        lines.append(line.rstrip())
+    return "\n".join(lines)
+
+
+def to_text(papers: Sequence[dict[str, Any]], *, title: str = "", checked: str = "") -> str:
+    """没有任何标记的版本：给只显示文字的邮件客户端和终端看。"""
+    out: list[str] = []
+    add = out.append
+    colon = _(": ")
+    heading = title or digest_title(len(papers))
+
+    add(_wrap(heading))
+    add("=" * min(_columns(heading), _TEXT_WIDTH))
+    add(f"{_('Checked')}{colon}{checked or stamp()}")
+    add(f"{_('Source')}{colon}{config.BIS_SOURCE_PAGE}")
+    if config.PUBLIC_URL:
+        add(f"{_('Dashboard')}{colon}{config.PUBLIC_URL}")
+    add("")
+    if not papers:
+        add(_("No new papers found in this check."))
+        return "\n".join(out) + "\n"
+
+    if len(papers) > 1:
+        add(_("Summary (ranked by reading priority)"))
+        add("")
+        for i, p in enumerate(papers, 1):
+            add(_wrap(f"{i}. {_score(p)} · No {p['series']} · {p['title']}", "   "))
+            add("   " + _wrap(" · ".join(filter(None, [_authors(p), p.get("pub_date"), _pdf_note(p)])), "   "))
+            add("   " + _wrap(p.get("relevance_why") or "—", "   "))
+        add("")
+        add(_wrap(ranking_note()))
+        add("")
+    add(_wrap(coverage_note()))
+
+    for i, p in enumerate(papers, 1):
+        out += ["", "-" * _TEXT_WIDTH, _wrap(f"{i}. {p['title']}", "   "), "-" * _TEXT_WIDTH]
+        for label, text, url in _facts(p):
+            value = url + (_(" ({note})").format(note=text) if text else "") if url else text
+            add(_wrap(f"{label}{colon}{value}", "  "))
+        sections = body_sections(p)
+        for label, provenance, text in sections:
+            out += ["", _wrap(f"{label}" + _(" ({note})").format(note=provenance)), "", _wrap(text)]
+        if not sections:
+            out += ["", _wrap(no_abstract_note())]
+    return "\n".join(out) + "\n"
+
+
 # ---------------------------------------------------------------- 中文深度总结
 # 紧跟数字的星号是计量显著性标记，不是 Markdown 语法
 _SIG_STARS_RE = re.compile(r"(?<=[0-9])(\*{1,3})")
@@ -367,7 +436,31 @@ ul{margin:0 0 12px;padding-left:20px;font-size:13px;}
 _TIER_CLASS = {"high": "b-hi", "medium": "b-mid", "low": "b-lo"}
 
 
-def to_html(papers: Sequence[dict[str, Any]], *, title: str = "") -> str:
+def paper_to_html(paper: dict[str, Any], *, repeat_findings: bool = False) -> str:
+    """一篇论文的元信息和正文，不含标题。邮件和订阅源共用。
+
+    repeat_findings：末尾把 Findings 再放一次，作为 Key Takeaway。
+    """
+    out = ["<ul>"]
+    colon = _(": ")
+    for label, text, url in _facts(paper):
+        value = _h(text)
+        if url:
+            value = f"<a href='{_h(url)}'>{_h(url)}</a>" + (_h(_(" ({note})").format(note=text)) if text else "")
+        out.append(f"<li><b>{_h(label)}</b>{colon}{value}</li>")
+    out.append("</ul>")
+    sections = body_sections(paper)
+    for label, provenance, text in sections:
+        out.append(f"<h3>{_h(label)}</h3><p class='prov'>{_h(provenance)}</p><p>{_h(text)}</p>")
+    if not sections:
+        out.append(f"<p class='note'>{_h(no_abstract_note())}</p>")
+    if repeat_findings and takeaway(paper):
+        out.append(f"<h3>Key Takeaway</h3><p class='prov'>{_h(_('BIS original findings; no additional interpretation'))}</p>")
+        out.append(f"<p>{_h(takeaway(paper))}</p>")
+    return "".join(out)
+
+
+def to_html(papers: Sequence[dict[str, Any]], *, title: str = "", checked: str = "") -> str:
     out: list[str] = []
     add = out.append
     colon = _(": ")
@@ -376,7 +469,7 @@ def to_html(papers: Sequence[dict[str, Any]], *, title: str = "") -> str:
         f"</head><body><div class='wrap'>")
     add("<div class='card'>")
     add(f"<h1>{_h(title or digest_title(len(papers)))}</h1>")
-    add(f"<p class='meta'>{_h(_('Checked'))}{colon}{_h(stamp())}</p>")
+    add(f"<p class='meta'>{_h(_('Checked'))}{colon}{_h(checked or stamp())}</p>")
     add(f"<p class='meta'>{_h(_('Source'))}{colon}<a href='{_h(config.BIS_SOURCE_PAGE)}'>"
         "BIS Working Papers</a></p>")
     if config.PUBLIC_URL:
@@ -415,22 +508,7 @@ def to_html(papers: Sequence[dict[str, Any]], *, title: str = "") -> str:
     for i, p in enumerate(papers, 1):
         add("<div class='card'>")
         add(f"<h2>{i}. {_h(p['title'])}</h2>")
-        add("<ul>")
-        for label, text, url in _facts(p):
-            value = _h(text)
-            if url:
-                value = f"<a href='{_h(url)}'>{_h(url)}</a>" + (_h(_(" ({note})").format(note=text)) if text else "")
-            add(f"<li><b>{_h(label)}</b>{colon}{value}</li>")
-        add("</ul>")
-
-        sections = body_sections(p)
-        for label, provenance, text in sections:
-            add(f"<h3>{_h(label)}</h3><p class='prov'>{_h(provenance)}</p><p>{_h(text)}</p>")
-        if not sections:
-            add(f"<p class='note'>{_h(no_abstract_note())}</p>")
-        if takeaway(p):
-            add(f"<h3>Key Takeaway</h3><p class='prov'>{_h(_('BIS original findings; no additional interpretation'))}</p>")
-            add(f"<p>{_h(takeaway(p))}</p>")
+        add(paper_to_html(p, repeat_findings=True))
         add("</div>")
 
     add(f"<div class='foot'>bis-wpapers-monitor · {_h(_('Automatically generated'))}</div>")
