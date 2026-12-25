@@ -106,7 +106,7 @@ def test_ensure_columns_skips_missing_table(tmp_path: Path) -> None:
     connection.close()
 
 
-def test_review_status_defaults_to_pending(conn) -> None:
+def test_review_status_defaults_to_pending(conn, lang) -> None:
     """没有 review 块的总结绝不能被当成"已通过质检"——默认必须是待质检。"""
     summaries.upsert(conn, SAMPLE)
     conn.commit()
@@ -114,17 +114,17 @@ def test_review_status_defaults_to_pending(conn) -> None:
 
     assert got["review_status"] == "pending"
     assert got["review_ok"] is False
-    assert "Pending review" in got["review_label"]
+    assert lang("Pending review", "待质检") in got["review_label"]
 
 
-def test_review_status_roundtrip(conn) -> None:
+def test_review_status_roundtrip(conn, lang) -> None:
     summaries.upsert(conn, {**SAMPLE, "review": {"status": "passed", "rounds": 2}})
     conn.commit()
     got = summaries.get(conn, "1346")
 
     assert got["review_ok"] is True
     assert got["review"]["rounds"] == 2
-    assert "Reviewed" in got["review_label"]
+    assert lang("Reviewed", "已通过") in got["review_label"]
 
 
 def test_unknown_review_status_is_not_trusted(conn) -> None:
@@ -144,29 +144,31 @@ def test_review_counts(conn) -> None:
     assert counts == {"passed": 1, "issues": 1, "pending": 1}
 
 
-def test_caveats_surface_in_markdown() -> None:
+def test_caveats_surface_in_markdown(lang) -> None:
     """引用注意事项必须出现在导出的 Markdown 顶部——这是使用者最该先看到的。"""
     md = render.summary_to_markdown(
         {**SAMPLE, "review": {"status": "passed",
                               "caveats": ["Table 4 Column 3 是 10% 显著"]}},
         None,
     )
-    assert "引用前请先核对这几处" in md
+    heading = lang("Check these points before citing", "引用前请先核对这几处")
+    assert heading in md
     assert "Table 4 Column 3 是 10% 显著" in md
     # 应排在正文之前
-    assert md.index("引用前请先核对") < md.index("Research question")
+    assert md.index(heading) < md.index(lang("Research question", "研究问题"))
 
 
-def test_no_caveats_no_section() -> None:
+def test_no_caveats_no_section(lang) -> None:
     md = render.summary_to_markdown({**SAMPLE, "review": {"status": "passed"}}, None)
-    assert "引用前请先核对" not in md
+    assert lang("Check these points before citing", "引用前请先核对") not in md
 
 
-def test_unreviewed_markdown_carries_warning() -> None:
+def test_unreviewed_markdown_carries_warning(lang) -> None:
     md = render.summary_to_markdown({**SAMPLE, "review": {"status": "issues"}}, None)
-    assert "尚未通过独立质检" in md
+    warning = lang("have not passed an independent review", "尚未通过独立质检")
+    assert warning in md
     clean = render.summary_to_markdown({**SAMPLE, "review": {"status": "passed"}}, None)
-    assert "尚未通过独立质检" not in clean
+    assert warning not in clean
 
 
 def test_upsert_and_get_roundtrip(conn) -> None:
@@ -209,7 +211,7 @@ def test_load_from_disk(conn, tmp_path: Path) -> None:
     assert summaries.series_with_summary(conn) == {"1346"}
 
 
-def test_markdown_render_contains_everything() -> None:
+def test_markdown_render_contains_everything(lang) -> None:
     paper = {
         "title": "How do interest rate levels affect credit loss rates?",
         "authors": ["M. Fandl"], "pub_date": "2026-05-12", "pdf_pages": 52,
@@ -219,18 +221,21 @@ def test_markdown_render_contains_everything() -> None:
     md = render.summary_to_markdown(SAMPLE, paper)
 
     for needle in (
-        "No 1346", "利率水平如何影响信贷损失率", "引用",
-        "Research question", "Core findings", "Method and data", "Key evidence",
-        "Contribution", "Limitations", "Implications", "Key Takeaway",
-        "写作参考", "Table 4", "0.35", "No 1352",
+        "No 1346", "利率水平如何影响信贷损失率", lang("Citation", "引用"),
+        *lang(
+            ("Research question", "Core findings", "Method and data", "Key evidence",
+             "Contribution", "Limitations", "Implications", "Research notes"),
+            ("研究问题", "核心结论", "方法与数据", "关键证据", "创新与贡献", "局限性", "实际意义", "写作参考"),
+        ),
+        "Key Takeaway", "Table 4", "0.35", "No 1352",
     ):
         assert needle in md, f"Markdown 缺少 {needle}"
 
 
-def test_markdown_flags_provenance() -> None:
+def test_markdown_flags_provenance(lang) -> None:
     md = render.summary_to_markdown(SAMPLE, None)
-    assert "authors’ findings" in md
-    assert "writer’s judgment" in md
+    assert lang("authors’ findings", "作者原文结论") in md
+    assert lang("writer’s judgment", "笔者判断") in md
 
 
 def test_markdown_survives_missing_fields() -> None:

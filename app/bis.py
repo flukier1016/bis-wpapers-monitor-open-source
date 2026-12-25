@@ -30,6 +30,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from . import config
+from .i18n import _
 
 log = logging.getLogger(__name__)
 
@@ -233,12 +234,12 @@ def parse_sections(content_html: str) -> PaperDetail:
     if len(parts) < 3:
         detail.abstract = _absorb_trailer(detail, content_html)
         if detail.abstract:
-            log.info("Body has no section headings; stored as the abstract")
+            log.info(_("Body has no section headings; stored as the abstract"))
         return detail
 
     # 第一个小标题之前不该有正文；有就说明有标题没认出来，内容会丢
     if len(_clean(parts[0])) > 80:
-        log.warning("Text before the first recognized heading was dropped: %.80s", _clean(parts[0]))
+        log.warning(_("Text before the first recognized heading was dropped: %.80s"), _clean(parts[0]))
 
     # parts = [前言, 标题1, 正文1, 标题2, 正文2, ...]
     for i in range(1, len(parts) - 1, 2):
@@ -248,7 +249,7 @@ def parse_sections(content_html: str) -> PaperDetail:
         if key is None:
             # BIS 改版新增/改名板块时要有声音，不能静默丢弃
             if raw_name and raw_name != "summary":
-                log.warning("Skipped unknown section %r (BIS may have changed its layout)", raw_name)
+                log.warning(_("Skipped unknown section %r (BIS may have changed its layout)"), raw_name)
             continue
 
         if key == "abstract":
@@ -265,7 +266,7 @@ def parse_sections(content_html: str) -> PaperDetail:
 def parse_abstract_page(page_html: str) -> PaperDetail:
     content = extract_react_content(page_html)
     if not content:
-        log.warning("No react content field on the legacy abstract page")
+        log.warning(_("No react content field on the legacy abstract page"))
         return PaperDetail()
     return parse_sections(content)
 
@@ -286,7 +287,7 @@ def _listing_date(text: str) -> str:
             return datetime.strptime(text, fmt).date().isoformat()
         except ValueError:
             continue
-    log.warning("Unrecognized date on a listing card: %r", text)
+    log.warning(_("Unrecognized date on a listing card: %r"), text)
     return ""
 
 
@@ -313,7 +314,7 @@ def parse_publications_page(page_html: str) -> tuple[list[PaperStub], int, int, 
     soup = BeautifulSoup(page_html, "html.parser")
     total_text = soup.find(string=_LISTING_TOTAL_RE)
     if not total_text:
-        raise ValueError("BIS listing has no recognizable 'Displaying ... of N' total; the page layout may have changed")
+        raise ValueError(_("BIS listing has no recognizable 'Displaying ... of N' total; the page layout may have changed"))
     total = int(_LISTING_TOTAL_RE.search(str(total_text)).group(1))
     last = soup.select_one(".pager__item--last a[href]")
     last_match = re.search(r"[?&]page=(\d+)", last["href"]) if last else None
@@ -338,10 +339,10 @@ def parse_publications_page(page_html: str) -> tuple[list[PaperStub], int, int, 
             if _APPENDIX_RE.search(title):
                 supplements += 1
                 continue
-            raise ValueError(f"A BIS listing entry has no series number: {title[:80]}")
+            raise ValueError(_("A BIS listing entry has no series number: {title}").format(title=title[:80]))
         url = urljoin(config.BIS_BASE, link["href"])
         if not _same_host(url):
-            raise ValueError(f"A BIS listing entry links to another site: {url}")
+            raise ValueError(_("A BIS listing entry links to another site: {url}").format(url=url))
         date_node = card.select_one(".card-date")
         stubs.append(
             PaperStub(
@@ -358,7 +359,7 @@ def parse_publications_page(page_html: str) -> tuple[list[PaperStub], int, int, 
             )
         )
     if total and not stubs and not supplements:
-        raise ValueError("No papers could be parsed from a BIS listing page; the page layout may have changed")
+        raise ValueError(_("No papers could be parsed from a BIS listing page; the page layout may have changed"))
     return stubs, total, last_page, supplements
 
 
@@ -394,7 +395,7 @@ def parse_publication_detail(page_html: str) -> PaperDetail:
             detail.abstract = _clean(meta.get("content", ""))
     missing = [name for name in ("focus", "contribution", "findings", "abstract") if not getattr(detail, name)]
     if missing:
-        log.warning("Paper page is missing sections: %s", ", ".join(missing))
+        log.warning(_("Paper page is missing sections: %s"), ", ".join(missing))
     # 侧栏的 JEL 链接最规整；没有侧栏时保留正文末尾那行解析出来的
     sidebar_jel = [a.get_text(" ", strip=True) for a in soup.select('a[href*="field_jel"]')]
     if sidebar_jel:
@@ -557,7 +558,7 @@ class BisClient:
                     self._healthy = False
                     raise
             wait = min(wait, config.FETCH_MAX_WAIT_SECONDS)
-            log.warning("%s from %s; retry %d of %d in %.0f s", reason, url, attempt, attempts - 1, wait)
+            log.warning(_("%s from %s; retry %d of %d in %.0f s"), reason, url, attempt, attempts - 1, wait)
             time.sleep(wait)
         raise AssertionError("unreachable")
 
@@ -566,7 +567,7 @@ class BisClient:
         try:
             return self._walk_listing()
         except ListingChanged as exc:
-            log.warning("%s; reading it again from the first page", exc)
+            log.warning(_("%s; reading it again from the first page"), exc)
             return self._walk_listing()
 
     def _walk_listing(self) -> list[PaperStub]:
@@ -578,19 +579,20 @@ class BisClient:
         base = config.BIS_LISTING_URL
         stubs, total, last_page, supplements = parse_publications_page(self._get(base).text)
         for page in range(1, last_page + 1):
-            batch, page_total, _, page_supplements = parse_publications_page(
+            batch, page_total, _last, page_supplements = parse_publications_page(
                 self._get(f"{base}&page={page}").text
             )
             if page_total != total:
                 raise ListingChanged(
-                    f"The BIS listing changed while it was being read ({total} -> {page_total} items)"
+                    _("The BIS listing changed while it was being read ({before} -> {after} items)")
+                    .format(before=total, after=page_total)
                 )
             stubs.extend(batch)
             supplements += page_supplements
         if len(stubs) + supplements != total:
             raise ValueError(
-                f"Incomplete BIS listing: parsed {len(stubs)} papers and {supplements} appendices, "
-                f"but the page reports {total} items"
+                _("Incomplete BIS listing: parsed {papers} papers and {appendices} appendices, but the page reports {total} items")
+                .format(papers=len(stubs), appendices=supplements, total=total)
             )
 
         # 同一刊号偶尔挂两个地址（另一个以 -0 结尾），合并成一条；
@@ -604,12 +606,14 @@ class BisClient:
             same_title = paper.title.casefold() == previous.title.casefold()
             same_authors = bool(paper.authors) and set(paper.authors) == set(previous.authors)
             if paper.pub_date != previous.pub_date or not (same_title or same_authors):
-                raise ValueError(f"Ambiguous BIS paper number: {paper.path} is listed for two different papers")
+                raise ValueError(
+                    _("Ambiguous BIS paper number: {path} is listed for two different papers").format(path=paper.path)
+                )
             if previous.source_url.endswith("-0") and not paper.source_url.endswith("-0"):
                 unique[paper.path] = paper
 
         result = sorted(unique.values(), key=lambda s: (s.pub_date, int(s.series)), reverse=True)
-        log.info("BIS listing returned %d working papers (and %d appendices)", len(result), supplements)
+        log.info(_("BIS listing returned %d working papers (and %d appendices)"), len(result), supplements)
         return result
 
     def fetch_detail(self, path: str, source_url: str = "") -> PaperDetail:
@@ -625,11 +629,11 @@ class BisClient:
             try:
                 detail = parse_publication_detail(self._get(source_url).text)
             except (httpx.HTTPError, ValueError) as exc:
-                log.warning("Could not fetch paper page %s: %s", path, exc)
+                log.warning(_("Could not fetch paper page %s: %s"), path, exc)
                 return PaperDetail()
             # 地址来自列表卡片上的刊号，页面没写刊号时照样采用；写了却对不上就不要
             if detail.series and expected and detail.series != expected:
-                log.warning("Rejected paper page %s: it names WP%s, not %s", source_url, detail.series, path)
+                log.warning(_("Rejected paper page %s: it names WP%s, not %s"), source_url, detail.series, path)
                 return PaperDetail()
             return detail
 
@@ -643,19 +647,19 @@ class BisClient:
                 if expected and moved.series == expected:
                     return moved
                 log.warning(
-                    "Rejected redirect of %s to %s: the page names WP%s",
+                    _("Rejected redirect of %s to %s: the page names WP%s"),
                     path, response.url, moved.series or "?",
                 )
                 # 只有页面明确标着另一个刊号，才算确认「跳错了」；认不出刊号时不下结论
                 return PaperDetail(moved_to=moved.series if moved.series and expected else "")
             detail = parse_abstract_page(response.text)
         except (httpx.HTTPError, ValueError) as exc:
-            log.warning("Could not fetch abstract page %s: %s", path, exc)
+            log.warning(_("Could not fetch abstract page %s: %s"), path, exc)
         try:
             doc = self._get(config.BIS_DOC_JSON.format(path=path)).json()
             detail = merge_doc_json(detail, doc)
         except (httpx.HTTPError, ValueError) as exc:
-            log.warning("Could not fetch metadata %s: %s", path, exc)
+            log.warning(_("Could not fetch metadata %s: %s"), path, exc)
         return detail
 
     def fetch_details(self, paths: Iterable[str]) -> dict[str, PaperDetail]:

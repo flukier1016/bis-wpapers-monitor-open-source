@@ -3,21 +3,22 @@
 {% block content %}
 
 <div class="card prose">
-  <h1>{{ code }}{% if code == 404 %}　Page not found{% elif code == 422 %}　Invalid request parameters{% endif %}</h1>
+  <h1>{{ code }}
+    {%- if code == 404 %} {{ _("Page not found") }}
+    {%- elif code == 422 %} {{ _("Invalid request parameters") }}
+    {%- endif %}</h1>
 
-  <p class="muted">{{ detail }}</p>
+  {% if detail %}<p class="muted">{{ detail }}</p>{% endif %}
 
   {% if code == 404 %}
-  <p>The paper number may be incorrect or the paper may not be indexed yet.</p>
+  <p>{{ _("The paper number may be wrong, or the paper may not be indexed yet.") }}</p>
   {% elif code == 422 %}
-  <p>
-    The search query or page number may be outside the allowed range.
-  </p>
+  <p>{{ _("The search text may be too long, or the page number out of range.") }}</p>
   {% endif %}
 
   <p class="btn-row" style="margin-top:var(--s-5)">
-    <a class="btn" href="/">Back to papers</a>
-    <a class="btn btn-ghost" href="/thesis">View Chinese notes</a>
+    <a class="btn" href="/">{{ _("Back to papers") }}</a>
+    <a class="btn btn-ghost" href="/thesis">{{ _("View Chinese notes") }}</a>
   </p>
 </div>
 

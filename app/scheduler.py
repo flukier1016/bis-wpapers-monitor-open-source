@@ -14,6 +14,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from . import config, db, pipeline
+from .i18n import _
 
 log = logging.getLogger(__name__)
 
@@ -28,8 +29,8 @@ _scheduler: BackgroundScheduler | None = None
 def run_locked(trigger: str, *, send_email: bool = True) -> pipeline.RunResult:
     """带互斥的检查入口。已有任务在跑时立即返回，不排队。"""
     if not _run_lock.acquire(blocking=False):
-        log.warning("已有检查在运行，跳过本次 %s 触发", trigger)
-        return pipeline.RunResult(status="busy", error="已有一次检查正在运行")
+        log.warning(_("A check is already running; skipped the %s trigger"), trigger)
+        return pipeline.RunResult(status="busy", error=_("A check is already running."))
     _running.set()
     try:
         with db.session() as conn:
@@ -50,7 +51,7 @@ def is_running() -> bool:
 
 def _job() -> None:
     result = run_locked("schedule")
-    log.info("定时检查结束：%s", result.message)
+    log.info(_("Scheduled check finished: %s"), result.message)
 
 
 def start(on_startup: Callable[[], Any] | None = None) -> BackgroundScheduler:
@@ -64,7 +65,7 @@ def start(on_startup: Callable[[], Any] | None = None) -> BackgroundScheduler:
         # 由 GitHub Actions 驱动，进程内不再自己定时跑，避免两个调度器抢同一批论文
         scheduler.start()
         _scheduler = scheduler
-        log.info("EXTERNAL_MAILER=true：进程内每周定时器已停用，改由外部代发驱动")
+        log.info(_("EXTERNAL_MAILER=true: the built-in weekly timer is off; the external mailer starts the checks"))
         if on_startup:
             threading.Thread(target=on_startup, daemon=True, name="startup-run").start()
         return scheduler
@@ -78,7 +79,7 @@ def start(on_startup: Callable[[], Any] | None = None) -> BackgroundScheduler:
             timezone=config.TIMEZONE,
         ),
         id="weekly-bis-check",
-        name="BIS Working Papers 每周检查",
+        name="Weekly BIS Working Papers check",
         replace_existing=True,
         misfire_grace_time=3600,   # 容器重启错过时间点时，1 小时内仍补跑
         coalesce=True,
@@ -86,7 +87,7 @@ def start(on_startup: Callable[[], Any] | None = None) -> BackgroundScheduler:
     scheduler.start()
     _scheduler = scheduler
     log.info(
-        "调度已启动：%s %02d:%02d (%s)",
+        _("Scheduler started: %s %02d:%02d (%s)"),
         config.CRON_DAY_OF_WEEK, config.CRON_HOUR, config.CRON_MINUTE, config.TIMEZONE,
     )
 
@@ -108,20 +109,20 @@ def shutdown(timeout: float = 25.0) -> None:
     _scheduler = None
 
     if _running.is_set():
-        log.info("等待在途的检查完成（最多 %.0f 秒）…", timeout)
+        log.info(_("Waiting up to %.0f s for the running check to finish"), timeout)
         deadline = time.monotonic() + timeout
         while _running.is_set() and time.monotonic() < deadline:
             time.sleep(0.2)
         if _running.is_set():
-            log.warning("在途检查未能在超时内结束，启动时将由对账逻辑处理")
+            log.warning(_("The running check did not finish in time; the next start will reconcile it"))
 
 
 def next_run_time() -> str:
     if config.EXTERNAL_MAILER:
-        return "Driven by GitHub Actions (see workflow schedule)"
+        return _("Driven by GitHub Actions (see the workflow schedule)")
     if not _scheduler:
-        return "Not started"
+        return _("Not started")
     job = _scheduler.get_job("weekly-bis-check")
     if not job or not job.next_run_time:
-        return "Not scheduled"
+        return _("Not scheduled")
     return job.next_run_time.strftime("%Y-%m-%d %H:%M %Z")

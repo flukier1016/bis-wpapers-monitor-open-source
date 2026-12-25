@@ -251,9 +251,9 @@ input::placeholder { color: var(--muted); }
   display: inline-block; padding: 2px 9px; border-radius: var(--r-full);
   font-size: var(--t-xs); font-weight: 650; white-space: nowrap; line-height: 1.6;
 }
-.t-High { background: var(--danger-soft); color: var(--danger-ink); }
-.t-Medium { background: var(--warn-soft); color: var(--warn-ink); }
-.t-Low { background: var(--surface-2); color: var(--muted); }
+.t-high { background: var(--danger-soft); color: var(--danger-ink); }
+.t-medium { background: var(--warn-soft); color: var(--warn-ink); }
+.t-low { background: var(--surface-2); color: var(--muted); }
 .badge-zh { background: var(--accent-soft); color: var(--accent-ink); }
 .badge-ok { background: var(--ok-soft); color: var(--ok); }
 
@@ -376,13 +376,11 @@ details.expand > summary {
   font-size: var(--t-sm); display: inline-block;
 }
 details.expand > summary::-webkit-details-marker { display: none; }
-details.expand > summary::after { content: "Show details ▾"; }
-details.expand[open] > summary::after { content: "Hide ▴"; }
+details.expand[open] > summary .when-closed,
+details.expand:not([open]) > summary .when-open { display: none; }
 details.expand[open] .clamp { -webkit-line-clamp: unset; }
 /* 列表页的「排序理由」用更贴切的措辞，也更小 */
 details.expand-why > summary { font-size: var(--t-xs); color: var(--muted); }
-details.expand-why > summary::after { content: "Why this ranking? ▾"; }
-details.expand-why[open] > summary::after { content: "Hide ▴"; }
 details.expand-why > summary:hover { color: var(--accent); }
 
 /* ============================================================ 分页 */
@@ -497,10 +495,6 @@ details.expand-why > summary:hover { color: var(--accent); }
   cursor: pointer;
 }
 .evidence-cite:hover { color: var(--ink); border-color: var(--accent); }
-
-/* details 的展开提示可按需改文案 */
-details.expand > summary[data-label-open]::after { content: attr(data-label-open) " ▾"; }
-details.expand[open] > summary[data-label-open]::after { content: "Hide ▴"; }
 
 /* BibTeX 条目：必须保留换行，且长 URL 要能断行不撑破卡片 */
 pre.bibtex {

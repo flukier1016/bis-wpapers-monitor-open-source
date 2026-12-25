@@ -1,59 +1,56 @@
 {% extends "base.html" %}
-{% block title %}Run history · {{ site_title }}{% endblock %}
+{% block title %}{{ _("Run history") }} · {{ site_title }}{% endblock %}
 {% block content %}
 
 <div class="card">
-  <h1>Run history</h1>
-  <p class="muted">Schedule <b>{{ cron }}</b> · Next check <b>{{ next_run }}</b></p>
+  <h1>{{ _("Run history") }}</h1>
+  <p class="muted">{{ _("Schedule") }} <b>{{ cron }}</b> · {{ _("Next check") }} <b>{{ next_run }}</b></p>
   <p class="muted">
-    Email delivery
+    {{ _("Email delivery") }}
     {% if external_mailer %}
-      <span class="ok">Sent by GitHub Actions</span>
-      · <a href="/admin">Open admin console</a>
+      <span class="ok">{{ _("Sent by GitHub Actions") }}</span>
+      {%- if recipients %} · {{ _n("{count} recipient", "{count} recipients", recipients) }}{% endif %}
+      · <a href="/admin">{{ _("Open admin console") }}</a>
     {% elif email_enabled %}
-      <span class="ok">Sent by the application</span>
+      <span class="ok">{{ _("Sent by the application") }}</span> · {{ _n("{count} recipient", "{count} recipients", recipients) }}
     {% else %}
-      <span class="bad">Not configured</span> (configure SMTP_USER / SMTP_PASSWORD / MAIL_TO)
+      <span class="bad">{{ _("Not configured") }}</span> {{ _("(set SMTP_USER, SMTP_PASSWORD and MAIL_TO)") }}
     {% endif %}
   </p>
   {% if external_mailer %}
-  <p class="muted">
-    When external delivery is enabled, GitHub Actions sends mail while this service manages collection, deduplication and archives.
-  </p>
+  <p class="muted">{{ _("GitHub Actions sends the mail; collection, deduplication and archives stay in this service.") }}</p>
   {% endif %}
-  <div class="note">
-    <b>listed</b> is the number returned by BIS; <b>new</b> counts previously unknown papers. Papers are marked as reported after confirmed delivery. Failed deliveries remain eligible for retry.
-  </div>
+  <div class="note">{{ _("Listed is the number of papers BIS returned; new is how many of them were unknown. A paper is marked as reported only after delivery is confirmed, so a failed delivery is retried at the next check.") }}</div>
 </div>
 
 <div class="tbl-wrap">
 <table class="tbl">
   <thead>
     <tr>
-      <th scope="col">#</th><th scope="col">Started ({{ timezone }})</th><th scope="col">Trigger</th>
-      <th scope="col">Status</th><th scope="col">listed</th><th scope="col">new</th>
-      <th scope="col">Email</th><th scope="col">Notes</th>
+      <th scope="col">#</th><th scope="col">{{ _("Started ({zone})").format(zone=timezone) }}</th><th scope="col">{{ _("Trigger") }}</th>
+      <th scope="col">{{ _("Status") }}</th><th scope="col">{{ _("Listed") }}</th><th scope="col">{{ _("New") }}</th>
+      <th scope="col">{{ _("Email") }}</th><th scope="col">{{ _("Notes") }}</th>
     </tr>
   </thead>
   <tbody>
   {% for r in runs %}
     <tr>
       <td data-label="#" class="num">{{ r.id }}</td>
-      <td data-label="Time" class="num">{{ r.started_at | local_time }}</td>
-      <td data-label="Trigger" class="muted">{{ r.trigger }}</td>
-      <td data-label="Status">
+      <td data-label="{{ _("Started") }}" class="num">{{ r.started_at | local_time }}</td>
+      <td data-label="{{ _("Trigger") }}" class="muted">{{ r.trigger }}</td>
+      <td data-label="{{ _("Status") }}">
         <b class="{{ 'ok' if r.status == 'ok' else 'bad' }}">{{ r.status }}</b>
       </td>
-      <td data-label="listed" class="num">{{ r.listed_count }}</td>
-      <td data-label="new" class="num"><b>{{ r.new_count }}</b></td>
-      <td data-label="Email" class="muted">{{ r.email_status or '—' }}</td>
-      <td data-label="Notes" class="muted">
-        {%- if r.is_baseline %}Baseline{% endif %}
+      <td data-label="{{ _("Listed") }}" class="num">{{ r.listed_count }}</td>
+      <td data-label="{{ _("New") }}" class="num"><b>{{ r.new_count }}</b></td>
+      <td data-label="{{ _("Email") }}" class="muted">{{ r.email_status or '—' }}</td>
+      <td data-label="{{ _("Notes") }}" class="muted">
+        {%- if r.is_baseline %}{{ _("Baseline") }} {% endif %}
         {%- if r.error %}<span class="bad">{{ r.error }}</span>{% endif %}
       </td>
     </tr>
   {% else %}
-    <tr><td colspan="8" class="muted">No runs yet.</td></tr>
+    <tr><td colspan="8" class="muted">{{ _("No runs yet.") }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

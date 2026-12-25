@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from . import config, render
+from .i18n import _
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ def write_digest(papers: Sequence[dict[str, Any]]) -> Path:
         write_paper(paper)
 
     _write_index(root)
-    log.info("已写入归档 %s（%d 篇）", target, len(papers))
+    log.info(_("Archived %d papers in %s"), len(papers), target)
     return target
 
 
@@ -57,15 +58,15 @@ def _write_index(root: Path) -> None:
     papers = sorted((root / "papers").glob("*.md"),
                     key=lambda p: int("0" + "".join(filter(str.isdigit, p.stem))), reverse=True)
     lines = [
-        "# BIS Working Papers 归档",
+        "# " + _("BIS Working Papers archive"),
         "",
-        f"最后更新：{render.stamp()}",
+        _("Last updated: {time}").format(time=render.stamp()),
         "",
-        f"## 历期简报（{len(digests)}）",
+        "## " + _("Digests ({count})").format(count=len(digests)),
         "",
     ]
     lines += [f"- [{p.stem}](digests/{p.name})" for p in digests[:200]]
-    lines += ["", f"## 单篇档案（{len(papers)}）", ""]
+    lines += ["", "## " + _("Papers ({count})").format(count=len(papers)), ""]
     lines += [f"- [{p.stem}](papers/{p.name})" for p in papers[:500]]
     (root / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ html_lang() }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -18,21 +18,21 @@
 </script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to main content</a>
+<a class="skip" href="#main">{{ _("Skip to main content") }}</a>
 
 <header class="topbar">
   <div class="inner">
-    <a class="brand" href="/">BIS Working Papers Monitor</a>
-    <nav aria-label="Main navigation">
-      <a href="/" {% if nav == 'papers' %}aria-current="page"{% endif %}>Papers</a>
-      <a href="/thesis" {% if nav == 'thesis' %}aria-current="page"{% endif %}>Chinese notes</a>
-      <a href="/runs" {% if nav == 'runs' %}aria-current="page"{% endif %}>Run history</a>
+    <a class="brand" href="/">{{ site_title }}</a>
+    <nav aria-label="{{ _("Main navigation") }}">
+      <a href="/" {% if nav == 'papers' %}aria-current="page"{% endif %}>{{ _("Papers") }}</a>
+      <a href="/thesis" {% if nav == 'thesis' %}aria-current="page"{% endif %}>{{ _("Chinese notes") }}</a>
+      <a href="/runs" {% if nav == 'runs' %}aria-current="page"{% endif %}>{{ _("Run history") }}</a>
       <a href="https://www.bis.org/publications/working-paper" target="_blank" rel="noopener">
         {# aria-label 加在无角色的 span 上会被忽略，得用真实文本 #}
-        BIS website <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new window)</span>
+        {{ _("BIS website") }} <span aria-hidden="true">↗</span><span class="sr-only"> {{ _("(opens in a new window)") }}</span>
       </a>
       <button class="theme-toggle" id="themeToggle" type="button"
-              aria-label="Toggle light/dark theme" title="Toggle light/dark theme">◐</button>
+              aria-label="{{ _("Toggle light/dark theme") }}" title="{{ _("Toggle light/dark theme") }}">◐</button>
     </nav>
   </div>
 </header>
@@ -63,8 +63,9 @@
     });
   })();
 
-  // ---- Copy到剪贴板 ----
-  // 写论文时最高频的动作就是「把Citation和系数抄进稿子」，所以做成全局能力。
+  // ---- 复制到剪贴板 ----
+  // 写论文时最高频的动作就是「把引用和系数抄进稿子」，所以做成全局能力。
+  var TEXT = {{ {"copied": _("{label} copied"), "content": _("Content"), "failed": _("Copy failed; please select the text manually")} | tojson }};
   window.toast = function (msg) {
     var el = document.getElementById('toast');
     if (!el) return;
@@ -75,7 +76,7 @@
   };
 
   window.copyText = function (text, label) {
-    function done() { window.toast((label || 'Content') + ' copied'); }
+    function done() { window.toast(TEXT.copied.replace('{label}', label || TEXT.content)); }
     function fallback() {
       // 非 HTTPS 或旧浏览器下 navigator.clipboard 不可用
       var ta = document.createElement('textarea');
@@ -86,7 +87,7 @@
       document.body.appendChild(ta);
       ta.select();
       try { document.execCommand('copy'); done(); }
-      catch (e) { window.toast('Copy failed; please select the text manually'); }
+      catch (e) { window.toast(TEXT.failed); }
       document.body.removeChild(ta);
     }
     if (navigator.clipboard && window.isSecureContext) {
@@ -96,11 +97,11 @@
     }
   };
 
-  // data-copy="选择器" —— Copy该元素的纯文本
+  // data-copy="选择器"：复制该元素的纯文本
   //
-  // 不能直接用 src.innerText：Copy按钮本身就在被Copy的容器里，
-  // 而 .sec-actions 只设了 opacity:0（仍占布局），innerText 会把它算进去。
-  // Result是粘进论文的正文里夹着「Copy section」「⧉ Copy citation」「#」这些界面文字。
+  // 不能直接用 src.innerText：复制按钮本身就在被复制的容器里，
+  // 而 .sec-actions 只设了 opacity:0（仍占布局），innerText 会把它算进去，
+  // 结果是粘进论文的正文里夹着「Copy section」「⧉ Copy citation」「#」这些界面文字。
   // 做法是先克隆一份、剔掉界面元素，再取 innerText —— innerText 依赖布局，
   // 所以克隆体要短暂挂进文档，用 clip 藏起来而不是 display:none。
   var CHROME = 'button, .sec-actions, [data-copy], .anchor, [data-noncopy]';
@@ -129,7 +130,7 @@
     window.copyText(plainTextOf(src), btn.dataset.copyLabel);
   });
 
-  // ---- 「返回」保住来处的Search词与页码 ----
+  // ---- 「返回」保住来处的搜索词与页码 ----
   // href 仍指向 /，所以没有 JS 或直接打开链接时依然可用；
   // 只有确认来自本站时才改成后退，否则会退到站外去。
   document.addEventListener('click', function (e) {
@@ -145,7 +146,7 @@
     history.back();
   });
 
-  // ---- 按 / 聚焦Search框 ----
+  // ---- 按 / 聚焦搜索框 ----
   document.addEventListener('keydown', function (e) {
     if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
     var tag = (e.target.tagName || '').toLowerCase();

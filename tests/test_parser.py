@@ -277,12 +277,12 @@ def test_paper_page_keeps_body_jel_without_sidebar() -> None:
     assert detail.pdf_url == ""
 
 
-def test_listing_counts_appendices_and_rejects_unnumbered_papers() -> None:
+def test_listing_counts_appendices_and_rejects_unnumbered_papers(lang) -> None:
     stubs, total, _, supplements = bis.parse_publications_page(
         _listing(_card(), _card(series=None, title="Online appendix to Example"))
     )
     assert (len(stubs), total, supplements) == (1, 2, 1)
-    with pytest.raises(ValueError, match="no series number"):
+    with pytest.raises(ValueError, match=lang("no series number", "没有刊号")):
         bis.parse_publications_page(_listing(_card(series=None, title="A real paper")))
 
 
@@ -291,11 +291,11 @@ def test_listing_without_total_fails() -> None:
         bis.parse_publications_page(_card())
 
 
-def test_listing_date_tolerates_odd_formats(caplog) -> None:
+def test_listing_date_tolerates_odd_formats(caplog, lang) -> None:
     assert bis._listing_date("3 Sept 2026") == "2026-09-03"
     assert bis._listing_date("3 September 2026") == "2026-09-03"
     assert bis._listing_date("someday") == ""
-    assert "Unrecognized date" in caplog.text
+    assert lang("Unrecognized date", "认不出") in caplog.text
 
 
 class _Pages:
@@ -331,20 +331,20 @@ def test_fetch_list_walks_all_pages_and_dedupes(monkeypatch) -> None:
     assert stubs[0].source_url.endswith("/two"), "同一刊号挂两个地址时用不带 -0 的那个"
 
 
-def test_fetch_list_fails_closed_on_incomplete_or_shifting_listing(monkeypatch) -> None:
+def test_fetch_list_fails_closed_on_incomplete_or_shifting_listing(monkeypatch, lang) -> None:
     short = [_listing(_card(), total=2)]
     with _client_for(short, monkeypatch) as session, bis.BisClient(session) as client:
-        with pytest.raises(ValueError, match="Incomplete"):
+        with pytest.raises(ValueError, match=lang("Incomplete", "不完整")):
             client.fetch_list()
 
     shifting = [_listing(_card("2"), total=2, last_page=1), _listing(_card("1"), total=3, last_page=1)]
     with _client_for(shifting, monkeypatch) as session, bis.BisClient(session) as client:
-        with pytest.raises(ValueError, match="changed while"):
+        with pytest.raises(ValueError, match=lang("changed while", "总数变了")):
             client.fetch_list()
 
     conflict = [_listing(_card("2", title="One paper"), _card("2", title="Another", authors="B. Other"))]
     with _client_for(conflict, monkeypatch) as session, bis.BisClient(session) as client:
-        with pytest.raises(ValueError, match="two different papers"):
+        with pytest.raises(ValueError, match=lang("two different papers", "两篇不同的论文")):
             client.fetch_list()
 
 
@@ -499,20 +499,20 @@ def test_bold_paragraphs_used_as_headings_also_split() -> None:
     assert detail.abstract == "The body."
 
 
-def test_missing_sections_are_reported_and_abstract_falls_back_to_metadata(caplog) -> None:
+def test_missing_sections_are_reported_and_abstract_falls_back_to_metadata(caplog, lang) -> None:
     page = ('<html><head><meta name="abstract" content="From the &amp; metadata."></head><body>'
             '<div class="text__component"><h4>Focus</h4><p>Only this.</p></div></body></html>')
     with caplog.at_level("WARNING"):
         detail = bis.parse_publication_detail(page)
     assert detail.focus == "Only this."
     assert detail.abstract == "From the & metadata."
-    assert "missing sections: contribution, findings" in caplog.text
+    assert lang("missing sections: contribution, findings", "缺少板块：contribution, findings") in caplog.text
 
 
-def test_body_before_the_first_known_heading_is_reported(caplog) -> None:
+def test_body_before_the_first_known_heading_is_reported(caplog, lang) -> None:
     with caplog.at_level("WARNING"):
         bis.parse_sections(f"<p>{'Lost text. ' * 20}</p><h4>Abstract</h4><p>Body.</p>")
-    assert "before the first recognized heading was dropped" in caplog.text
+    assert lang("before the first recognized heading was dropped", "第一个认得的小标题之前还有正文") in caplog.text
 
 
 def test_december_listing_parses_with_clean_titles() -> None:

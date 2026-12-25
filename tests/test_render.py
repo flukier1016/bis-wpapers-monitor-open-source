@@ -22,21 +22,21 @@ def test_relevant_paper_outranks_off_topic() -> None:
     hot = scoring.score_paper("Yield curve dynamics and FX carry", FIXED_INCOME)
     cold = scoring.score_paper("Medieval land tenure", OFF_TOPIC)
     assert hot.total > cold.total
-    assert scoring.tier(hot.total) == "High"
-    assert scoring.tier(cold.total) == "Low"
+    assert scoring.tier(hot.total) == "high"
+    assert scoring.tier(cold.total) == "low"
 
 
-def test_score_explains_itself() -> None:
+def test_score_explains_itself(lang) -> None:
     score = scoring.score_paper("Yield curve dynamics", FIXED_INCOME)
-    assert "JEL matches" in score.why
-    assert "Topics" in score.why
+    assert lang("JEL matches", "JEL 命中") in score.why
+    assert lang("Topics", "主题词") in score.why
     assert score.total > 0
 
 
-def test_off_topic_gets_honest_reason() -> None:
+def test_off_topic_gets_honest_reason(lang) -> None:
     score = scoring.score_paper("Medieval land tenure", OFF_TOPIC)
-    assert "Limited fixed income" in score.why
-    assert "long" in score.why
+    assert lang("Limited fixed income", "关联较弱") in score.why
+    assert lang("long", "篇幅偏长") in score.why
 
 
 def test_same_jel_family_not_double_counted() -> None:
@@ -74,37 +74,37 @@ PAPER = {
 }
 
 
-def test_markdown_contains_all_required_fields() -> None:
+def test_markdown_contains_all_required_fields(lang) -> None:
     md = render.to_markdown([PAPER])
     for needle in (
         "The evolving nexus", "Stefan Avdjiev, Bryan Hardy", "2026-07-16",
-        "work1369.htm", "work1369.pdf", "Focus", "Findings",
-        "Contribution", "Abstract", "Key Takeaway",
+        "work1369.htm", "work1369.pdf", lang("Focus", "研究问题"), lang("Findings", "核心结论"),
+        lang("Contribution", "创新与贡献"), lang("Abstract", "摘要"), "Key Takeaway",
     ):
         assert needle in md, f"简报缺少 {needle}"
 
 
-def test_markdown_labels_provenance() -> None:
+def test_markdown_labels_provenance(lang) -> None:
     """需求 7：必须能分清哪些是作者原文、哪些是系统计算。"""
     md = render.to_markdown([PAPER])
-    assert "BIS original: Focus" in md
-    assert "BIS original: Findings" in md
-    assert "not the authors" in md
-    assert "not generated" in md
+    assert lang("BIS original: Focus", "BIS 官方 Focus 原文") in md
+    assert lang("BIS original: Findings", "BIS 官方 Findings 原文") in md
+    assert lang("not the authors", "非作者观点") in md
+    assert lang("not generated", "不做推测性补充") in md
 
 
-def test_summary_table_only_when_multiple() -> None:
-    assert "Summary" not in render.to_markdown([PAPER])
+def test_summary_table_only_when_multiple(lang) -> None:
+    assert lang("Summary", "汇总表") not in render.to_markdown([PAPER])
     two = render.to_markdown([PAPER, {**PAPER, "series": "1368", "relevance": 20}])
-    assert "Summary" in two
-    assert "Ranking rationale" in two
-    assert "Priority is calculated by the system" in two
+    assert lang("Summary", "汇总表") in two
+    assert lang("Ranking rationale", "排序理由") in two
+    assert lang("Priority is calculated by the system", "排序为系统自动计算") in two
 
 
-def test_empty_digest_message() -> None:
+def test_empty_digest_message(lang) -> None:
     md = render.to_markdown([])
-    assert "No new papers found in this check." in md
-    assert "Summary" not in md
+    assert lang("No new papers found in this check.", "本次检查未发现新论文。") in md
+    assert lang("Summary", "汇总表") not in md
 
 
 def test_html_escapes_user_content() -> None:
@@ -116,17 +116,18 @@ def test_html_escapes_user_content() -> None:
     assert "&amp; rates" in html_out
 
 
-def test_html_has_structure() -> None:
+def test_html_has_structure(lang) -> None:
     html_out = render.to_html([PAPER, {**PAPER, "series": "1368"}])
     assert html_out.startswith("<!doctype html>")
-    assert "Summary" in html_out
+    assert lang("Summary", "汇总表") in html_out
     assert "Key Takeaway" in html_out
     assert html_out.count("</div>") >= html_out.count("<div") - 1
 
 
-def test_digest_title() -> None:
-    assert "no new papers found" in render.digest_title(0)
-    assert "3 new papers" in render.digest_title(3)
+def test_digest_title(lang) -> None:
+    assert lang("no new papers found", "未发现新论文") in render.digest_title(0)
+    assert lang("1 new paper found", "1 篇") in render.digest_title(1)
+    assert lang("3 new papers", "3 篇") in render.digest_title(3)
 
 
 def test_paper_without_pdf_url_renders_no_empty_link() -> None:

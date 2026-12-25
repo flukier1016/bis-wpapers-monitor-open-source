@@ -20,7 +20,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from . import config, db, exporter, mailer, render, scheduler, scoring, summaries
+from . import config, db, exporter, i18n, mailer, render, scheduler, scoring, site_defaults, summaries
+from .i18n import _, _n
 
 logging.basicConfig(
     level=logging.INFO,
@@ -80,7 +81,7 @@ def _link_pdf_pages(
         return (
             f'<a class="pageref" href="{html_escape(pdf_url)}#page={pdf_page}"'
             f' target="_blank" rel="noopener"'
-            f' title="Go to PDF page {pdf_page}">{label}</a>'
+            f' title="{html_escape(_("Go to PDF page {page}").format(page=pdf_page))}">{label}</a>'
         )
 
     def by_pdf(match: re.Match[str]) -> str:
@@ -286,6 +287,7 @@ _BIBTEX_MONTHS = {
     "7": "jul", "8": "aug", "9": "sep", "10": "oct", "11": "nov", "12": "dec",
 }
 
+templates.env.globals.update(_=_, _n=_n, html_lang=i18n.html_lang, tier_label=scoring.tier_label)
 templates.env.filters["local_time"] = render.local_time
 templates.env.filters["emphasis"] = _emphasis
 templates.env.filters["zh_text"] = _zh_text
@@ -303,8 +305,8 @@ def _verify_data_dir() -> None:
     path = config.DATA_DIR
     if config.STRICT_DATA_DIR and not path.is_dir():
         raise RuntimeError(
-            f"DATA_DIR={path} 不存在。若部署在 Railway，请确认已挂载 Volume 到该路径；"
-            f"确实想用临时目录请显式设置 STRICT_DATA_DIR=false。"
+            _("DATA_DIR={path} does not exist. On Railway, check that a volume is mounted there. "
+              "To use a temporary directory on purpose, set STRICT_DATA_DIR=false.").format(path=path)
         )
     path.mkdir(parents=True, exist_ok=True)
     probe = path / ".write-probe"
@@ -312,8 +314,8 @@ def _verify_data_dir() -> None:
         probe.write_text("ok", encoding="utf-8")
         probe.unlink()
     except OSError as exc:
-        raise RuntimeError(f"DATA_DIR={path} 不可写：{exc}") from exc
-    log.info("数据目录就绪：%s", path.resolve())
+        raise RuntimeError(_("DATA_DIR={path} is not writable: {error}").format(path=path, error=exc)) from exc
+    log.info(_("Data directory ready: %s"), path.resolve())
 
 
 def _startup_check() -> None:
@@ -328,23 +330,23 @@ def _startup_check() -> None:
             empty = db.is_empty(conn)
             last = db.last_run(conn)
         if empty:
-            log.info("数据库为空，开始基线播种")
+            log.info(_("The database is empty; storing the baseline"))
             scheduler.run_locked("startup-baseline")
             return
         if config.EXTERNAL_MAILER:
-            log.info("EXTERNAL_MAILER=true: checks are triggered by GitHub Actions; no catch-up at startup")
+            log.info(_("EXTERNAL_MAILER=true: checks are started by the external mailer; no catch-up at startup"))
             return
         if last and last["started_at"]:
             started = datetime.fromisoformat(last["started_at"])
             if started.tzinfo is None:            # 兼容早期写入的无时区时间戳
                 started = started.replace(tzinfo=timezone.utc)
             if datetime.now(timezone.utc) - started < timedelta(hours=24):
-                log.info("距上次检查不足 24 小时，启动时跳过补跑")
+                log.info(_("The last check was less than 24 hours ago; no catch-up at startup"))
                 return
-        log.info("距上次检查已超过 24 小时，启动时补跑一次")
+        log.info(_("The last check was more than 24 hours ago; running one now"))
         scheduler.run_locked("startup-catchup")
     except Exception:
-        log.exception("启动自检失败")
+        log.exception(_("The startup check failed"))
 
 
 @asynccontextmanager
@@ -361,22 +363,21 @@ async def lifespan(app: FastAPI):
         fixed = db.reconcile_interrupted(conn)
         if fixed["runs"] or fixed["papers"]:
             log.warning(
-                "启动对账：%d 次运行标记为 interrupted，%d 篇论文按已送达处理",
+                _("Reconciled at startup: %d runs marked as interrupted, %d papers treated as delivered"),
                 fixed["runs"], fixed["papers"],
             )
     if not config.ADMIN_TOKEN:
-        log.warning("未设置 ADMIN_TOKEN，/admin/* 端点已停用")
+        log.warning(_("ADMIN_TOKEN is not set; the /admin endpoints are disabled"))
     if config.SMTP_PASSWORD_NORMALISED:
         log.info(
-            "SMTP_PASSWORD 是按 Gmail 分组格式填写的（含空格），已自动去除空格后使用"
+            _("SMTP_PASSWORD was entered in Gmail's grouped format; its spaces were removed")
         )
-    log.info(
-        "邮件：%s%s",
-        "enabled" if config.EMAIL_ENABLED else "disabled",
-        f"（{config.SMTP_HOST}:{config.SMTP_PORT}）" if config.EMAIL_ENABLED else "",
-    )
+    if config.EMAIL_ENABLED:
+        log.info(_("Email is on: %s:%d, %d recipients"), config.SMTP_HOST, config.SMTP_PORT, len(config.MAIL_TO))
+    else:
+        log.info(_("Email is off"))
     scheduler.start(on_startup=_startup_check if config.RUN_ON_STARTUP else None)
-    log.info("服务已启动 | 数据目录=%s | 时区=%s", config.DATA_DIR, config.TIMEZONE)
+    log.info(_("Started; data directory %s, time zone %s"), config.DATA_DIR, config.TIMEZONE)
     yield
     scheduler.shutdown()
 
@@ -418,7 +419,7 @@ async def _validation_error(
     return templates.TemplateResponse(
         request,
         "error.html",
-        _ctx(request, code=422, detail="Invalid request parameters."),
+        _ctx(request, code=422, detail=""),
         status_code=422,
     )
 
@@ -445,17 +446,17 @@ def require_admin(
     两处刻意的设计：
       * **fail closed**：没配 ADMIN_TOKEN 就直接关闭管理端点。之前是没配即放行，
         而 Railway 一生成公网域名，/admin/run 就对整个互联网敞开。
-      * 优先读 X-Admin-Token 请求头。放在 query 里的 token 会被 uvicorn 访问日志、
+      * 只读 X-Admin-Token 请求头。放在 query 里的 token 会被 uvicorn 访问日志、
         Railway 日志、浏览器历史和 Referer 头原样记下来。
     """
     if not config.ADMIN_TOKEN:
         raise HTTPException(
             status_code=503,
-            detail="Admin endpoints are disabled; set ADMIN_TOKEN.",
+            detail=_("Admin endpoints are disabled; set ADMIN_TOKEN."),
         )
     supplied = request.headers.get("x-admin-token")
     if not supplied or not secrets.compare_digest(supplied, config.ADMIN_TOKEN):
-        raise HTTPException(status_code=401, detail="A valid admin token is required.")
+        raise HTTPException(status_code=401, detail=_("A valid admin token is required."))
 
 
 def _ctx(request: Request, **extra: Any) -> dict[str, Any]:
@@ -521,7 +522,7 @@ def index(
 def paper_detail(request: Request, series: str, conn=Depends(get_conn)) -> Response:
     row = db.get_paper(conn, f"/publ/work{series}")
     if row is None:
-        raise HTTPException(status_code=404, detail="Paper not found.")
+        raise HTTPException(status_code=404, detail=_("Paper not found."))
     paper = db.row_to_dict(row)
     paper["tier"] = scoring.tier(int(paper.get("relevance") or 0))
     zh = summaries.get(conn, series)
@@ -534,9 +535,10 @@ def paper_detail(request: Request, series: str, conn=Depends(get_conn)) -> Respo
             nav="papers",
             paper=paper,
             sections=render.body_sections(paper),
-            coverage_note=render.COVERAGE_NOTE,
+            coverage_note=render.coverage_note(),
+            notes_first=site_defaults.NOTES_FIRST,
             zh=zh,
-            zh_sections=summaries.SECTIONS,
+            zh_sections=summaries.sections(),
             bibtex=_bibtex(zh, paper) if zh else "",
             prev_doc=prev_doc,
             next_doc=next_doc,
@@ -552,7 +554,7 @@ def thesis(request: Request, conn=Depends(get_conn)) -> Response:
     for item in items:
         paper = db.get_paper(conn, f"/publ/work{item['series']}")
         item["paper"] = db.row_to_dict(paper) if paper else None
-        by_theme.setdefault(item.get("theme") or "Uncategorized", []).append(item)
+        by_theme.setdefault(item.get("theme") or _("Uncategorized"), []).append(item)
     return templates.TemplateResponse(
         request,
         "thesis.html",
@@ -571,7 +573,7 @@ def thesis_markdown(series: str, conn=Depends(get_conn)) -> str:
     """单篇中文总结的 Markdown，可直接粘进论文草稿。"""
     zh = summaries.get(conn, series)
     if not zh:
-        raise HTTPException(status_code=404, detail="No Chinese research note is available for this paper.")
+        raise HTTPException(status_code=404, detail=_("No Chinese research note is available for this paper."))
     row = db.get_paper(conn, f"/publ/work{series}")
     return render.summary_to_markdown(zh, db.row_to_dict(row) if row else None)
 
@@ -580,11 +582,14 @@ def thesis_markdown(series: str, conn=Depends(get_conn)) -> str:
 def thesis_all_markdown(conn=Depends(get_conn)) -> str:
     """全部中文总结打包成一份 Markdown，方便一次性导入写作工具。"""
     parts: list[str] = [
-        "# Chinese research notes on BIS Working Papers",
+        "# " + _("Chinese research notes on BIS Working Papers"),
         "",
-        f"{summaries.count(conn)} notes · generated {render.stamp()}",
+        _("{count} notes · generated {time}").format(count=summaries.count(conn), time=render.stamp()),
         "",
-        "> Core findings and evidence describe the authors’ results; limitations and implications include the note writer’s judgment. Verify all claims against the original papers. These are unofficial notes, not BIS translations.",
+        "> " + _(
+            "Core findings and evidence describe the authors’ results; limitations and implications include the "
+            "note writer’s judgment. Verify against the original papers. Unofficial notes, not BIS translations."
+        ),
         "",
     ]
     for item in summaries.list_all(conn):
@@ -605,7 +610,10 @@ def runs(request: Request, conn=Depends(get_conn)) -> Response:
         item["email_status"] = mailer.mask_addresses(item["email_status"])
         # 原始 traceback 可能带着配置细节，公开页面只保留一句话
         if item.get("error"):
-            item["error"] = "An error occurred; check private server logs."
+            item["error"] = (
+                mailer.mask_addresses(item["error"].strip().splitlines()[-1]) if site_defaults.SHOW_RUN_ERRORS
+                else _("An error occurred; check private server logs.")
+            )
         rows.append(item)
     return templates.TemplateResponse(
         request,
@@ -617,6 +625,7 @@ def runs(request: Request, conn=Depends(get_conn)) -> Response:
             next_run=scheduler.next_run_time(),
             email_enabled=config.EMAIL_ENABLED,
             external_mailer=config.EXTERNAL_MAILER,
+            recipients=len(config.MAIL_TO),
             cron=f"{config.CRON_DAY_OF_WEEK} {config.CRON_HOUR:02d}:"
                  f"{config.CRON_MINUTE:02d} {config.TIMEZONE}",
         ),
@@ -692,7 +701,7 @@ def latest_digest_md(conn=Depends(get_conn)) -> str:
     """最近一期有新论文的简报，Markdown 格式（可直接 curl 下来 commit 进仓库）。"""
     last = db.last_digest_run(conn)
     if not last:
-        return "No digest yet: no check has found new papers.\n"
+        return _("No digest yet: no check has found new papers.") + "\n"
     import json as _json
 
     paths = _json.loads(last["new_paths"] or "[]")
@@ -725,7 +734,7 @@ def admin_console(request: Request) -> Response:
 @app.post("/admin/run", response_class=JSONResponse)
 def admin_run(
     send_email: bool = Query(True),
-    _: None = Depends(require_admin),
+    admin: None = Depends(require_admin),
 ) -> dict[str, Any]:
     """手动触发一次检查。send_email=false 可做不发信的演练。"""
     result = scheduler.run_locked("manual", send_email=send_email)
@@ -746,14 +755,14 @@ def admin_run(
 @app.post("/admin/backfill", response_class=JSONResponse)
 def admin_backfill(
     limit: int = Query(30, ge=1, le=300),
-    _: None = Depends(require_admin),
+    admin: None = Depends(require_admin),
 ) -> dict[str, Any]:
     """为尚无摘要的历史论文补抓详情。"""
     from . import pipeline
 
     # 与定时检查共用同一把锁，避免两边同时对 BIS 发请求
     if scheduler.is_running():
-        raise HTTPException(status_code=409, detail="A check is already running; try again later.")
+        raise HTTPException(status_code=409, detail=_("A check is already running; try again later."))
     with db.session() as conn:
         done = pipeline.backfill_details(conn, limit)
         remaining = len(db.needs_detail(conn, 10_000))
@@ -763,7 +772,7 @@ def admin_backfill(
 @app.post("/admin/refresh-pdf-links", response_class=JSONResponse)
 def admin_refresh_pdf_links(
     limit: int = Query(100, ge=1, le=500),
-    _: None = Depends(require_admin),
+    admin: None = Depends(require_admin),
 ) -> dict[str, Any]:
     """把旧站 PDF 地址换成新站论文页上的链接，有中文总结的优先。分批调用到 remaining 为 0。
 
@@ -772,7 +781,7 @@ def admin_refresh_pdf_links(
     from . import pipeline
 
     if scheduler.is_running():
-        raise HTTPException(status_code=409, detail="A check is already running; try again later.")
+        raise HTTPException(status_code=409, detail=_("A check is already running; try again later."))
     with db.session() as conn:
         return pipeline.refresh_pdf_links(conn, limit)
 
@@ -784,12 +793,12 @@ def admin_refresh_pdf_links(
 #   2) confirm-delivery —— 代发方确认发出后才标记为已报告
 # 若第 2 步没来，启动对账会把这条 external 记录判为失败，下次重试。
 @app.post("/admin/prepare-digest", response_class=JSONResponse)
-def admin_prepare_digest(_: None = Depends(require_admin)) -> dict[str, Any]:
+def admin_prepare_digest(admin: None = Depends(require_admin)) -> dict[str, Any]:
     result = scheduler.run_locked("external-relay", send_email=False)
     if result.status == "error":
         raise HTTPException(status_code=500, detail=result.error)
     if result.status == "busy":
-        raise HTTPException(status_code=409, detail="A check is already running.")
+        raise HTTPException(status_code=409, detail=_("A check is already running; try again later."))
 
     with db.session() as conn:
         rows = db.unreported(conn)
@@ -816,7 +825,7 @@ def admin_prepare_digest(_: None = Depends(require_admin)) -> dict[str, Any]:
 @app.post("/admin/preview-digest", response_class=JSONResponse)
 def admin_preview_digest(
     limit: int = Query(3, ge=1, le=10),
-    _: None = Depends(require_admin),
+    admin: None = Depends(require_admin),
     conn=Depends(get_conn),
 ) -> dict[str, Any]:
     """用最近几篇论文渲染一封"样张"，**不改动任何状态**。
@@ -827,17 +836,19 @@ def admin_preview_digest(
     """
     rows = db.list_papers(conn, limit=limit)
     if not rows:
-        raise HTTPException(status_code=404, detail="No papers are indexed yet.")
+        raise HTTPException(status_code=404, detail=_("No papers are indexed yet."))
     papers = [db.row_to_dict(r) for r in rows]
     papers.sort(key=lambda p: -int(p.get("relevance") or 0))
 
     # 样张的标题不能沿用「发现 N 篇新论文」——那会让人误以为真有新论文
-    subject = f"{config.MAIL_SUBJECT_PREFIX} [Preview] Delivery test ({len(papers)} recent papers)".strip()
+    title = _("[Preview] Delivery test with the {count} newest papers").format(count=len(papers))
+    subject = f"{config.MAIL_SUBJECT_PREFIX} {title}".strip()
     banner = (
         "<div style='background:#fff8e6;border-left:3px solid #f0b429;"
         "padding:12px 14px;margin:0 0 16px;font-size:13px;color:#5c4813'>"
-        "<b>This is a delivery preview, not a new-paper digest.</b><br>"
-        "It uses recent papers and does not change reported status.</div>"
+        f"<b>{_('This is a delivery test, not a digest.')}</b><br>"
+        + _("It uses the newest stored papers to check delivery and layout. They are not new, and nothing is marked as reported.")
+        + "</div>"
     )
     html = render.to_html(papers).replace("<div class='wrap'>", "<div class='wrap'>" + banner, 1)
 
@@ -854,13 +865,13 @@ def admin_preview_digest(
 @app.post("/admin/confirm-delivery", response_class=JSONResponse)
 def admin_confirm_delivery(
     delivery_id: int = Query(..., ge=1),
-    _: None = Depends(require_admin),
+    admin: None = Depends(require_admin),
 ) -> dict[str, Any]:
     """代发方确认邮件已发出后调用，此时才把论文标记为已报告。"""
     with db.session() as conn:
         row = db.get_delivery(conn, delivery_id)
         if row is None:
-            raise HTTPException(status_code=404, detail="Delivery not found.")
+            raise HTTPException(status_code=404, detail=_("Delivery not found."))
         if row["status"] != "sending":
             return {"ok": True, "already": row["status"], "marked": 0}
 
@@ -868,14 +879,14 @@ def admin_confirm_delivery(
 
         paths = _json.loads(row["paths"] or "[]")
         db.mark_reported(conn, paths)
-        db.settle_delivery(conn, delivery_id, "sent", "由外部代发确认送达")
+        db.settle_delivery(conn, delivery_id, "sent", _("Delivery confirmed by the external mailer"))
         conn.commit()
-    log.info("外部代发确认送达，已标记 %d 篇为已报告", len(paths))
+    log.info(_("The external mailer confirmed delivery; %d papers marked as reported"), len(paths))
     return {"ok": True, "marked": len(paths), "paths": paths}
 
 
 @app.post("/admin/check-smtp", response_class=JSONResponse)
-def admin_check_smtp(_: None = Depends(require_admin)) -> dict[str, Any]:
+def admin_check_smtp(admin: None = Depends(require_admin)) -> dict[str, Any]:
     """只验证 SMTP 能否登录，不发送任何邮件（收件人不会被打扰）。"""
     ok, detail = mailer.check_login()
     payload: dict[str, Any] = {
@@ -890,14 +901,14 @@ def admin_check_smtp(_: None = Depends(require_admin)) -> dict[str, Any]:
 
 
 @app.post("/admin/test-email", response_class=JSONResponse)
-def admin_test_email(_: None = Depends(require_admin)) -> dict[str, Any]:
+def admin_test_email(admin: None = Depends(require_admin)) -> dict[str, Any]:
     """真的发一封测试邮件给 MAIL_TO 里的所有人。想先确认凭据用 /admin/check-smtp。"""
     ok, detail = mailer.send_test()
     return {"ok": ok, "result": detail, "sent_to": config.MAIL_TO if ok else []}
 
 
 @app.get("/admin/export.zip")
-def admin_export(_: None = Depends(require_admin)) -> Response:
+def admin_export(admin: None = Depends(require_admin)) -> Response:
     return Response(
         content=exporter.archive_zip(),
         media_type="application/zip",

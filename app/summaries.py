@@ -1,7 +1,7 @@
 """中文深度总结层。
 
 与自动抓取的四段式摘要不同，这里的内容是**通读 PDF 全文之后写的**，
-覆盖抓取拿不到的那三个维度（Key evidence、Limitations、Implications）。
+覆盖抓取拿不到的那三个维度（关键证据、局限性、实际意义）。
 
 存储方式刻意选了「仓库里的 JSON 文件 + 启动时载入数据库」：
   * 放仓库 -> 可版本管理、可 diff、可复查，卷丢了也不会丢总结
@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from . import db
+from .i18n import _
 
 log = logging.getLogger(__name__)
 
@@ -57,11 +58,16 @@ CREATE INDEX IF NOT EXISTS idx_summaries_theme ON summaries(theme);
 # 问题不是编造数字（一个都没有），而是把作者的单变量结论说成多变量结论、
 # 跨 horizon 混用系数、比较关系写反这类归属错误。这些正是答辩时会被当场
 # 问倒的东西，所以宁可显示警告，也不能让人以为通过了核验。
-REVIEW_LABELS = {
-    "passed": ("Reviewed", "Reviewed against the original PDF; verify before citing"),
-    "issues": ("Review issues", "Unresolved issues; check the original before citing"),
-    "pending": ("Pending review", "Not independently reviewed; check the original before citing"),
-}
+REVIEW_STATES = ("passed", "issues", "pending")
+
+
+def review_label(status: str) -> tuple[str, str]:
+    """质检状态的 (短标签, 一句说明)。"""
+    return {
+        "passed": (_("Reviewed"), _("Reviewed against the original PDF; verify before citing")),
+        "issues": (_("Review issues"), _("Unresolved issues; check the original before citing")),
+        "pending": (_("Pending review"), _("Not independently reviewed; check the original before citing")),
+    }[status if status in REVIEW_STATES else "pending"]
 
 # 落库时需要序列化成 JSON 的字段
 _JSON_FIELDS = ("core_findings", "key_evidence", "thesis", "review")
@@ -71,16 +77,18 @@ _TEXT_FIELDS = (
     "generated_by", "generated_at",
 )
 
-# 渲染顺序：中文标题 -> 七个维度。与用户最初提的七点一一对应。
-SECTIONS: list[tuple[str, str]] = [
-    ("research_question", "Research question"),
-    ("core_findings", "Core findings"),
-    ("method_and_data", "Method and data"),
-    ("key_evidence", "Key evidence"),
-    ("contribution", "Contribution"),
-    ("limitations", "Limitations"),
-    ("implications", "Implications"),
-]
+
+def sections() -> list[tuple[str, str]]:
+    """渲染顺序：中文标题 -> 七个维度。"""
+    return [
+        ("research_question", _("Research question")),
+        ("core_findings", _("Core findings")),
+        ("method_and_data", _("Method and data")),
+        ("key_evidence", _("Key evidence")),
+        ("contribution", _("Contribution")),
+        ("limitations", _("Limitations")),
+        ("implications", _("Implications")),
+    ]
 
 
 # 建表之后新增的字段。老库里没有这些列，靠 ensure_columns 补上 ——
@@ -102,7 +110,7 @@ def init(conn: sqlite3.Connection) -> None:
 def upsert(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
     series = str(data.get("series", "")).strip()
     if not series:
-        raise ValueError("总结缺少 series 字段")
+        raise ValueError(_("The note has no series field"))
 
     values: dict[str, Any] = {"series": series}
     for field in _TEXT_FIELDS:
@@ -116,10 +124,10 @@ def upsert(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
     values["pdf_page_valid_until"] = int(data.get("pdf_page_valid_until") or 0)
 
     status = str((data.get("review") or {}).get("status", "") or "pending")
-    values["review_status"] = status if status in REVIEW_LABELS else "pending"
+    values["review_status"] = status if status in REVIEW_STATES else "pending"
 
     columns = ", ".join(values)
-    placeholders = ", ".join("?" for _ in values)
+    placeholders = ", ".join("?" for _value in values)
     updates = ", ".join(f"{c}=excluded.{c}" for c in values if c != "series")
     conn.execute(
         f"INSERT INTO summaries ({columns}) VALUES ({placeholders})"
@@ -140,10 +148,10 @@ def load_from_disk(conn: sqlite3.Connection, directory: Path | None = None) -> i
             upsert(conn, data)
             loaded += 1
         except (json.JSONDecodeError, ValueError, OSError) as exc:
-            log.error("载入中文总结失败 %s：%s", path.name, exc)
+            log.error(_("Could not load the Chinese note %s: %s"), path.name, exc)
     conn.commit()
     if loaded:
-        log.info("已载入 %d 份中文深度总结", loaded)
+        log.info(_("Loaded %d Chinese research notes"), loaded)
     return loaded
 
 
@@ -203,9 +211,7 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
             data[field] = default
 
     status = data.get("review_status") or "pending"
-    label, note = REVIEW_LABELS.get(status, REVIEW_LABELS["pending"])
-    data["review_label"] = label
-    data["review_note"] = note
+    data["review_label"], data["review_note"] = review_label(status)
     data["review_ok"] = status == "passed"
     return data
 
@@ -214,7 +220,7 @@ def review_counts(conn: sqlite3.Connection) -> dict[str, int]:
     rows = conn.execute(
         "SELECT review_status, COUNT(*) AS n FROM summaries GROUP BY review_status"
     )
-    counts = {status: 0 for status in REVIEW_LABELS}
+    counts = {status: 0 for status in REVIEW_STATES}
     for row in rows:
         counts[row["review_status"]] = row["n"]
     return counts

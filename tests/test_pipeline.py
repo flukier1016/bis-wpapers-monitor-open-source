@@ -86,7 +86,7 @@ def use_client(monkeypatch: pytest.MonkeyPatch, client: FakeClient) -> None:
 
 
 # ---------------------------------------------------------------- 基线播种
-def test_first_run_seeds_baseline_without_reporting(conn, monkeypatch) -> None:
+def test_first_run_seeds_baseline_without_reporting(conn, monkeypatch, lang) -> None:
     client = FakeClient([make_stub("1369"), make_stub("1368"), make_stub("1367")])
     use_client(monkeypatch, client)
 
@@ -95,7 +95,7 @@ def test_first_run_seeds_baseline_without_reporting(conn, monkeypatch) -> None:
     assert result.is_baseline is True
     assert result.new_count == 0, "首次运行绝不能把历史论文当成新论文"
     assert result.listed_count == 3
-    assert result.message.startswith("Baseline complete")
+    assert result.message.startswith(lang("Baseline complete", "基线播种完成"))
     # 基线论文全部入库且已标记为已报告
     assert len(db.known_paths(conn)) == 3
     assert db.unreported(conn) == []
@@ -103,7 +103,7 @@ def test_first_run_seeds_baseline_without_reporting(conn, monkeypatch) -> None:
     assert client.fetched == []
 
 
-def test_second_run_with_no_changes_reports_nothing(conn, monkeypatch) -> None:
+def test_second_run_with_no_changes_reports_nothing(conn, monkeypatch, lang) -> None:
     stubs = [make_stub("1369"), make_stub("1368")]
     use_client(monkeypatch, FakeClient(stubs))
     pipeline.run_check(conn, trigger="baseline")
@@ -113,7 +113,7 @@ def test_second_run_with_no_changes_reports_nothing(conn, monkeypatch) -> None:
 
     assert result.is_baseline is False
     assert result.new_count == 0
-    assert result.message == "No new papers found."
+    assert result.message == lang("No new papers found.", "本次检查未发现新论文。")
 
 
 # ---------------------------------------------------------------- 增量发现
@@ -384,7 +384,7 @@ def test_interrupted_run_is_visible_to_last_run(conn, monkeypatch) -> None:
 
 
 # ---------------------------------------------------------------- 完整性护栏
-def test_short_list_aborts_incremental_run(conn, monkeypatch) -> None:
+def test_short_list_aborts_incremental_run(conn, monkeypatch, lang) -> None:
     """BIS 返回残缺列表时必须中止，否则下次这些论文会被当成新论文重发一遍。"""
     monkeypatch.setattr(config, "MIN_BASELINE_PAPERS", 1)
     use_client(monkeypatch, FakeClient([make_stub(str(1300 + i)) for i in range(20)]))
@@ -394,16 +394,16 @@ def test_short_list_aborts_incremental_run(conn, monkeypatch) -> None:
     result = pipeline.run_check(conn, trigger="test")
 
     assert result.status == "error"
-    assert "残缺响应" in result.error
+    assert lang("partial listing", "残缺响应") in result.error
 
 
-def test_short_list_aborts_baseline(conn, monkeypatch) -> None:
+def test_short_list_aborts_baseline(conn, monkeypatch, lang) -> None:
     monkeypatch.setattr(config, "MIN_BASELINE_PAPERS", 500)
     use_client(monkeypatch, FakeClient([make_stub("1369")]))
     result = pipeline.run_check(conn, trigger="baseline")
 
     assert result.status == "error"
-    assert "中止" in result.error
+    assert lang("nothing was stored", "中止") in result.error
     assert db.known_paths(conn) == set()
 
 

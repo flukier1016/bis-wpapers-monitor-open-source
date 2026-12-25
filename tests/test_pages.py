@@ -152,7 +152,7 @@ def test_caveats_come_before_body(client) -> None:
     assert body.index('id="caveats"') < body.index('id="s-research_question"')
 
 
-def test_thesis_index_takeaway_is_visible_but_clamped(client) -> None:
+def test_thesis_index_takeaway_is_visible_but_clamped(client, lang) -> None:
     """索引页的摘要要截断显示，但**必须看得见**。
 
     原先把 .clamp 套在 <details> 里，折叠状态下是 0 行而不是 2 行 ——
@@ -167,13 +167,13 @@ def test_thesis_index_takeaway_is_visible_but_clamped(client) -> None:
         assert "takeaway" not in block, "摘要又被折叠进 details 了"
 
     # 每篇都要有可点进去读全文的入口
-    assert body.count(">Read notes</a>") >= 13
+    assert body.count(lang(">Read notes</a>", ">读全文</a>")) >= 13
 
 
-def test_mobile_table_labels_present(client) -> None:
+def test_mobile_table_labels_present(client, lang) -> None:
     """小屏幕下表头会被隐藏，每个单元格得自带标签才看得懂。"""
     body = client.get("/").text
-    for label in ("Priority", "Number", "Title", "Authors"):
+    for label in lang(("Priority", "Number", "Title", "Authors"), ("优先级", "刊号", "标题", "作者")):
         assert f'data-label="{label}"' in body, f"表格单元格缺少 {label} 标签"
 
 
@@ -182,12 +182,12 @@ def test_nav_marks_current_page(client) -> None:
     assert 'aria-current="page"' in client.get("/thesis").text
 
 
-def test_accessibility_basics(client) -> None:
+def test_accessibility_basics(client, lang) -> None:
     body = client.get("/").text
     assert 'class="skip"' in body, "缺少跳到主内容的链接"
     assert 'id="main"' in body
     assert 'scope="col"' in body, "表头缺少 scope"
-    assert 'lang="en"' in body
+    assert lang('lang="en"', 'lang="zh-CN"') in body
 
 
 def test_external_links_are_safe(client) -> None:
@@ -231,16 +231,16 @@ def test_search_still_covers_english(client) -> None:
     assert "1366" in body
 
 
-def test_search_no_match_is_clean(client) -> None:
+def test_search_no_match_is_clean(client, lang) -> None:
     body = client.get("/", params={"q": "zzz-不存在的词-zzz"}).text
-    assert "No matching papers" in body
+    assert lang("No matching papers", "没有匹配的论文") in body
 
 
-def test_view_filters(client) -> None:
+def test_view_filters(client, lang) -> None:
     """1369 篇里绝大多数只有标题，翻页会落进空表，所以要能只看有内容的。"""
     assert client.get("/", params={"view": "zh"}).status_code == 200
     assert client.get("/", params={"view": "scored"}).status_code == 200
-    assert "Chinese notes 1" in client.get("/").text        # 筛选条带数量
+    assert lang("Chinese notes 1", "中文总结 1") in client.get("/").text        # 筛选条带数量
 
 
 def test_sort_by_relevance(client) -> None:
@@ -406,7 +406,7 @@ def test_page_range_is_linked_whole(client) -> None:
     assert "#page=19" in out
 
 
-def test_review_note_is_visible_not_only_tooltip(client) -> None:
+def test_review_note_is_visible_not_only_tooltip(client, lang) -> None:
     """质检状态说明不能只放在 title 属性里——手机上没有 hover。
 
     这条决定她敢不敢引用一篇总结，藏在 tooltip 里等于没有。
@@ -424,10 +424,10 @@ def test_review_note_is_visible_not_only_tooltip(client) -> None:
     conn.close()
 
     body = client.get("/thesis").text
-    assert "Review issues" in body
+    assert lang("Review issues", "质检未通过") in body
     # 说明文字必须作为正文出现，而不是只在 title="..." 里
     stripped = re.sub(r'title="[^"]*"', "", body)
-    assert "check the original before citing" in stripped
+    assert lang("check the original before citing", "引用前请自行核对原文") in stripped
 
 
 def test_back_link_degrades_without_js(client) -> None:
@@ -576,18 +576,18 @@ class TestErrorPages:
     API 路径仍应保持 JSON。
     """
 
-    def test_html_404_is_a_page(self, client) -> None:
+    def test_html_404_is_a_page(self, client, lang) -> None:
         r = client.get("/paper/9999")
         assert r.status_code == 404
         assert "text/html" in r.headers["content-type"]
-        assert "Back to papers" in r.text
+        assert lang("Back to papers", "回论文库") in r.text
         assert "<nav" in r.text          # 有导航，不是死胡同
 
-    def test_html_422_is_a_page(self, client) -> None:
+    def test_html_422_is_a_page(self, client, lang) -> None:
         r = client.get("/", params={"q": "x" * 400})
         assert r.status_code == 422
         assert "text/html" in r.headers["content-type"]
-        assert "Back to papers" in r.text
+        assert lang("Back to papers", "回论文库") in r.text
 
     def test_page_title_length_is_searchable(self, client) -> None:
         """站点自己展示的最长标题，必须能整段贴进搜索框。
@@ -625,7 +625,7 @@ def test_api_offset_upper_bound(client) -> None:
     assert r.status_code == 422, "应被参数校验挡下，而不是 500"
 
 
-def test_search_normalises_invisible_whitespace(client) -> None:
+def test_search_normalises_invisible_whitespace(client, lang) -> None:
     """从 PDF 复制来的词常带不可见空白，不规范化就静默搜不到。
 
     这类失败最难察觉：不报错，只是结果数悄悄变成 0 或变少。
@@ -634,8 +634,9 @@ def test_search_normalises_invisible_whitespace(client) -> None:
     for weird in [" 拨备 ", "拨​备", "　拨备　", "  拨备  "]:
         r = client.get("/", params={"q": weird})
         assert r.status_code == 200
-        n_plain = re.search(r"(\d+) results", plain.text)
-        n_weird = re.search(r"(\d+) results", r.text)
+        pattern = lang(r"(\d+) matching results?\b", r"共 (\d+) 条")
+        n_plain = re.search(pattern, plain.text)
+        n_weird = re.search(pattern, r.text)
         assert n_plain and n_weird and n_plain.group(1) == n_weird.group(1), (
             f"{weird!r} 的结果数与干净词不一致"
         )
@@ -650,7 +651,7 @@ def test_admin_archive_uses_header_not_query_token(client):
     assert '?token=' not in html
 
 
-def test_public_runs_hide_recipient_and_error_details(client, monkeypatch):
+def test_public_runs_hide_recipient_and_error_details(client, monkeypatch, lang):
     from app import config
     monkeypatch.setattr(config, 'MAIL_TO', ['private-recipient@example.com'])
     conn = db.connect()
@@ -660,7 +661,7 @@ def test_public_runs_hide_recipient_and_error_details(client, monkeypatch):
     conn.close()
     body = client.get('/runs').text
     assert 'private-recipient@example.com' not in body
-    assert 'An error occurred; check private server logs.' in body
+    assert lang('An error occurred; check private server logs.', '运行出错，详情见服务器日志。') in body
 
 
 def test_admin_refresh_pdf_links_endpoint(client, monkeypatch) -> None:
@@ -679,7 +680,7 @@ def test_admin_refresh_pdf_links_endpoint(client, monkeypatch) -> None:
     assert "/admin/refresh-pdf-links" in client.get("/admin").text
 
 
-def test_paper_without_bis_links_shows_a_note_instead_of_empty_buttons(client) -> None:
+def test_paper_without_bis_links_shows_a_note_instead_of_empty_buttons(client, lang) -> None:
     """WP1323：BIS 新站不再列出，旧地址会跳到 WP1242，链接被清空后不能留下 href="" 的按钮。"""
     conn = db.connect()
     db.insert_stub(conn, PaperStub("/publ/work1323", "1323", "Banks and capital requirements"),
@@ -688,6 +689,6 @@ def test_paper_without_bis_links_shows_a_note_instead_of_empty_buttons(client) -
     conn.commit()
     conn.close()
     body = client.get("/paper/1323").text
-    assert "BIS no longer lists a page for this paper" in body
-    assert "BIS abstract ↗" not in body and "Full PDF" not in body
+    assert lang("BIS no longer lists a page for this paper", "BIS 新站上已找不到这篇论文的页面") in body
+    assert lang("BIS abstract ↗", "BIS 摘要页") not in body and lang("Full PDF", "PDF 全文") not in body
     assert 'href=""' not in body

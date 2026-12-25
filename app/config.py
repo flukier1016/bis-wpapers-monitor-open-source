@@ -9,6 +9,9 @@ from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
+from . import site_defaults
+from .i18n import _
+
 load_dotenv()
 
 
@@ -59,10 +62,7 @@ BIS_ABSTRACT_URL = f"{BIS_BASE}{{path}}.htm"
 BIS_PDF_URL = f"{BIS_BASE}{{path}}.pdf"
 BIS_MENU_ID = 161                                          # Working Papers
 
-USER_AGENT = os.getenv(
-    "USER_AGENT",
-    "bis-wpapers-monitor/1.0 (research paper monitor)",
-)
+USER_AGENT = os.getenv("USER_AGENT", site_defaults.USER_AGENT)
 HTTP_TIMEOUT = _int("HTTP_TIMEOUT", 30)
 # 对 BIS 保持礼貌：串行抓取详情页，每次间隔
 FETCH_DELAY_MS = _int("FETCH_DELAY_MS", 400)
@@ -98,7 +98,7 @@ def _timezone(name: str, default: str = "Asia/Shanghai") -> str:
         return raw
     except Exception:
         logging.getLogger(__name__).error(
-            "时区 %r 无法解析，回退到 %s。请检查 TIMEZONE 环境变量。", raw, default
+            _("Unknown time zone %r; using %s. Check the TIMEZONE variable."), raw, default
         )
         return default
 
@@ -117,7 +117,7 @@ RUN_ON_STARTUP = _bool("RUN_ON_STARTUP", True)
 # 两次运行互相干扰，runs 表也会出现看不懂的失败记录。
 EXTERNAL_MAILER = _bool("EXTERNAL_MAILER", False)
 # 外部代发时，控制台需要给出「去哪里发信」的入口
-GITHUB_REPO = os.getenv("GITHUB_REPO", "").strip("/ ")
+GITHUB_REPO = os.getenv("GITHUB_REPO", site_defaults.GITHUB_REPO).strip("/ ")
 WORKFLOW_FILE = os.getenv("WORKFLOW_FILE", "weekly-digest.yml")
 
 # ---------------------------------------------------------------- 邮件
@@ -160,9 +160,9 @@ MAIL_ON_EMPTY = _bool("MAIL_ON_EMPTY", False)
 EMAIL_ENABLED = bool(SMTP_USER and SMTP_PASSWORD and MAIL_TO)
 
 # ---------------------------------------------------------------- 站点
-SITE_TITLE = os.getenv("SITE_TITLE", "BIS Working Papers Monitor")
+SITE_TITLE = os.getenv("SITE_TITLE", site_defaults.SITE_TITLE)
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")
-# 只读仪表盘无需登录；如需保护，设置该变量后 /admin/* 需带 ?token=
+# 只读仪表盘无需登录；/admin/* 要在 X-Admin-Token 请求头里带上这个值，不设就整个停用
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 
 # ---------------------------------------------------------------- 相关性评分

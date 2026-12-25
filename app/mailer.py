@@ -20,6 +20,7 @@ from email.utils import formataddr, formatdate
 from typing import Any, Sequence
 
 from . import config, render
+from .i18n import _, _n
 
 log = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ _ADDRESS_RE = re.compile(r"""[^\s@<>,;:'"(){}\[\]]+@[^\s@<>,;:'"(){}\[\]]+""")
 
 def mask_email(address: str) -> str:
     """alice@example.org -> a***e@example.org"""
-    name, _, domain = address.partition("@")
+    name, _at, domain = address.partition("@")
     if not domain:
         return "***"
     tail = name[-1:] if len(name) > 2 else ""
@@ -56,9 +57,9 @@ def _connect(force_ipv4: bool = False) -> smtplib.SMTP:
     if force_ipv4:
         address = _ipv4_for(host)
         if not address:
-            raise OSError(errno.ENETUNREACH, f"{host} 没有可用的 A 记录")
+            raise OSError(errno.ENETUNREACH, _("{host} has no A record").format(host=host))
         target = address
-        log.info("按 IPv4 重连 SMTP：%s -> %s", host, address)
+        log.info(_("Reconnecting to SMTP over IPv4: %s -> %s"), host, address)
 
     context = ssl.create_default_context()
     if config.SMTP_PORT == 465:
@@ -85,14 +86,14 @@ def _connect_with_fallback() -> tuple[smtplib.SMTP, bool]:
     except OSError as exc:
         if getattr(exc, "errno", None) != errno.ENETUNREACH:
             raise
-        log.warning("SMTP 连接遇到 ENETUNREACH（多半是 IPv6 无出口），改用 IPv4 重试")
+        log.warning(_("SMTP is unreachable, probably because IPv6 has no route; retrying over IPv4"))
         return _connect(force_ipv4=True), True
 
 
 def _build(subject: str, text_body: str, html_body: str) -> EmailMessage:
     msg = EmailMessage()
     msg["Subject"] = f"{config.MAIL_SUBJECT_PREFIX} {subject}".strip()
-    msg["From"] = formataddr(("BIS Working Papers 监控", config.MAIL_FROM))
+    msg["From"] = formataddr((config.SITE_TITLE, config.MAIL_FROM))
     msg["To"] = ", ".join(config.MAIL_TO)
     msg["Date"] = formatdate(localtime=True)
     msg.set_content(text_body)
@@ -107,7 +108,7 @@ def _send(msg: EmailMessage) -> tuple[bool, str]:
     把失败藏在字符串里，是"发信失败却标记成功、论文永久消失"的根源。
     """
     try:
-        server, _ = _connect_with_fallback()
+        server, _used_ipv4 = _connect_with_fallback()
         try:
             server.send_message(msg)
         finally:
@@ -118,19 +119,18 @@ def _send(msg: EmailMessage) -> tuple[bool, str]:
     except (smtplib.SMTPException, OSError, ssl.SSLError) as exc:
         # 不打印 exc 的完整堆栈到 runs.error，避免把凭据相关内容落库
         reason = mask_addresses(f"{type(exc).__name__}: {exc}")
-        log.error("发信失败：%s", reason)
+        log.error(_("Could not send the email: %s"), reason)
         return False, f"failed: {reason}"
 
     # 这句状态会存进 runs 表、显示在公开页面上，所以只写人数，不写地址
-    count = len(config.MAIL_TO)
-    status = f"sent to {count} recipient{'' if count == 1 else 's'}"
-    log.info("Email %s", status)
+    status = _n("sent to {count} recipient", "sent to {count} recipients", len(config.MAIL_TO))
+    log.info(_("Email %s"), status)
     return True, status
 
 
 def send_digest(papers: Sequence[dict[str, Any]]) -> tuple[bool, str]:
     if not config.EMAIL_ENABLED:
-        return False, "skipped（未配置 SMTP）"
+        return False, _("skipped (SMTP not configured)")
     subject = render.digest_title(len(papers))
     msg = _build(subject, render.to_markdown(papers), render.to_html(papers))
     return _send(msg)
@@ -138,7 +138,7 @@ def send_digest(papers: Sequence[dict[str, Any]]) -> tuple[bool, str]:
 
 def send_empty_notice() -> tuple[bool, str]:
     if not config.EMAIL_ENABLED:
-        return False, "skipped（未配置 SMTP）"
+        return False, _("skipped (SMTP not configured)")
     msg = _build(
         render.digest_title(0), render.to_markdown([]), render.to_html([])
     )
@@ -155,24 +155,24 @@ def probe_egress() -> dict[str, str]:
     targets = [
         ("smtp.gmail.com", 587, "SMTP STARTTLS"),
         ("smtp.gmail.com", 465, "SMTP SSL"),
-        ("smtp.gmail.com", 25, "SMTP 明文"),
-        ("smtp.gmail.com", 2525, "SMTP 备用端口"),
-        ("www.google.com", 443, "HTTPS（对照组）"),
+        ("smtp.gmail.com", 25, _("SMTP plain")),
+        ("smtp.gmail.com", 2525, _("SMTP alternative port")),
+        ("www.google.com", 443, _("HTTPS (control)")),
     ]
     results: dict[str, str] = {}
     for host, port, label in targets:
-        key = f"{host}:{port}（{label}）"
+        key = f"{host}:{port}" + _(" ({note})").format(note=label)
         address = _ipv4_for(host)
         if not address:
-            results[key] = "DNS 解析失败"
+            results[key] = _("DNS lookup failed")
             continue
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(8)
         try:
             sock.connect((address, port))
-            results[key] = "✅ 可连接"
+            results[key] = "✅ " + _("reachable")
         except socket.timeout:
-            results[key] = "❌ 超时（多半被封禁）"
+            results[key] = "❌ " + _("timed out (probably blocked)")
         except OSError as exc:
             results[key] = f"❌ {exc.__class__.__name__}: {exc}"
         finally:
@@ -189,7 +189,7 @@ def check_login() -> tuple[bool, str]:
     连空格一起复制了，或者用了账号登录密码而非应用专用密码。
     """
     if not (config.SMTP_USER and config.SMTP_PASSWORD):
-        return False, "未配置 SMTP_USER / SMTP_PASSWORD"
+        return False, _("SMTP_USER or SMTP_PASSWORD is not set")
 
     used_ipv4 = False
     try:
@@ -199,36 +199,27 @@ def check_login() -> tuple[bool, str]:
         except Exception:
             pass
     except smtplib.SMTPAuthenticationError as exc:
-        hint = ""
-        if b"535" in bytes(str(exc.smtp_code), "ascii") or exc.smtp_code == 535:
-            hint = (
-                "。535 通常意味着：用了账号登录密码而非应用专用密码，"
-                "或应用专用密码里残留了空格，或该密码已被撤销"
+        message = _("Login failed: {code}").format(code=exc.smtp_code)
+        if exc.smtp_code == 535:
+            message += ". " + _(
+                "Error 535 usually means that the account password was used instead of an app password, "
+                "that the app password still contains spaces, or that it was revoked."
             )
-        return False, f"认证失败：{exc.smtp_code}{hint}"
+        return False, message
     except (smtplib.SMTPException, OSError, ssl.SSLError) as exc:
-        return False, f"连接失败：{type(exc).__name__}: {exc}"
+        return False, _("Connection failed: {error}").format(error=f"{type(exc).__name__}: {exc}")
 
-    return True, (
-        f"登录成功：{config.SMTP_USER} @ {config.SMTP_HOST}:{config.SMTP_PORT}"
-        + ("（经 IPv4 回退）" if used_ipv4 else "")
-        + "（未发送任何邮件）"
+    message = (
+        _("Login works over IPv4 only: {host}:{port}. No email was sent.") if used_ipv4
+        else _("Login works: {host}:{port}. No email was sent.")
     )
+    return True, message.format(host=config.SMTP_HOST, port=config.SMTP_PORT)
 
 
 def send_test() -> tuple[bool, str]:
     """/admin/test-email 用：验证 SMTP 配置是否可用。"""
     if not config.EMAIL_ENABLED:
-        return False, "skipped（未配置 SMTP：需要 SMTP_USER / SMTP_PASSWORD / MAIL_TO）"
-    body = (
-        "这是一封来自 bis-wpapers-monitor 的测试邮件。\n"
-        f"收件人：{', '.join(config.MAIL_TO)}\n"
-        f"发信时间：{render.stamp()}\n"
-    )
-    msg = _build(
-        "测试邮件",
-        body,
-        f"<p>这是一封来自 <b>bis-wpapers-monitor</b> 的测试邮件。</p>"
-        f"<p>收件人：{', '.join(config.MAIL_TO)}<br>发信时间：{render.stamp()}</p>",
-    )
-    return _send(msg)
+        return False, _("skipped (SMTP not configured)")
+    first = _("This is a test email from bis-wpapers-monitor.")
+    second = _("Sent at {time}").format(time=render.stamp())
+    return _send(_build(_("Test email"), f"{first}\n{second}\n", f"<p>{first}</p><p>{second}</p>"))

@@ -20,6 +20,7 @@ from typing import Any, Iterator, Sequence
 
 from . import config
 from .bis import PaperDetail, PaperStub
+from .i18n import _
 
 log = logging.getLogger(__name__)
 
@@ -128,7 +129,7 @@ def ensure_columns(
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
             added.append(name)
     if added:
-        log.info("为表 %s 补充字段：%s", table, ", ".join(added))
+        log.info(_("Added columns to table %s: %s"), table, ", ".join(added))
     return added
 
 
@@ -683,7 +684,7 @@ def repair_html_entities(conn: sqlite3.Connection) -> int:
         )
         fixed += 1
     conn.commit()
-    log.info("已解码 %d 条记录里的 HTML 实体", fixed)
+    log.info(_("Decoded HTML entities in %d records"), fixed)
     return fixed
 
 
@@ -697,9 +698,9 @@ def reconcile_interrupted(conn: sqlite3.Connection) -> dict[str, int]:
     """
     runs_fixed = conn.execute(
         "UPDATE runs SET status = 'interrupted', finished_at = ?,"
-        " error = CASE WHEN error = '' THEN '进程在运行期间被终止' ELSE error END"
+        " error = CASE WHEN error = '' THEN ? ELSE error END"
         " WHERE status = 'running'",
-        (utcnow(),),
+        (utcnow(), _("The process was stopped during the check")),
     ).rowcount
 
     papers_settled = 0
@@ -717,20 +718,20 @@ def reconcile_interrupted(conn: sqlite3.Connection) -> dict[str, int]:
             # 这与进程内发信相反——那边邮件很可能已经出去了。
             external_failed += 1
             conn.execute(
-                "UPDATE deliveries SET status = 'failed', settled_at = ?,"
-                " detail = '外部代发未回调确认，判为未送达，下次运行会重试'"
-                " WHERE id = ?",
-                (utcnow(), row["id"]),
+                "UPDATE deliveries SET status = 'failed', settled_at = ?, detail = ? WHERE id = ?",
+                (utcnow(),
+                 _("The external mailer did not confirm; treated as not delivered and retried at the next check"),
+                 row["id"]),
             )
             continue
 
         mark_reported(conn, paths)
         papers_settled += len(paths)
         conn.execute(
-            "UPDATE deliveries SET status = 'assumed_sent', settled_at = ?,"
-            " detail = '进程在发信窗口内被终止，按已送达处理以避免重复发送'"
-            " WHERE id = ?",
-            (utcnow(), row["id"]),
+            "UPDATE deliveries SET status = 'assumed_sent', settled_at = ?, detail = ? WHERE id = ?",
+            (utcnow(),
+             _("The process was stopped while sending; treated as delivered to avoid sending twice"),
+             row["id"]),
         )
     conn.commit()
     return {

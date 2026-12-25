@@ -32,6 +32,7 @@ from typing import Any
 
 from . import config, db, exporter, mailer, scoring
 from .bis import BisClient, PaperDetail, PaperStub
+from .i18n import _, _n
 
 log = logging.getLogger(__name__)
 
@@ -55,15 +56,17 @@ class RunResult:
     @property
     def message(self) -> str:
         if self.status == "busy":
-            return "A check is already running."
+            return _("A check is already running.")
         if self.status == "error":
-            return f"Check failed: {self.error}"
+            return _("Check failed: {error}").format(error=self.error)
         if self.is_baseline:
-            return f"Baseline complete: {self.listed_count} existing papers indexed (no digest sent)."
+            return _("Baseline complete: {count} existing papers indexed (no digest sent).").format(count=self.listed_count)
         if self.new_count == 0:
-            return "No new papers found."
-        suffix = "" if self.delivered else " (delivery unconfirmed; retry on the next run)"
-        return f"Found {self.new_count} new papers.{suffix}"
+            return _("No new papers found.")
+        message = _n("Found {count} new paper.", "Found {count} new papers.", self.new_count)
+        if not self.delivered:
+            message += " " + _("(delivery unconfirmed; it will be retried at the next check)")
+        return message
 
 
 # ---------------------------------------------------------------- 详情抓取
@@ -81,7 +84,7 @@ def fetch_and_store_detail(
         # 页面可能先挂出来、正文还没上；JEL 和 PDF 链接能拿到就先存下
         db.update_partial(conn, path, detail)
         conn.commit()
-        log.warning("No abstract text for %s yet; it will be retried", path)
+        log.warning(_("No abstract text for %s yet; it will be retried"), path)
         return detail
     score = scoring.score_paper(title, detail)
     db.update_detail(conn, path, detail, relevance=score.total, relevance_why=score.why)
@@ -120,9 +123,9 @@ def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -
                 exporter.write_paper(db.row_to_dict(db.get_paper(conn, path)))
                 done += 1
         except Exception:  # 补旧论文失败不影响这次检查
-            log.exception("Could not complete %s", path)
+            log.exception(_("Could not complete %s"), path)
     if done:
-        log.info("Added abstracts to %d papers from earlier digests", done)
+        log.info(_("Added abstracts to %d papers from earlier digests"), done)
     return done
 
 
@@ -141,8 +144,8 @@ def backfill_details(conn: sqlite3.Connection, limit: int) -> int:
                 if fetch_and_store_detail(conn, client, path, row["title"]).has_summary:
                     done += 1
             except Exception:  # 单篇失败不应中断整批
-                log.exception("回填失败：%s", path)
-    log.info("回填完成 %d/%d 篇", done, len(paths))
+                log.exception(_("Backfill failed: %s"), path)
+    log.info(_("Backfilled %d of %d papers"), done, len(paths))
     return done
 
 
@@ -176,17 +179,17 @@ def refresh_pdf_links(conn: sqlite3.Connection, limit: int) -> dict[str, int]:
                         db.clear_links(conn, path)
                         conn.commit()
                         cleared += 1
-                        log.warning("%s: BIS redirects the old address to WP%s; cleared its links", path, detail.moved_to)
+                        log.warning(_("%s: BIS redirects the old address to WP%s; cleared its links"), path, detail.moved_to)
                         continue
                     if not detail.pdf_url:
                         if row["pdf_pages"] == 0:
                             db.clear_pdf(conn, path)
                             conn.commit()
                             cleared += 1
-                            log.warning("%s: cleared a broken PDF link (0 pages)", path)
+                            log.warning(_("%s: cleared a broken PDF link (0 pages)"), path)
                         else:
                             failed += 1
-                            log.warning("No usable PDF link on the paper page: %s", path)
+                            log.warning(_("No usable PDF link on the paper page: %s"), path)
                         continue
                     if not row["detail_fetched"] and detail.has_summary:
                         score = scoring.score_paper(row["title"], detail)
@@ -199,10 +202,10 @@ def refresh_pdf_links(conn: sqlite3.Connection, limit: int) -> dict[str, int]:
                     refreshed += 1
                 except Exception:  # 单篇失败不应中断整批
                     failed += 1
-                    log.exception("Could not refresh the PDF link: %s", path)
+                    log.exception(_("Could not refresh the PDF link: %s"), path)
     remaining = db.count_stale_pdf(conn)
     log.info(
-        "PDF links: %d refreshed, %d broken links cleared, %d failed, %d remaining",
+        _("PDF links: %d refreshed, %d broken links cleared, %d failed, %d remaining"),
         refreshed, cleared, failed, remaining,
     )
     return {"refreshed": refreshed, "cleared": cleared, "failed": failed, "remaining": remaining}
@@ -218,8 +221,8 @@ def _guard_listing(conn: sqlite3.Connection, count: int, baseline: bool) -> None
     if baseline:
         if count < config.MIN_BASELINE_PAPERS:
             raise IncompleteListing(
-                f"基线播种时列表只有 {count} 篇（阈值 {config.MIN_BASELINE_PAPERS}），"
-                "判定为 BIS 返回残缺响应，已中止以免播种出错误的基线"
+                _("The baseline listing has only {count} papers (minimum {minimum}). BIS probably returned a partial listing, so nothing was stored.")
+                .format(count=count, minimum=config.MIN_BASELINE_PAPERS)
             )
         return
 
@@ -228,8 +231,8 @@ def _guard_listing(conn: sqlite3.Connection, count: int, baseline: bool) -> None
     ).fetchone()["n"]
     if previous and count < previous * config.MIN_LIST_RATIO:
         raise IncompleteListing(
-            f"列表只返回 {count} 篇，明显少于历史最高的 {previous} 篇"
-            f"（阈值 {config.MIN_LIST_RATIO:.0%}），判定为残缺响应，已中止"
+            _("The listing has only {count} papers, far fewer than the {previous} seen before (minimum {ratio}). BIS probably returned a partial listing, so nothing was stored.")
+            .format(count=count, previous=previous, ratio=f"{config.MIN_LIST_RATIO:.0%}")
         )
 
 
@@ -249,10 +252,10 @@ def run_check(
         if baseline and config.BASELINE_MARKER.exists():
             # 数据目录还在、但表空了：卷被换掉或数据库被删。只能重新播种，
             # 但必须留下醒目的记录 —— 这中间发布的论文会被静默吞掉。
-            log.critical(
-                "检测到基线标记文件存在但论文表为空：历史状态已丢失，"
-                "本次将重新播种基线，其间发布的论文不会被报告。"
-            )
+            log.critical(_(
+                "The baseline marker exists but the paper table is empty: earlier state was lost. "
+                "A new baseline will be stored, and papers published in between will not be reported."
+            ))
 
         with BisClient() as client:
             stubs: list[PaperStub] = client.fetch_list()
@@ -268,15 +271,14 @@ def run_check(
             conn.commit()
 
             if baseline:
-                log.info("首次运行：已播种 %d 篇历史论文", len(fresh))
+                log.info(_("First run: stored %d existing papers as the baseline"), len(fresh))
                 config.BASELINE_MARKER.parent.mkdir(parents=True, exist_ok=True)
                 config.BASELINE_MARKER.write_text(db.utcnow(), encoding="utf-8")
+                result.email_status = _("skipped (baseline; no email)")
                 db.finish_run(
                     conn, run_id, status="ok", listed_count=len(stubs),
-                    new_count=0, is_baseline=True,
-                    email_status="skipped (baseline; no email)",
+                    new_count=0, is_baseline=True, email_status=result.email_status,
                 )
-                result.email_status = "skipped (baseline; no email)"
                 return result
 
             # 为**所有**未报告的论文补详情，而不只是本次新插入的那批。
@@ -290,7 +292,7 @@ def run_check(
                 try:
                     fetch_and_store_detail(conn, client, path, titles.get(path, ""))
                 except Exception:
-                    log.exception("抓取详情失败：%s", path)
+                    log.exception(_("Could not fetch details: %s"), path)
             complete_reported(conn, client, config.RETRY_REPORTED)
 
         score_provisionally(conn)
@@ -302,9 +304,9 @@ def run_check(
 
         if not rows:
             if send_email and config.EMAIL_ENABLED and config.MAIL_ON_EMPTY:
-                _, result.email_status = mailer.send_empty_notice()
+                _sent, result.email_status = mailer.send_empty_notice()
             else:
-                result.email_status = "skipped (no new papers)"
+                result.email_status = _("skipped (no new papers)")
             db.finish_run(
                 conn, run_id, status="ok", listed_count=result.listed_count,
                 new_count=0, email_status=result.email_status,
@@ -317,26 +319,26 @@ def run_check(
         try:
             result.export_path = str(exporter.write_digest(papers))
         except Exception as exc:
-            log.exception("Markdown 归档失败")
+            log.exception(_("Could not write the Markdown archive"))
             result.export_path = f"failed: {exc}"
-            result.email_status = "aborted (archive failed; retry next run)"
+            result.email_status = _("aborted (archive failed; it will be retried at the next check)")
+            result.error = _("Archive failed: {error}").format(error=exc)
             db.finish_run(
                 conn, run_id, status="error", listed_count=result.listed_count,
                 new_count=result.new_count, email_status=result.email_status,
-                error=f"Archive failed: {exc}", new_paths=result.new_paths,
+                error=result.error, new_paths=result.new_paths,
             )
             result.status = "error"
-            result.error = f"Archive failed: {exc}"
             return result
 
         # 2) 发信。登记 -> 提交 -> 发送 -> 结算，崩溃也能被启动时的对账捞回来。
         if not send_email:
             result.delivered = False
-            result.email_status = "skipped (no email; papers remain unreported)"
+            result.email_status = _("skipped (no email; papers remain unreported)")
         elif not config.EMAIL_ENABLED:
             # 未配邮箱：归档 + 仪表盘即为投递渠道，允许打戳
             result.delivered = True
-            result.email_status = "skipped (SMTP not configured; archive is the delivery channel)"
+            result.email_status = _("skipped (SMTP not configured; the archive is the delivery)")
         else:
             delivery_id = db.open_delivery(conn, run_id, result.new_paths)
             ok, status = mailer.send_digest(papers)
@@ -350,7 +352,7 @@ def run_check(
             conn.commit()
         else:
             log.warning(
-                "未确认送达（%s），%d 篇论文保持未报告状态，下次运行会重试",
+                _("Delivery not confirmed (%s); %d papers stay unreported and will be retried"),
                 result.email_status, len(result.new_paths),
             )
 
@@ -362,7 +364,7 @@ def run_check(
         return result
 
     except Exception as exc:
-        log.exception("run_check 失败")
+        log.exception(_("The check failed"))
         result.status = "error"
         result.error = f"{type(exc).__name__}: {exc}"
         db.finish_run(

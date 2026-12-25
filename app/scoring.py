@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from . import config
 from .bis import PaperDetail
+from .i18n import _
 
 
 # JEL 加分的上限：最多计 3 个二级大类, 且总额不超过 30 分。
@@ -62,9 +63,9 @@ def score_paper(title: str, detail: PaperDetail, *, provisional: bool = False) -
                 best_by_family[family] = (weight, prefix)
 
     top_families = sorted(best_by_family.values(), reverse=True)[:MAX_JEL_FAMILIES]
-    jel_points = min(sum(w for w, _ in top_families), MAX_JEL_POINTS)
+    jel_points = min(sum(weight for weight, _prefix in top_families), MAX_JEL_POINTS)
     points += jel_points
-    jel_hits = [prefix for _, prefix in top_families]
+    jel_hits = [prefix for _weight, prefix in top_families]
 
     # 2) 主题词：标题权重加倍, 关键词字段其次, 摘要正文只算一次
     haystacks = [
@@ -95,32 +96,38 @@ def score_paper(title: str, detail: PaperDetail, *, provisional: bool = False) -
     pages = detail.pdf_pages or 0
     if pages > 80:
         points -= 6
-        length_note = f"; long ({pages} pages)"
+        length_note = _("long ({count} pages)").format(count=pages)
     elif pages and pages <= 40:
         points += 3
-        length_note = f"; concise ({pages} pages)"
+        length_note = _("concise ({count} pages)").format(count=pages)
 
     # ---- 生成理由 ----
     reasons: list[str] = []
     if provisional:
-        reasons.append("Provisional (abstract not available yet)")
+        reasons.append(_("Provisional (abstract not available yet)"))
     if jel_hits:
-        reasons.append("JEL matches: " + "/".join(sorted(jel_hits)))
+        reasons.append(_("JEL matches: {codes}").format(codes="/".join(sorted(jel_hits))))
     if kw_hits:
-        reasons.append("Topics: " + " / ".join(kw_hits[:4]))
+        reasons.append(_("Topics: {words}").format(words=_(", ").join(kw_hits[:4])))
     if not jel_hits and not kw_hits:
-        reasons.append("Limited fixed income / FX relevance")
+        reasons.append(_("Limited fixed income / FX relevance"))
     if structure_bonus >= 12:
-        reasons.append("Complete four-part abstract")
-    why = ", ".join(reasons) + length_note
+        reasons.append(_("Complete four-part abstract"))
+    if length_note:
+        reasons.append(length_note)
+    why = _("; ").join(reasons)
 
     return Score(total=max(points, 0), why=why)
 
 
 def tier(score: int) -> str:
-    """把分数映射成三档优先级标签, 用于汇总表。"""
+    """分数 -> 三档优先级代码 high / medium / low，显示文字用 tier_label。"""
     if score >= 45:
-        return "High"
+        return "high"
     if score >= 22:
-        return "Medium"
-    return "Low"
+        return "medium"
+    return "low"
+
+
+def tier_label(code: str) -> str:
+    return {"high": _("High"), "medium": _("Medium"), "low": _("Low")}[code]
