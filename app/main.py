@@ -316,7 +316,12 @@ def _verify_data_dir() -> None:
 
 
 def _startup_check() -> None:
-    """容器启动后的自检：库为空则播种基线；否则仅在距上次运行超过 24h 时补跑。"""
+    """容器启动后的自检：库为空则播种基线；否则仅在距上次运行超过 24h 时补跑。
+
+    外部代发模式（EXTERNAL_MAILER=true）下不补跑：检查由 GitHub Actions 触发。
+    平台开了闲置休眠时，每周正是 prepare-digest 请求把服务叫醒，启动补跑会先抢到锁，
+    那次请求就只能回 409；补跑本身还会去连多半被平台封掉的 SMTP。
+    """
     try:
         with db.session() as conn:
             empty = db.is_empty(conn)
@@ -324,6 +329,9 @@ def _startup_check() -> None:
         if empty:
             log.info("数据库为空，开始基线播种")
             scheduler.run_locked("startup-baseline")
+            return
+        if config.EXTERNAL_MAILER:
+            log.info("EXTERNAL_MAILER=true: checks are triggered by GitHub Actions; no catch-up at startup")
             return
         if last and last["started_at"]:
             started = datetime.fromisoformat(last["started_at"])
