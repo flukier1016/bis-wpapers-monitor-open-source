@@ -204,7 +204,10 @@ main { padding: var(--s-5) 0 var(--s-7); }
 
 /* ============================================================ 表单 */
 .search { display: flex; gap: var(--s-2); flex-wrap: wrap; margin-bottom: var(--s-4); }
-input[type=text], input[type=search], input[type=password] {
+.search .search-jel { flex: 0 1 150px; }
+.search-more { display: flex; flex: 1 1 100%; gap: var(--s-2); flex-wrap: wrap; }
+.search-more select { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+input[type=text], input[type=search], input[type=password], select {
   flex: 1 1 240px; min-width: 0;
   padding: 10px var(--s-3);
   border: 1px solid var(--line-strong); border-radius: var(--r-md);

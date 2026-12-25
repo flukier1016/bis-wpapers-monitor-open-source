@@ -11,16 +11,16 @@ from __future__ import annotations
 import html
 import json
 import logging
-import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
-from . import config
+from . import config, search
 from .bis import PaperDetail, PaperStub
 from .i18n import _
+from .search import Filters
 
 log = logging.getLogger(__name__)
 
@@ -121,6 +121,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=5000")
+    search.register(conn)
     return conn
 
 
@@ -451,69 +452,6 @@ def needs_detail(conn: sqlite3.Connection, limit: int) -> list[str]:
     ]
 
 
-_SEARCH_COLUMNS = ("title", "authors", "abstract", "focus", "findings", "keywords", "topics", "teaser")
-
-# 中文总结所在的列。搜索必须一并覆盖，否则最贵的内容反而搜不到：
-# No 1366 整篇都在讲拨备，搜「拨备」却返回 0 条——因为上面几列全是英文抓取字段。
-# 用相关子查询而非 JOIN，是为了不影响 papers 的行数与既有排序。
-_ZH_SEARCH_COLUMNS = (
-    "title_zh", "research_question", "key_takeaway",
-    "key_evidence", "limitations", "implications", "core_findings",
-)
-
-
-def _normalise(term: str) -> str:
-    """规范化搜索词。
-
-    从 PDF 或网页复制来的词条常带不可见空白（不换行空格 U+00A0、
-    零宽空格 U+200B、全角空格 U+3000）。原样拼进 LIKE 的话会静默返回
-    一个**看起来正常但错误**的结果数，用户完全无从察觉。
-    """
-    cleaned = term.replace("\u00a0", " ").replace("\u3000", " ")
-    cleaned = re.sub(r"[\u200b-\u200f\ufeff]", "", cleaned)
-    return re.sub(r"\s+", " ", cleaned).strip()
-
-
-def _like(term: str) -> str:
-    """转义 LIKE 的通配符，让 % 和 _ 按字面量匹配而不是当通配符。"""
-    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
-
-
-def _filter(
-    query: str, jel: str, *, scored: bool = False, zh_only: bool = False
-) -> tuple[str, list[Any]]:
-    # 先规范化：从 PDF 复制来的词常带不可见空白，不处理的话会静默少匹配
-    query, jel = _normalise(query), _normalise(jel)
-    sql = ""
-    args: list[Any] = []
-
-    if query:
-        conditions = [f"{col} LIKE ? ESCAPE '\\'" for col in _SEARCH_COLUMNS]
-        args += [_like(query)] * len(_SEARCH_COLUMNS)
-
-        # summaries 表可能还不存在（老库首次启动），用 try 兜住
-        zh_conditions = " OR ".join(
-            f"s.{col} LIKE ? ESCAPE '\\'" for col in _ZH_SEARCH_COLUMNS
-        )
-        conditions.append(
-            "EXISTS (SELECT 1 FROM summaries s"
-            f" WHERE s.series = papers.series AND ({zh_conditions}))"
-        )
-        args += [_like(query)] * len(_ZH_SEARCH_COLUMNS)
-
-        sql += f" AND ({' OR '.join(conditions)})"
-
-    if jel:
-        sql += " AND jel_codes LIKE ? ESCAPE '\\'"
-        args.append(_like(jel))
-    if scored:
-        sql += " AND detail_fetched = 1"
-    if zh_only:
-        sql += " AND EXISTS (SELECT 1 FROM summaries s WHERE s.series = papers.series)"
-    return sql, args
-
-
 _ORDERINGS = {
     "date": "pub_date DESC, CAST(series AS INTEGER) DESC",
     "relevance": "relevance DESC, pub_date DESC, CAST(series AS INTEGER) DESC",
@@ -521,36 +459,32 @@ _ORDERINGS = {
 
 
 def list_papers(
-    conn: sqlite3.Connection,
-    *,
-    query: str = "",
-    jel: str = "",
-    scored: bool = False,
-    zh_only: bool = False,
-    sort: str = "date",
-    limit: int = 50,
-    offset: int = 0,
+    conn: sqlite3.Connection, filters: Filters = Filters(), *, limit: int = 50, offset: int = 0
 ) -> list[sqlite3.Row]:
-    where, args = _filter(query, jel, scored=scored, zh_only=zh_only)
-    order = _ORDERINGS.get(sort, _ORDERINGS["date"])
-    sql = (
-        "SELECT * FROM papers WHERE 1=1" + where
-        + f" ORDER BY {order} LIMIT ? OFFSET ?"
+    where, args = filters.where()
+    return conn.execute(
+        f"SELECT * FROM papers WHERE 1=1{where} ORDER BY {_ORDERINGS[filters.sort]} LIMIT ? OFFSET ?",
+        [*args, limit, offset],
+    ).fetchall()
+
+
+def count_papers(conn: sqlite3.Connection, filters: Filters = Filters()) -> int:
+    where, args = filters.where()
+    return int(conn.execute(f"SELECT COUNT(*) AS n FROM papers WHERE 1=1{where}", args).fetchone()["n"])
+
+
+def filter_options(conn: sqlite3.Connection) -> dict[str, list[tuple[str, int]]]:
+    """筛选框里的年份和主题，各带篇数。"""
+    years = conn.execute(
+        "SELECT substr(pub_date, 1, 4) AS name, COUNT(*) AS n FROM papers"
+        " WHERE pub_date GLOB '[0-9][0-9][0-9][0-9]*' GROUP BY 1 ORDER BY 1 DESC"
     )
-    return list(conn.execute(sql, [*args, limit, offset]))
-
-
-def count_papers(
-    conn: sqlite3.Connection,
-    *,
-    query: str = "",
-    jel: str = "",
-    scored: bool = False,
-    zh_only: bool = False,
-) -> int:
-    where, args = _filter(query, jel, scored=scored, zh_only=zh_only)
-    sql = "SELECT COUNT(*) AS n FROM papers WHERE 1=1" + where
-    return int(conn.execute(sql, args).fetchone()["n"])
+    topics = conn.execute(
+        "SELECT t.value AS name, COUNT(*) AS n FROM papers,"
+        " json_each(CASE WHEN json_valid(papers.topics) THEN papers.topics ELSE '[]' END) t"
+        " GROUP BY 1 ORDER BY 1 COLLATE NOCASE"
+    )
+    return {name: [(row["name"], row["n"]) for row in rows] for name, rows in (("years", years), ("topics", topics))}
 
 
 def facet_counts(conn: sqlite3.Connection) -> dict[str, int]:

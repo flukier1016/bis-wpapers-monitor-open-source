@@ -22,6 +22,7 @@ from markupsafe import Markup
 
 from . import config, db, exporter, i18n, mailer, pipeline, ranking, render, scheduler, scoring, site_defaults, summaries
 from .i18n import _, _n
+from .search import Filters
 
 logging.basicConfig(
     level=logging.INFO,
@@ -468,25 +469,30 @@ def _ctx(request: Request, **extra: Any) -> dict[str, Any]:
     }
 
 
+def paper_filters(
+    q: str = Query("", max_length=300),
+    jel: str = Query("", max_length=120),
+    year: str = Query("", pattern=r"^(\d{4})?$"),
+    topic: str = Query("", max_length=120),
+    tier: str = Query("", pattern="^(high|medium|low)?$"),
+    view: str = Query("", pattern="^(scored|zh)?$"),
+    sort: str = Query("date", pattern="^(date|relevance)$"),
+) -> Filters:
+    """首页、数据接口和订阅共用的筛选参数。"""
+    return Filters(q=q, jel=jel, year=year, topic=topic, tier=tier, view=view, sort=sort)
+
+
 # ---------------------------------------------------------------- 页面
 # 允许 HEAD：Railway 之外的探活工具（UptimeRobot 等）默认用 HEAD 打首页
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def index(
     request: Request,
-    q: str = Query("", max_length=300),
-    jel: str = Query("", max_length=120),
-    view: str = Query("", pattern="^(scored|zh)?$"),
-    sort: str = Query("date", pattern="^(date|relevance)$"),
+    filters: Filters = Depends(paper_filters),
     page: int = Query(1, ge=1, le=500),
     conn=Depends(get_conn),
 ) -> Response:
-    offset = (page - 1) * PAGE_SIZE
-    scored, zh_only = view == "scored", view == "zh"
-    rows = db.list_papers(
-        conn, query=q, jel=jel, scored=scored, zh_only=zh_only,
-        sort=sort, limit=PAGE_SIZE, offset=offset,
-    )
-    total = db.count_papers(conn, query=q, jel=jel, scored=scored, zh_only=zh_only)
+    rows = db.list_papers(conn, filters, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE)
+    total = db.count_papers(conn, filters)
     papers = [db.row_to_dict(r) for r in rows]
     with_zh = summaries.series_with_summary(conn)
     for paper in papers:
@@ -503,10 +509,9 @@ def index(
             total=total,
             page=page,
             pages=max(1, math.ceil(total / PAGE_SIZE)),
-            q=q,
-            jel=jel,
-            view=view,
-            sort=sort,
+            filters=filters,
+            clear=Filters(sort=filters.sort).link(),
+            options=db.filter_options(conn),
             facets=db.facet_counts(conn),
             stats=db.stats(conn),
             last_run=db.last_run(conn),
@@ -711,19 +716,19 @@ def healthz(strict: bool = Query(False), conn=Depends(get_conn)) -> Response:
 
 @app.get("/api/papers.json", response_class=JSONResponse)
 def api_papers(
-    q: str = Query("", max_length=300),
-    jel: str = Query("", max_length=120),
+    filters: Filters = Depends(paper_filters),
     limit: int = Query(50, ge=1, le=500),
     # 必须限上界：超过 SQLite 的 64 位整数范围时 sqlite3 抛 OverflowError，
-    # 返回 500 而不是 422。取 100 万足够——全库也才 1369 篇。
+    # 返回 500 而不是 422。取 100 万足够，全库也才一千多篇。
     offset: int = Query(0, ge=0, le=1_000_000),
     conn=Depends(get_conn),
 ) -> dict[str, Any]:
-    rows = db.list_papers(conn, query=q, jel=jel, limit=limit, offset=offset)
-    return {
-        "total": db.count_papers(conn, query=q, jel=jel),
-        "items": [db.row_to_dict(r) for r in rows],
-    }
+    items = [db.row_to_dict(row) for row in db.list_papers(conn, filters, limit=limit, offset=offset)]
+    for item in items:
+        # 没评过分的是 null，不是「低」
+        scored = item["detail_fetched"] or item["relevance_why"]
+        item["tier"] = scoring.tier(item["relevance"]) if scored else None
+    return {"total": db.count_papers(conn, filters), "items": items}
 
 
 @app.get("/digest/latest.md", response_class=PlainTextResponse)

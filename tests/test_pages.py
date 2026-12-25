@@ -303,7 +303,7 @@ def test_paper_page_without_an_abstract_shows_what_is_known(client) -> None:
             db.update_partial(conn, f"/publ/work{series}", PaperDetail(topics=["Exchange rates"]))
     shown = client.get("/paper/1400").text
     assert excerpt in shown and "shortened by BIS" in shown
-    assert '<span class="tag">Exchange rates</span>' in shown
+    assert '<a class="tag" href="/?topic=Exchange%20rates">Exchange rates</a>' in shown
     waiting, baseline = client.get("/paper/1401").text, client.get("/paper/1402").text
     assert "No abstract is stored" in waiting and "The next check will try again." in waiting
     assert "No abstract is stored" in baseline and "try again" not in baseline, "基线论文不会自动补抓，不能这么承诺"

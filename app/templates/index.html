@@ -43,33 +43,56 @@
 {% endif %}
 
 <form class="search" method="get" action="/" role="search">
-  <input type="search" name="q" value="{{ q }}" data-search-input
+  <input type="search" name="q" value="{{ filters.q }}" data-search-input
          placeholder="{{ _("Search titles, authors, abstracts or keywords… (press / to focus)") }}"
          aria-label="{{ _("Search papers") }}">
-  <input type="text" name="jel" value="{{ jel }}" placeholder="{{ _("JEL, e.g. E52") }}"
-         aria-label="{{ _("Filter by JEL classification") }}" style="flex:0 1 150px">
+  <input type="text" name="jel" value="{{ filters.jel }}" placeholder="{{ _("JEL, e.g. E52") }}"
+         aria-label="{{ _("Filter by JEL classification") }}" class="search-jel">
   <button type="submit">{{ _("Search") }}</button>
-  {% if q or jel %}<a class="btn btn-ghost" href="/">{{ _("Clear") }}</a>{% endif %}
+  <div class="search-more">
+    <select name="year" aria-label="{{ _("Publication year") }}">
+      <option value="">{{ _("Any year") }}</option>
+      {% for name, count in options.years %}
+      <option value="{{ name }}"{{ " selected" if name == filters.year }}>{{ name }} ({{ count }})</option>
+      {% endfor %}
+    </select>
+    <select name="tier" aria-label="{{ _("Priority") }}">
+      <option value="">{{ _("Any priority") }}</option>
+      {% for name in ("high", "medium", "low") %}
+      <option value="{{ name }}"{{ " selected" if name == filters.tier }}>{{ tier_label(name) }}</option>
+      {% endfor %}
+    </select>
+    {% if options.topics or filters.topic %}
+    <select name="topic" aria-label="{{ _("BIS topic") }}">
+      <option value="">{{ _("Any BIS topic") }}</option>
+      {% for name, count in options.topics %}
+      <option value="{{ name }}"{{ " selected" if name | lower == filters.topic | lower }}>{{ name }} ({{ count }})</option>
+      {% endfor %}
+    </select>
+    {% endif %}
+    {% if filters.active %}<a class="btn btn-ghost" href="{{ clear }}">{{ _("Clear") }}</a>{% endif %}
+  </div>
+  {# 换搜索词时保留当前的视图和排序 #}
+  {% if filters.view %}<input type="hidden" name="view" value="{{ filters.view }}">{% endif %}
+  {% if filters.sort != "date" %}<input type="hidden" name="sort" value="{{ filters.sort }}">{% endif %}
 </form>
 
 {# 一千多篇里绝大多数只有标题、没有摘要，翻页几乎必然落进空表。
    给出三个带数量的入口，让人知道点进去有没有内容。 #}
 <nav class="btn-row" style="margin-bottom:var(--s-3)" aria-label="{{ _("Filters") }}">
-  {% set base = '/?q=' ~ (q | urlencode) ~ '&jel=' ~ (jel | urlencode) ~ '&sort=' ~ sort %}
-  <a class="btn {{ 'btn-ghost' if view }}" href="{{ base }}">{{ _("All") }} {{ facets.total }}</a>
-  <a class="btn {{ 'btn-ghost' if view != 'zh' }}" href="{{ base }}&view=zh">{{ _("Chinese notes") }} {{ facets.zh }}</a>
-  <a class="btn {{ 'btn-ghost' if view != 'scored' }}" href="{{ base }}&view=scored">{{ _("Abstract available") }} {{ facets.scored }}</a>
-  {% set sbase = '/?q=' ~ (q | urlencode) ~ '&jel=' ~ (jel | urlencode) ~ '&view=' ~ view %}
-  <a class="btn btn-ghost" href="{{ sbase }}&sort={{ 'date' if sort == 'relevance' else 'relevance' }}">
-    {{ _("Sort: {order}").format(order=_("Relevance") if sort == 'relevance' else _("Publication date")) }} ⇅
+  <a class="btn {{ 'btn-ghost' if filters.view }}" href="{{ filters.link(view='') }}">{{ _("All") }} {{ facets.total }}</a>
+  <a class="btn {{ 'btn-ghost' if filters.view != 'zh' }}" href="{{ filters.link(view='zh') }}">{{ _("Chinese notes") }} {{ facets.zh }}</a>
+  <a class="btn {{ 'btn-ghost' if filters.view != 'scored' }}" href="{{ filters.link(view='scored') }}">{{ _("Abstract available") }} {{ facets.scored }}</a>
+  <a class="btn btn-ghost" href="{{ filters.link(sort='date' if filters.sort == 'relevance' else 'relevance') }}">
+    {{ _("Sort: {order}").format(order=_("Relevance") if filters.sort == 'relevance' else _("Publication date")) }} ⇅
   </a>
 </nav>
 
 <p class="muted">
-  {% if q or jel or view %}{{ _n("{count} matching result", "{count} matching results", total) }}
+  {% if filters.active %}{{ _n("{count} matching result", "{count} matching results", total) }}
   {%- else %}{{ _n("{count} result", "{count} results", total) }}{% endif %}
   · {{ _("Page {page} of {pages}").format(page=page, pages=pages) }}
-  {%- if q %} · {{ _("Search includes English abstracts and Chinese notes") }}{% endif %}
+  {%- if filters.q %} · {{ _("Every word has to appear; put a phrase in quotes") }}{% endif %}
 </p>
 
 <div class="tbl-wrap">
@@ -115,7 +138,7 @@
   {% else %}
     <tr><td colspan="6" class="muted">
       {{ _("No matching papers.") }}
-      {%- if q %} {{ _("Try fewer words, or") }} <a href="/">{{ _("clear the filters") }}</a>{% endif %}
+      {%- if filters.active %} {{ _("Try fewer words, or") }} <a href="{{ clear }}">{{ _("clear the filters") }}</a>{% endif %}
     </td></tr>
   {% endfor %}
   </tbody>
@@ -125,12 +148,12 @@
 {% if pages > 1 %}
 <nav class="pager" aria-label="{{ _("Pagination") }}">
   {% if page > 1 %}
-    <a href="/?q={{ q | urlencode }}&jel={{ jel | urlencode }}&view={{ view }}&sort={{ sort }}&page={{ page - 1 }}"
+    <a href="{{ filters.link(page=page - 1) }}"
        rel="prev">{{ _("← Previous") }}</a>
   {% endif %}
   <span>{{ page }} / {{ pages }}</span>
   {% if page < pages %}
-    <a href="/?q={{ q | urlencode }}&jel={{ jel | urlencode }}&view={{ view }}&sort={{ sort }}&page={{ page + 1 }}"
+    <a href="{{ filters.link(page=page + 1) }}"
        rel="next">{{ _("Next →") }}</a>
   {% endif %}
 </nav>

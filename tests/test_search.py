@@ -1,0 +1,142 @@
+"""搜索和筛选：首页、接口共用同一套条件。"""
+from __future__ import annotations
+
+import html
+import re
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from app import db, search, summaries
+from app.bis import PaperDetail, PaperStub
+from app.search import Filters
+
+from test_pages import client  # noqa: F401
+
+
+@pytest.fixture
+def conn(tmp_path):
+    papers = [
+        ("1404", "The term structure of dollar funding", ["Peter Hördahl"], "2026-12-15", ["E43", "F31"], ["Exchange rates"], 60),
+        ("1403", "Bank capital & 100% risk weights", ["Søren Jørgensen"], "2026-11-30", ["G21 - Banks; Mortgages"], ["Banking"], 30),
+        ("1310", "Funding structures of dollar banks in the long term", ["A. Lee"], "2025-12-01", ["E52"], ["exchange rates"], 10),
+        ("42", "Inflation targeting", [], "1997-05-01", [], [], None),
+    ]
+    with db.session(tmp_path / "s.db") as store:
+        summaries.init(store)
+        for series, title, authors, date, jel, topics, points in papers:
+            path = f"/publ/work{series}"
+            db.insert_stub(store, PaperStub(path, series, title, authors, date), baseline=True)
+            if points is not None:
+                detail = PaperDetail(abstract=f"Text {series}.", contribution="A new data set", jel_codes=jel, topics=topics)
+                db.update_detail(store, path, detail, relevance=points, relevance_why="x")
+        store.commit()
+        yield store
+
+
+def _found(conn, **filters) -> list[str]:
+    rows = db.list_papers(conn, Filters(**filters))
+    assert db.count_papers(conn, Filters(**filters)) == len(rows)
+    return [row["series"] for row in rows]
+
+
+@pytest.mark.parametrize("query, expected", [
+    ("term structure dollar", ["1404", "1310"]), ("dollar term structure", ["1404", "1310"]),
+    ('"term structure"', ["1404"]), ("“term structure” dollar", ["1404"]), ('"structure term"', []),
+    ('"term structure', ["1404", "1310"]), ("funding, dollar.", ["1404", "1310"]), ("dollar inflation", []),
+    ("hordahl", ["1404"]), ("HÖRDAHL peter", ["1404"]), ("jorgensen", ["1403"]), ("data set", ["1404", "1403", "1310"]),
+    ("100%", ["1403"]), ("%", ["1403"]), ("_", []), ("capital & weights", ["1403"]), ("e52", ["1310"]),
+    ("1404", ["1404"]), ("No 1404", ["1404"]), ("wp1404", ["1404"]), ("#1404", ["1404"]), ("Working Paper No. 42", ["42"]),
+    ("no 0042", ["42"]), ("no 4", []), ("", ["1404", "1403", "1310", "42"]), (" \u00a0\u200b ", ["1404", "1403", "1310", "42"]),
+    ("dollar\u00a0fun\u200bding", ["1404", "1310"]), ("'; DROP TABLE papers; --", []),
+])
+def test_words_match_in_any_order(conn, query, expected) -> None:
+    assert _found(conn, q=query) == expected
+
+
+def test_typographic_variants_do_not_matter(conn) -> None:
+    db.insert_stub(conn, PaperStub("/publ/work7", "7", "Forward\u2011looking banks’ “safe” assets", [], "1990-01-01"), baseline=True)
+    assert _found(conn, q="forward-looking banks' safe") == ["7"]
+    assert _found(conn, q="Forward\u2013looking") == ["7"]
+
+
+@pytest.mark.parametrize("jel, expected", [
+    ("E52", ["1310"]), ("e5", ["1310"]), ("E", ["1404", "1310"]), ("e43 f31", ["1404"]), ("E43, E52", []),
+    ("G21 - Banks; Mortgages", ["1403"]), ("mortgages", ["1403"]), ("5", ["1310"]), ("F3 ", ["1404"]), ("100%", []),
+])
+def test_jel_filter_matches_the_start_of_a_code(conn, jel, expected) -> None:
+    assert _found(conn, jel=jel) == expected
+
+
+def test_other_filters_combine(conn) -> None:
+    assert _found(conn, year="2026") == ["1404", "1403"]
+    assert _found(conn, topic="Exchange rates") == ["1404", "1310"]
+    assert _found(conn, topic="Exchange") == [], "主题要整个对上"
+    assert _found(conn, topic="exchange rates", year="2025", q="banks") == ["1310"]
+    assert [_found(conn, tier=tier) for tier in ("high", "medium", "low")] == [["1404"], ["1403"], ["1310"]], "没评分的不算低"
+    assert _found(conn, sort="relevance", view="scored") == ["1404", "1403", "1310"]
+    conn.execute("UPDATE papers SET topics = 'broken' WHERE series = '42'")
+    assert _found(conn, topic="Banking") == ["1403"]
+    options = db.filter_options(conn)
+    assert options["years"] == [("2026", 2), ("2025", 1), ("1997", 1)]
+    assert dict(options["topics"]) == {"Banking": 1, "Exchange rates": 1, "exchange rates": 1}
+
+
+def test_a_pasted_wall_of_letters_is_answered(conn) -> None:
+    """最坏的输入：300 个字符全是单个字母。"""
+    assert _found(conn, q=" ".join("abcdefghijklmnopqrstuvwxyz" * 6)[:300]) == []
+    assert len(search.terms(" ".join("abc" * 50))) == 3
+
+
+def test_links_keep_the_other_filters() -> None:
+    filters = Filters(q="a&b=c", jel="E5", year="2026", view="zh", sort="relevance")
+    query = parse_qs(urlsplit(filters.link(view="", page=2)).query)
+    assert query == {"q": ["a&b=c"], "jel": ["E5"], "year": ["2026"], "sort": ["relevance"], "page": ["2"]}
+    assert Filters().link() == "/" and Filters(sort="relevance").link("/feed.atom") == "/feed.atom?sort=relevance"
+    assert not Filters(sort="relevance").active and Filters(topic="x").active
+
+
+# ---------------------------------------------------------------- 页面和接口
+@pytest.fixture
+def site(client):  # noqa: F811
+    """启动时按规则重算过分数，这里固定成中档。"""
+    with db.session() as store:
+        store.execute("UPDATE papers SET relevance = 30, topics = '[\"Debt & <credit>\"]' WHERE series = '1366'")
+        db.insert_stub(store, PaperStub("/publ/work1369", "1369", "Title only", [], "2026-07-16"), baseline=True)
+    return client
+
+
+def test_the_form_keeps_what_was_chosen(site, lang) -> None:
+    params = {"q": '"provisioning rules"', "jel": "G2", "year": "2026", "tier": "medium", "topic": "debt & <CREDIT>",
+              "view": "scored", "sort": "relevance"}
+    body = site.get("/", params=params).text
+    form = html.unescape(re.search(r'<form class="search".*?</form>', body, re.S).group())
+    assert 'name="q" value=""provisioning rules""' in form
+    for chosen in ('value="2026" selected', 'value="medium" selected', 'value="Debt & <credit>" selected',
+                   'name="view" value="scored"', 'name="sort" value="relevance"'):
+        assert chosen in form
+    assert f'href="/?sort=relevance">{lang("Clear", "清除")}</a>' in form
+    assert "Debt & <credit>" not in body and '<a href="/paper/1366">' in body
+
+
+def test_the_api_takes_the_same_filters(site) -> None:
+    def series(**params):
+        answer = site.get("/api/papers.json", params=params).json()
+        assert answer["total"] == len(answer["items"])
+        return [item["series"] for item in answer["items"]]
+
+    assert series(q="rules provisioning") == series(jel="G2", year="2026", tier="medium") == series(view="scored") == ["1366"]
+    assert series(tier="high") == [] and "1369" in series(sort="relevance")
+    tiers = {item["series"]: item["tier"] for item in site.get("/api/papers.json").json()["items"]}
+    assert tiers["1366"] == "medium" and tiers["1369"] is None, "没评过分不能写成 low"
+    for bad in ({"year": "26"}, {"tier": "top"}, {"view": "x"}, {"sort": "x"}):
+        assert site.get("/api/papers.json", params=bad).status_code == 422
+
+
+def test_tags_on_the_paper_page_lead_to_similar_papers(client) -> None:  # noqa: F811
+    with db.session() as store:
+        store.execute("UPDATE papers SET jel_codes = '[\"G21 - Banks; Mortgages\"]', topics = '[\"Debt & credit\"]' WHERE series = '1366'")
+    tags = re.findall(r'<a class="tag" href="([^"]+)">', client.get("/paper/1366").text)
+    assert len(tags) == 2
+    for link in tags:
+        assert '<a href="/paper/1366">' in client.get(html.unescape(link)).text
