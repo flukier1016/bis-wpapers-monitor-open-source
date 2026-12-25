@@ -55,6 +55,19 @@
     {{ paper.relevance_why }}
     <i>{{ _("(calculated by the system, not the authors)") }}</i>
   </p>
+  {% if score_parts %}
+  <details class="expand expand-why">
+    {{ expander(_("Show how the score adds up")) }}
+    <table class="score-parts">
+      <caption class="sr-only">{{ _("Parts of the score") }}</caption>
+      {% for text, points in score_parts %}
+      <tr><td>{{ text }}</td><td class="num">{{ "%+d" | format(points) }}</td></tr>
+      {% endfor %}
+      <tr><th scope="row">{{ _("Total") }}</th><td class="num"><b>{{ paper.relevance }}</b></td></tr>
+    </table>
+    <p class="muted"><a href="/ranking">{{ _("All ranking rules") }}</a></p>
+  </details>
+  {% endif %}
   {% endif %}
 
   {% if paper.jel_codes or paper.keywords or paper.topics %}

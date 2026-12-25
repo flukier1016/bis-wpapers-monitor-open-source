@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Any, Sequence
 from zoneinfo import ZoneInfo
 
-from . import config, db, i18n, scoring, summaries
+from . import config, db, i18n, ranking, scoring, summaries
 from .i18n import _, _n
 
 
@@ -29,10 +29,9 @@ def coverage_note() -> str:
 
 def ranking_note() -> str:
     return _(
-        "Priority is calculated by the system, not the authors: JEL codes and topic words are weighted "
-        "for fixed income, FX and monetary policy, with adjustments for abstract structure and length. "
-        "The weights can be changed in app/config.py."
-    )
+        "Priority is calculated by the system, not the authors: JEL codes and topics are weighted for {focus}, "
+        "with adjustments for abstract structure and length."
+    ).format(focus=ranking.focus())
 
 
 def no_abstract_note() -> str:

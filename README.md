@@ -47,21 +47,42 @@ Point an uptime monitor at `/healthz?strict=1`. It answers 503 when no check has
 
 ### Change the ranking
 
-The weights are `JEL_WEIGHTS` and `KEYWORD_WEIGHTS` in [`app/config.py`](app/config.py). The built-in ones favor fixed income, FX and monetary policy. Edit them and restart.
+The built-in rules favor fixed income, FX and monetary policy. The page `/ranking` lists the rules in use, and every paper page shows how its score adds up.
 
-- JEL codes: `E43` and `E44` belong to one group, and only the best code of a group counts. At most three groups and 30 points are added.
-- Topics: a match in the title counts twice, in the keywords one and a half times. Terms are searched as plain text, so `repo` also matches "reported".
-- Labels: 45 points or more is High, 22 or more is Medium. The limits are in `tier()` in [`app/scoring.py`](app/scoring.py).
+1. Copy [`app/ranking.toml`](app/ranking.toml) to `ranking.toml` in the data directory (`./data` unless `DATA_DIR` is set), or set `RANKING_FILE` to another path. The comments in the file explain each setting. Keep only what you change; anything left out keeps its built-in value.
+2. Edit it. For example, to follow labor markets instead:
 
-New weights apply to papers fetched from then on; stored papers keep their score.
+   ```toml
+   description = "labor markets"
+
+   [jel.weights]
+   J = 8
+   E24 = 12
+
+   [topics.weights]
+   wage = 12
+   employment = 10
+   "*unemployment" = 12
+   "crypto*" = -10        # a negative weight moves papers down
+   ```
+
+3. See the effect on the papers you already have. This changes nothing:
+
+   ```sh
+   .venv/bin/python tools/ranking_preview.py data/ranking.toml
+   ```
+
+4. Restart the app. Stored papers are scored again once.
+
+A file with a mistake is not used: the built-in rules stay in place, and `/ranking` and the log say what is wrong.
 
 ## How it works
 
-The app walks the paginated BIS publications listing and queries paper pages, stores identifiers in SQLite, and compares each list with the existing baseline. Minimum-list-size checks help detect incomplete responses. Priorities combine JEL classifications, topic keywords, abstract completeness and page count; see [`app/config.py`](app/config.py) for weights. Rankings express system rules, not the authors' views.
+The app walks the paginated BIS publications listing and queries paper pages, stores identifiers in SQLite, and compares each list with the existing baseline. Minimum-list-size checks help detect incomplete responses. Priorities combine JEL classifications, topics, abstract completeness and page count; see [Change the ranking](#change-the-ranking). Rankings express system rules, not the authors' views.
 
 The BIS website can change without notice, which may break retrieval. A full check currently requests about 140 listing pages, using a configurable delay; if the advertised total changes or the parsed count is incomplete, the check fails without changing the baseline. BIS also lists supplemental appendices without a working-paper number; those are counted for completeness but are not treated as separate papers. Duplicate series numbers are combined only when dates match and either titles or author sets agree; ambiguous conflicts stop the check. Tests use saved page fixtures; they detect regressions against those snapshots but do **not** detect an upstream change by themselves. Review service logs and verify live behavior separately.
 
-The dashboard provides `/`, `/paper/{series}`, `/runs`, `/thesis`, `/digest/latest.md`, `/api/papers.json`, and `/healthz`. The optional `/thesis` collection contains existing **Chinese-language research notes**. Their review statuses describe the project's checks, not a guarantee of accuracy. Verify figures and attribution against the original paper before citing. Notes are unofficial, not BIS translations, and the BIS does not guarantee their accuracy or completeness. Each note links to its original source when the corresponding paper is available.
+The dashboard provides `/`, `/paper/{series}`, `/ranking`, `/runs`, `/thesis`, `/digest/latest.md`, `/api/papers.json`, and `/healthz`. The optional `/thesis` collection contains existing **Chinese-language research notes**. Their review statuses describe the project's checks, not a guarantee of accuracy. Verify figures and attribution against the original paper before citing. Notes are unofficial, not BIS translations, and the BIS does not guarantee their accuracy or completeness. Each note links to its original source when the corresponding paper is available.
 
 ## Tests
 

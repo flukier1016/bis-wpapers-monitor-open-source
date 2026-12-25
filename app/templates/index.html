@@ -104,7 +104,7 @@
         {% if p.relevance_why %}
         <details class="expand expand-why" style="margin-top:var(--s-1)">
           {{ expander(_("Why this ranking?")) }}
-          <p class="muted" style="margin:var(--s-1) 0 0">{{ p.relevance_why }}</p>
+          <p class="muted" style="margin:var(--s-1) 0 0">{{ p.relevance_why }} · <a href="/ranking">{{ _("Ranking rules") }}</a></p>
         </details>
         {% endif %}
       </td>

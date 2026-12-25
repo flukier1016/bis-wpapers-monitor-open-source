@@ -30,7 +30,7 @@ import traceback
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import config, db, exporter, mailer, scoring
+from . import config, db, exporter, i18n, mailer, ranking, scoring
 from .bis import BisClient, PaperDetail, PaperStub
 from .i18n import _, _n
 
@@ -72,7 +72,7 @@ class RunResult:
 
 # ---------------------------------------------------------------- 详情抓取
 def fetch_and_store_detail(
-    conn: sqlite3.Connection, client: BisClient, path: str, title: str, *, commit: bool = True
+    conn: sqlite3.Connection, client: BisClient, path: str, *, commit: bool = True
 ) -> PaperDetail:
     """抓一篇论文的详情、打分并落库。commit=False 时由调用方提交或回滚。
 
@@ -87,11 +87,17 @@ def fetch_and_store_detail(
         conn.commit()
         log.warning(_("No abstract text for %s yet; it will be retried"), path)
         return detail
-    score = scoring.score_paper(title, detail)
-    db.update_detail(conn, path, detail, relevance=score.total, relevance_why=score.why)
+    db.update_detail(conn, path, detail)
+    _rank(conn, path)
     if commit:
         conn.commit()
     return detail
+
+
+def _rank(conn: sqlite3.Connection, path: str) -> None:
+    """按库里存的内容打分。首次打分、暂评和重算都走这里，同一篇论文才不会算出两个分数。"""
+    score = scoring.score_stored(db.row_to_dict(db.get_paper(conn, path)))
+    db.update_score(conn, path, score.total, score.why, score.parts)
 
 
 def score_provisionally(conn: sqlite3.Connection) -> int:
@@ -103,16 +109,28 @@ def score_provisionally(conn: sqlite3.Connection) -> int:
     for row in db.unreported(conn):
         if row["detail_fetched"]:
             continue
-        paper = db.row_to_dict(row)
-        score = scoring.score_paper(
-            paper["title"],
-            PaperDetail(abstract=paper["teaser"], jel_codes=paper["jel_codes"], keywords=paper["keywords"]),
-            provisional=True,
-        )
-        db.update_score(conn, paper["path"], score.total, score.why)
+        _rank(conn, row["path"])
         scored += 1
     conn.commit()
     return scored
+
+
+def rescore(conn: sqlite3.Connection) -> int:
+    """排序规则或界面语言变了，就把已入库的论文重算一遍；没变就什么都不做。启动时调用。
+
+    不重算的话，改了规则只影响之后的新论文，新旧分数混在一起没法比。
+    """
+    key = f"{ranking.current().fingerprint} {i18n.LANG}"
+    if db.get_meta(conn, "ranking") == key:
+        return 0
+    rows = conn.execute("SELECT path FROM papers WHERE detail_fetched = 1 OR relevance_why != ''").fetchall()
+    for row in rows:
+        _rank(conn, row["path"])
+    db.set_meta(conn, "ranking", key)
+    conn.commit()
+    if rows:
+        log.info(_("The ranking rules changed; %d papers were scored again"), len(rows))
+    return len(rows)
 
 
 def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -> int:
@@ -122,8 +140,7 @@ def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -
         if client.stopped:
             break
         try:
-            title = db.get_paper(conn, path)["title"]
-            if fetch_and_store_detail(conn, client, path, title, commit=False).has_summary:
+            if fetch_and_store_detail(conn, client, path, commit=False).has_summary:
                 exporter.write_paper(db.row_to_dict(db.get_paper(conn, path)))
                 done += 1
             conn.commit()
@@ -149,7 +166,7 @@ def backfill_details(conn: sqlite3.Connection, limit: int) -> int:
             if row is None:
                 continue
             try:
-                if fetch_and_store_detail(conn, client, path, row["title"]).has_summary:
+                if fetch_and_store_detail(conn, client, path).has_summary:
                     done += 1
             except Exception:  # 单篇失败不应中断整批
                 log.exception(_("Backfill failed: %s"), path)
@@ -202,10 +219,8 @@ def refresh_pdf_links(conn: sqlite3.Connection, limit: int) -> dict[str, int]:
                             log.warning(_("No usable PDF link on the paper page: %s"), path)
                         continue
                     if not row["detail_fetched"] and detail.has_summary:
-                        score = scoring.score_paper(row["title"], detail)
-                        db.update_detail(
-                            conn, path, detail, relevance=score.total, relevance_why=score.why
-                        )
+                        db.update_detail(conn, path, detail)
+                        _rank(conn, path)
                     else:
                         db.update_pdf(conn, path, detail.pdf_url, detail.pdf_pages)
                     conn.commit()
@@ -304,12 +319,12 @@ def _check(
         # 为**所有**未报告的论文补详情，而不只是本次新插入的那批。
         # 上周抓详情失败、或上周发信失败留下来的论文，这次必须一并补齐，
         # 否则它们会带着空摘要被发出去。
-        pending = [(r["path"], r["title"]) for r in db.unreported(conn) if not r["detail_fetched"]]
-        for path, title in pending[: config.MAX_DETAIL_FETCH]:
+        pending = [r["path"] for r in db.unreported(conn) if not r["detail_fetched"]]
+        for path in pending[: config.MAX_DETAIL_FETCH]:
             if client.stopped:
                 break
             try:
-                fetch_and_store_detail(conn, client, path, title)
+                fetch_and_store_detail(conn, client, path)
             except Exception:
                 log.exception(_("Could not fetch details: %s"), path)
 

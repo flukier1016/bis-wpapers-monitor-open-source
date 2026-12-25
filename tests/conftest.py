@@ -13,15 +13,17 @@ import pytest
 
 dotenv.load_dotenv = lambda *args, **kwargs: False
 for _name in list(os.environ):
-    if _name.startswith(("SMTP_", "MAIL_", "SCHEDULE_", "FETCH_", "RAILWAY_")) or _name in {
+    if _name.startswith(("SMTP_", "MAIL_", "SCHEDULE_", "FETCH_", "RAILWAY_", "CRON_", "MIN_")) or _name in {
         "ADMIN_TOKEN", "PUBLIC_URL", "SITE_TITLE", "GITHUB_REPO", "USER_AGENT", "DATA_DIR",
         "EXTERNAL_MAILER", "STRICT_DATA_DIR", "TIMEZONE", "RUN_ON_STARTUP", "STALE_AFTER_DAYS",
+        "CHECK_BUDGET_SECONDS", "RETRY_REPORTED", "MAX_DETAIL_FETCH", "BACKFILL_RECENT", "WORKFLOW_FILE",
+        "RANKING_FILE",
     }:
         del os.environ[_name]
 os.environ["UI_LANG"] = "en"
 
 
-from app import i18n, site_defaults  # noqa: E402  要等上面的环境清理做完
+from app import i18n, ranking, site_defaults  # noqa: E402  要等上面的环境清理做完
 
 # 各份副本自己的措辞和开关不进共用测试；要测它们的副本另写测试文件
 site_defaults.TRANSLATIONS = {}
@@ -41,6 +43,12 @@ def lang(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Lan
     """用到它的测试中英文各跑一遍。"""
     monkeypatch.setattr(i18n, "LANG", request.param)
     return Language(request.param)
+
+
+@pytest.fixture(autouse=True)
+def built_in_ranking() -> None:
+    """排序规则读进来就缓存着；每个测试都从内置规则开始。"""
+    ranking._state = ranking._State(ranking.parse(ranking.BUILT_IN.read_text(encoding="utf-8")))
 
 
 @pytest.fixture(autouse=True)

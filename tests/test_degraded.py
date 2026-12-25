@@ -115,7 +115,7 @@ def test_metadata_excerpt_fills_in_when_the_listing_has_none(conn, monkeypatch) 
     db.insert_stub(conn, make_stub("1400"), baseline=False)
     early = PaperDetail(teaser="A summary from the page metadata, long enough to be useful.")
     use_client(monkeypatch, client := FakeClient([], details={"/publ/work1400": early}))
-    assert not pipeline.fetch_and_store_detail(conn, client, "/publ/work1400", "Paper").has_summary
+    assert not pipeline.fetch_and_store_detail(conn, client, "/publ/work1400").has_summary
     assert db.get_paper(conn, "/publ/work1400")["teaser"] == early.teaser
     db.update_partial(conn, "/publ/work1400", PaperDetail(teaser="Another one from a later visit to the page."))
     assert db.get_paper(conn, "/publ/work1400")["teaser"] == early.teaser

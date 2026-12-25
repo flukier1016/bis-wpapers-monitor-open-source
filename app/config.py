@@ -185,31 +185,6 @@ PUBLIC_URL = _str("PUBLIC_URL").rstrip("/")
 # 只读仪表盘无需登录；/admin/* 要在 X-Admin-Token 请求头里带上这个值，不设就整个停用
 ADMIN_TOKEN = _str("ADMIN_TOKEN")
 
-# ---------------------------------------------------------------- 相关性评分
-# 面向固收 / 外汇 / 货币政策方向的读者做优先级排序。
-# 权重可用 JEL_WEIGHTS_EXTRA='{"G12": 5}' 形式的 JSON 追加覆盖。
-JEL_WEIGHTS: dict[str, int] = {
-    # 货币政策与利率
-    "E4": 10, "E5": 10, "E43": 12, "E44": 10, "E52": 12, "E58": 10,
-    # 国际金融 / 外汇
-    "F3": 10, "F31": 12, "F32": 10, "F33": 10, "F34": 9, "F41": 9, "F42": 8,
-    # 金融市场 / 资产定价
-    "G1": 8, "G12": 11, "G14": 8, "G15": 10,
-    # 银行与金融机构
-    "G2": 6, "G21": 7, "G23": 6, "G28": 5,
-    # 主权债务 / 财政
-    "H6": 8, "H63": 10,
-    # 宏观总量
-    "E3": 5, "E31": 6, "E32": 5,
-    # 金融危机 / 系统性风险
-    "G01": 8, "G18": 5,
-}
-
-KEYWORD_WEIGHTS: dict[str, int] = {
-    "monetary policy": 8, "interest rate": 8, "yield curve": 12, "term premium": 12,
-    "bond": 8, "sovereign": 7, "treasury": 8, "duration": 6, "carry": 7,
-    "exchange rate": 10, "currency": 8, "fx": 10, "foreign exchange": 12,
-    "swap": 8, "basis": 7, "hedging": 6, "capital flow": 8,
-    "inflation": 7, "central bank": 6, "liquidity": 6, "repo": 9,
-    "emerging market": 6, "dollar": 7, "funding": 5, "spread": 6,
-}
+# ---------------------------------------------------------------- 排序
+# 规则在 app/ranking.toml。要改就复制一份到数据目录（同名），或用这个变量指向自己的文件。
+RANKING_FILE = _str("RANKING_FILE")

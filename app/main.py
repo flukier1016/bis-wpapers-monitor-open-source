@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from . import config, db, exporter, i18n, mailer, render, scheduler, scoring, site_defaults, summaries
+from . import config, db, exporter, i18n, mailer, pipeline, ranking, render, scheduler, scoring, site_defaults, summaries
 from .i18n import _, _n
 
 logging.basicConfig(
@@ -357,6 +357,7 @@ async def lifespan(app: FastAPI):
         # 先对账，再决定要不要补跑：上次若在发信窗口里被杀，这里把残局清干净，
         # 免得启动补跑读到过期的 last_run 又把同一封简报发第二遍。
         db.repair_html_entities(conn)
+        pipeline.rescore(conn)
         fixed = db.reconcile_interrupted(conn)
         if fixed["runs"] or fixed["papers"]:
             log.warning(
@@ -533,6 +534,10 @@ def paper_detail(request: Request, series: str, conn=Depends(get_conn)) -> Respo
             nav="papers",
             paper=paper,
             sections=render.body_sections(paper),
+            score_parts=[
+                (scoring.describe(part), part.points)
+                for part in (scoring.Part(*fields) for fields in paper["relevance_parts"])
+            ],
             coverage_note=render.coverage_note(),
             notes_first=site_defaults.NOTES_FIRST,
             zh=zh,
@@ -540,6 +545,23 @@ def paper_detail(request: Request, series: str, conn=Depends(get_conn)) -> Respo
             bibtex=_bibtex(zh, paper) if zh else "",
             prev_doc=prev_doc,
             next_doc=next_doc,
+        ),
+    )
+
+
+@app.get("/ranking", response_class=HTMLResponse)
+def ranking_rules(request: Request) -> Response:
+    """正在使用的排序规则：每个分数都能在这里找到出处。"""
+    return templates.TemplateResponse(
+        request,
+        "ranking.html",
+        _ctx(
+            request,
+            rules=ranking.current(),
+            focus=ranking.focus(),
+            custom=ranking.is_custom(),
+            rules_file=ranking.file_name(),
+            rules_error=ranking.error(),
         ),
     )
 

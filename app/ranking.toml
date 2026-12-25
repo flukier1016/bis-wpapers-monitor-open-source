@@ -1,0 +1,115 @@
+# How papers are ranked.
+#
+# To use your own rules, copy this file to ranking.toml in the data directory
+# (or point RANKING_FILE at your copy), edit it and restart. Papers that are
+# already stored are scored again at startup. A file with a mistake is not used:
+# the built-in rules stay in place and the website says what is wrong.
+#
+# See the effect of a change before using it:
+#   python tools/ranking_preview.py my-ranking.toml
+#
+# Anything you leave out keeps the value below. A table of weights is replaced
+# as a whole, so delete the lines you do not want. A negative weight moves
+# papers down.
+
+# Shown next to the scores: "weighted for ...". Empty means
+# "fixed income, FX and monetary policy".
+description = ""
+
+[tiers]                 # lowest score for each label; below medium is Low
+high = 45
+medium = 22
+
+# JEL codes are assigned by the authors and shown by BIS. The longest prefix
+# wins: E43 uses "E43" if it is listed, otherwise "E4", otherwise "E".
+# E43 and E44 belong to one group (E4), and only the best code of a group counts.
+[jel]
+max_groups = 3          # how many groups can add points
+max_points = 30         # the most they can add together
+
+[jel.weights]
+# Monetary policy and interest rates
+E4 = 10
+E43 = 12
+E44 = 10
+E5 = 10
+E52 = 12
+E58 = 10
+# International finance and exchange rates
+F3 = 10
+F31 = 12
+F32 = 10
+F33 = 10
+F34 = 9
+F41 = 9
+F42 = 8
+# Financial markets and asset pricing
+G1 = 8
+G12 = 11
+G14 = 8
+G15 = 10
+# Banks and other financial institutions
+G2 = 6
+G21 = 7
+G23 = 6
+G28 = 5
+# Government debt
+H6 = 8
+H63 = 10
+# Prices, output and business cycles
+E3 = 5
+E31 = 6
+E32 = 5
+# Financial crises and regulation
+G01 = 8
+G18 = 5
+
+# Whole words and phrases in the title, the keywords and the Focus and Abstract
+# text. Case, plurals and hyphens do not matter: "exchange rate" also finds
+# "exchange rates" and "exchange-rate". Each term counts once, where it is worth
+# the most. "*" stands for any letters at the start or end of a term:
+# "dollar*" finds "dollarization" and "*liquidity" finds "illiquidity".
+[topics]
+title = 2.0             # the weight is multiplied by this in the title,
+keywords = 1.5          # by this in the keywords
+text = 1.0              # and by this in the text
+# Phrases to skip. "basis" below means the cross-currency basis, not these.
+ignore = ["basis point", "on the basis of", "on a * basis", "carry out"]
+
+[topics.weights]
+"yield curve" = 12
+"term premium" = 12
+"foreign exchange" = 12
+"exchange rate" = 10
+fx = 10
+repo = 9
+"monetary policy" = 8
+"interest rate" = 8
+"bond*" = 8
+treasury = 8
+currency = 8
+swap = 8
+"capital flow" = 8
+sovereign = 7
+carry = 7
+basis = 7
+"*inflation*" = 7
+"dollar*" = 7
+duration = 6
+hedging = 6
+"central bank" = 6
+"*liquidity" = 6
+"emerging market" = 6
+spread = 6
+funding = 5
+
+[structure]             # points for each part of the BIS summary that exists
+findings = 6
+contribution = 3
+abstract = 3
+
+[length]                # pages of the PDF
+short_pages = 40        # up to this many pages add short_points
+short_points = 3
+long_pages = 80         # more pages than this add long_points
+long_points = -6

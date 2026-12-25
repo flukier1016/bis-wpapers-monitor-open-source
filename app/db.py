@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS papers (
     detail_fetched  INTEGER NOT NULL DEFAULT 0,
     relevance       INTEGER NOT NULL DEFAULT 0,
     relevance_why   TEXT NOT NULL DEFAULT '',
+    relevance_parts TEXT NOT NULL DEFAULT '[]', -- 得分的组成，见 scoring.Part
     first_seen_at   TEXT NOT NULL,
     reported_at     TEXT,
     is_baseline     INTEGER NOT NULL DEFAULT 0,
@@ -94,6 +95,7 @@ DELIVERY_ADDED_COLUMNS = {"channel": "TEXT NOT NULL DEFAULT 'smtp'"}
 PAPER_ADDED_COLUMNS = {
     "teaser": "TEXT NOT NULL DEFAULT ''",
     "topics": "TEXT NOT NULL DEFAULT '[]'",
+    "relevance_parts": "TEXT NOT NULL DEFAULT '[]'",
 }
 
 
@@ -266,7 +268,7 @@ def update_detail(
             authors = CASE WHEN authors IN ('', '[]') THEN ? ELSE authors END,
             pub_date = CASE WHEN pub_date = '' THEN ? ELSE pub_date END,
             pdf_url = CASE WHEN ? != '' THEN ? ELSE pdf_url END,
-            relevance = ?, relevance_why = ?, detail_fetched = 1
+            relevance = ?, relevance_why = ?, relevance_parts = '[]', detail_fetched = 1
         WHERE path = ?
         """,
         (
@@ -312,10 +314,12 @@ def update_partial(conn: sqlite3.Connection, path: str, detail: PaperDetail) -> 
         conn.execute("UPDATE papers SET teaser = ? WHERE path = ? AND teaser = ''", (detail.teaser, path))
 
 
-def update_score(conn: sqlite3.Connection, path: str, relevance: int, why: str) -> None:
+def update_score(
+    conn: sqlite3.Connection, path: str, relevance: int, why: str, parts: Sequence[Any] = ()
+) -> None:
     conn.execute(
-        "UPDATE papers SET relevance = ?, relevance_why = ? WHERE path = ?",
-        (relevance, why, path),
+        "UPDATE papers SET relevance = ?, relevance_why = ?, relevance_parts = ? WHERE path = ?",
+        (relevance, why, json.dumps(parts, ensure_ascii=False), path),
     )
 
 
@@ -806,7 +810,7 @@ def reconcile_interrupted(conn: sqlite3.Connection) -> dict[str, int]:
 # ---------------------------------------------------------------- 行 -> 字典
 def row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
-    for key in ("authors", "jel_codes", "keywords", "topics"):
+    for key in ("authors", "jel_codes", "keywords", "topics", "relevance_parts"):
         try:
             data[key] = json.loads(data.get(key) or "[]")
         except (json.JSONDecodeError, TypeError):
