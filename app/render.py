@@ -215,15 +215,22 @@ def to_markdown(papers: Sequence[dict[str, Any]], *, title: str = "", checked: s
     return "\n".join(lines)
 
 
+# 依次是：吃掉后一个字符的反斜杠，标签，链接和图片，强调和代码，删除线，字符实体，行首的标题、引用和列表
+_MARKUP = re.compile(r"\\(?![\w \t])|<(?=[A-Za-z/!?])|\](?=[(\[:])|[*`]|(?<![^\W_])_|_(?![^\W_])|~(?=~)|&(?=#?\w+;)"
+                     r"|^(?:#(?=#{0,5}(?:\s|$))|>|[-+](?=[-\s]|$))", re.M)
+_NUMBERED = re.compile(r"^(\d{1,9})([.)])(?=\s|$)", re.M)
+
+
 def _literal(text: str) -> str:
-    """BIS 网站上的文字：里面的标签、链接和图片写法在读者的 Markdown 软件里只当普通文字。"""
-    return re.sub(r"\\(?=[^\w\s])|<(?=[A-Za-z/!?])|\](?=[(\[:])", r"\\\g<0>", text)
+    """BIS 网站上的文字：里面的 Markdown 写法在读者的软件里只当普通文字。r* 这样的记号很常见。"""
+    return _NUMBERED.sub(r"\1\\\2", _MARKUP.sub(r"\\\g<0>", text.strip()))
 
 
 def _cell(text: str, url: str | None = None) -> str:
     """表格里的一格，可以带链接。竖线会把一格拆成两格，方括号会让链接提前结束。"""
-    text = _literal(text).replace("|", "\\|")
-    return "[" + re.sub(r"(?<!\\)[\[\]]", r"\\\g<0>", text) + f"]({url})" if url else text
+    special = r"[|\[\]]" if url else r"\|"
+    text = re.sub(rf"(\\.)|({special})", lambda found: found[1] or "\\" + found[2], _literal(text))
+    return f"[{text}]({url})" if url else text
 
 
 # ---------------------------------------------------------------- 纯文本
@@ -237,11 +244,11 @@ def _columns(text: str) -> int:
     return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in text)
 
 
-def _wrap(text: str, indent: str = "") -> str:
-    """折行。indent：第二行起的缩进。"""
+def _wrap(text: str, indent: str = "", first: str = "") -> str:
+    """折行。first、indent：第一行和其余各行的缩进。"""
     lines: list[str] = []
     for paragraph in text.splitlines():
-        line = ""
+        line = first
         for piece in _PIECE.findall(paragraph):
             if line.strip() and _columns(line + piece.rstrip()) > _TEXT_WIDTH:
                 lines.append(line.rstrip())
@@ -274,8 +281,8 @@ def to_text(papers: Sequence[dict[str, Any]], *, title: str = "", checked: str =
         add("")
         for i, p in enumerate(papers, 1):
             add(_wrap(f"{i}. {_score(p)} · No {p['series']} · {p['title']}", "   "))
-            add("   " + _wrap(" · ".join(filter(None, [_authors(p), p.get("pub_date"), _pdf_note(p)])), "   "))
-            add("   " + _wrap(p.get("relevance_why") or "—", "   "))
+            add(_wrap(" · ".join(filter(None, [_authors(p), p.get("pub_date"), _pdf_note(p)])), "   ", "   "))
+            add(_wrap(p.get("relevance_why") or "—", "   ", "   "))
         add("")
         add(_wrap(ranking_note()))
         add("")
@@ -328,7 +335,7 @@ def summary_to_markdown(
     add(f"## No {zh.get('series', '')}　{zh.get('title_zh') or (paper or {}).get('title', '')}")
     add("")
     if paper:
-        add(f"*{paper.get('title', '')}*")
+        add(f"*{_literal(paper.get('title', ''))}*")
         add("")
         if other := summaries.other_paper(zh, paper):
             add(f"> ⚠️ {other_paper_note(other)}")

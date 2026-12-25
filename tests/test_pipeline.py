@@ -1210,3 +1210,24 @@ def test_refresh_pdf_links_is_a_no_op_when_nothing_is_stale(conn, monkeypatch) -
         "refreshed": 0, "cleared": 0, "failed": 0, "remaining": 0
     }
     assert client.fetched == []
+
+
+def test_a_check_that_dies_while_mailing_leaves_no_second_digest(conn, monkeypatch) -> None:
+    """连邮件服务器可能要几分钟，这时被重启的话，重来的那次要换掉这一份，而不是再写一份。"""
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn, trigger="baseline")
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    use_client(monkeypatch, FakeClient([make_stub("1369"), make_stub("1370")]))
+    minute = iter(datetime(2026, 12, 25, 9, n, tzinfo=timezone.utc) for n in range(100))
+    monkeypatch.setattr(pipeline.exporter.render, "now_local", lambda: next(minute))
+
+    def killed(papers, register):
+        raise KeyboardInterrupt
+
+    for send in (killed, lambda papers, register: (register(), (True, "sent"))[1]):
+        monkeypatch.setattr(pipeline.mailer, "send_digest", send)
+        try:
+            pipeline.run_check(conn, trigger="test")
+        except KeyboardInterrupt:
+            conn.rollback()
+        assert len(list((Path(config.EXPORT_DIR) / "digests").glob("*.md"))) == 1

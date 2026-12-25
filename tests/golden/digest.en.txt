@@ -12,11 +12,12 @@ Summary (ranked by reading priority)
    abstract
 2. Low (6) · No 1401 · Forests [draft]
    B. Tree · 2026-12-17 · 1 page
-   Little overlap with fixed income, FX and monetary policy; Concise (1 page)
+   Little overlap with fixed income, FX and monetary policy; Concise (1
+   page)
 3. Low (0) · No 1400 · Only a title so far
    —
-   Provisional (abstract not available yet); Little overlap with fixed income,
-   FX and monetary policy
+   Provisional (abstract not available yet); Little overlap with fixed
+   income, FX and monetary policy
 
 Priority is calculated by the system, not the authors: JEL codes and topics
 are weighted for fixed income, FX and monetary policy, with adjustments for

@@ -393,6 +393,7 @@ def _archive_digest(conn: sqlite3.Connection, papers: Sequence[dict[str, Any]]) 
     name, *before = db.get_meta(conn, "digest").split() or [""]
     target = exporter.write_digest(papers, replaces=name if set(before) <= set(paths) else "")
     db.set_meta(conn, "digest", " ".join([target.name, *paths]))
+    conn.commit()               # 接着连邮件服务器可能要几分钟；这时被杀，重来的那次也得知道有这一份
     return target
 
 

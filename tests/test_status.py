@@ -6,6 +6,7 @@ import io
 import re
 import zipfile
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException, Request
@@ -534,3 +535,37 @@ def test_two_digests_in_one_minute_do_not_overwrite_each_other(tmp_path, monkeyp
     assert "Old" in first.read_text(encoding="utf-8")
     index = (tmp_path / "README.md").read_text(encoding="utf-8")
     assert index.index("work1404") < index.index("work999"), "按刊号数值倒序"
+
+
+@pytest.mark.parametrize("full_at", [1, 2, 3])
+def test_a_full_disk_leaves_the_archive_as_it_was(tmp_path, monkeypatch, full_at) -> None:
+    """写简报、单篇、索引三步，哪一步写满都不留下半份文件，也不丢掉原来的。"""
+    monkeypatch.setattr(config, "EXPORT_DIR", tmp_path)
+    old = {"series": "1400", "title": "Old title", "pub_date": "", "abstract_url": "https://www.bis.org/a"}
+    minute = [datetime(2026, 12, 25, 9, n, tzinfo=timezone.utc) for n in range(3)]
+    monkeypatch.setattr(render, "now_local", lambda: minute[0])
+    waiting = exporter.write_digest([old]).name
+    before = {path.name: path.read_text(encoding="utf-8") for path in tmp_path.rglob("*.*")}
+    monkeypatch.setattr(render, "now_local", lambda: minute[1])
+    write, written = Path.write_text, []
+
+    def full_disk(path, text, **kwargs):
+        written.append(path)
+        write(path, text[:len(text) // 2] if len(written) == full_at else text, **kwargs)
+        if len(written) == full_at:
+            raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", full_disk)
+        with pytest.raises(OSError):
+            exporter.write_digest([{**old, "title": "New title"}], replaces=waiting)
+    after = {path.name: path.read_text(encoding="utf-8") for path in tmp_path.rglob("*.*")}
+    if full_at == 3:                            # 单篇已经换好了，是完整的
+        assert "New title" in after.pop("work1400.md") and "Old title" in before.pop("work1400.md")
+    assert after == before
+
+    monkeypatch.setattr(render, "now_local", lambda: minute[2])
+    exporter.write_digest([{**old, "title": "New title"}], replaces=waiting)
+    names = sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*.*"))
+    assert names == ["README.md", "digests/2026-12-25-0902.md", "papers/work1400.md"]
+    assert "2026-12-25-0902" in (index := (tmp_path / "README.md").read_text(encoding="utf-8")) and waiting not in index

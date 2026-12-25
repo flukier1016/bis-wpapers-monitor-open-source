@@ -1,6 +1,6 @@
 ## No 1402　美元基差与 <套利>
 
-*The dollar basis & its <limits>*
+*The dollar basis & its \<limits>*
 
 > **引用**：Hördahl, P., & Lee, A. (2026). The dollar basis.
 

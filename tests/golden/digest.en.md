@@ -68,7 +68,7 @@ A stronger dollar widens the basis by 12%.
 ### Abstract
 *BIS original: Abstract*
 
-Banks and *trees*.
+Banks and \*trees\*.
 
 ---
 

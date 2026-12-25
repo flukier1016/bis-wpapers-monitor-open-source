@@ -113,10 +113,19 @@ def test_text_from_the_website_stays_text_in_markdown() -> None:
     assert md.count(r"c\][d") == 6 and md.count(r"c\]\[d\]") == 1, "作链接文字的那一处，方括号都要转义"
     assert md.count("\\\\\\<i>") == 7
     assert md.count(r"\| ") == 2, "竖线只在表格里要紧"
-    plain = "If x < 3 and y<2, [0, 1] is C:\\temp and *not* a_b"
+    plain = "If x < 3 and y<2, [0, 1] is C:\\temp and not a_b, AT&T & Co. grew by ~5% in 2008. 1) #1"
     assert plain in render.to_markdown([{**PAPER, "abstract": plain}]), "平常的写法原样保留"
-    row = render.to_markdown([{**PAPER, "title": "Costs [draft]"}, PAPER]).split("\n| 1 |")[1].splitlines()[0]
-    assert rf"[Costs \[draft\]]({PAPER['abstract_url']})" in row
+    for text, written in {
+        "```": r"\`\`\`", "# A": r"\# A", "#1 of 5": "#1 of 5", "> 5%": r"\> 5%", ">5%": r"\>5%", "- 5": r"\- 5", "-5%": "-5%", "---": r"\---", "+ x": r"\+ x",
+        "2008. A year": r"2008\. A year", "1) x": r"1\) x", "1.5% of": "1.5% of", "SOE*Post*Treat": r"SOE\*Post\*Treat", "by r*: safe": r"by r\*: safe",
+        "_a_ x_i": r"\_a\_ x_i", "~~a~~": r"\~~a\~~", "&lt; &#60; R&D": r"\&lt; \&#60; R&D",
+        "a\\": "a\\\\", r"\alpha": r"\alpha"}.items():
+        assert f"\n\n{written}\n\n" in render.to_markdown([{**PAPER, "abstract": text}]), text
+    note = render.summary_to_markdown({"series": "982", "title_zh": "r*"}, {**PAPER, "title": "Navigating by r*"})
+    assert r"*Navigating by r\**" in note
+    for title, written in {"Costs [draft]": r"Costs \[draft\]", "a|b": r"a\|b", r"\[|\] \beta": r"\\\[\|\\\] \beta", "a\\": "a\\\\"}.items():
+        row = render.to_markdown([{**PAPER, "title": title}, PAPER]).split("\n| 1 |")[1].splitlines()[0]
+        assert f"[{written}]({PAPER['abstract_url']})" in row
 
 
 def test_summary_table_only_when_multiple(lang) -> None:
