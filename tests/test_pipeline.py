@@ -415,8 +415,11 @@ def test_crash_in_send_window_is_reconciled_not_resent(conn, monkeypatch, caplog
     assert db.get_paper(conn, "/publ/work1370")["reported_at"] is None
 
     assert db.latest_digest(conn)[0] == []
-    fixed = db.reconcile_interrupted(conn)
-    assert fixed["papers"] == 1
+    sent_at = db.last_delivery(conn)["created_at"]
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "utcnow", lambda: "2099-01-01T00:00:00+00:00")
+        fixed = db.reconcile_interrupted(conn)
+    assert fixed["papers"] == 1 and db.latest_digest(conn)[1] == sent_at, "日期是寄出的那天，不是重启的那天"
     assert db.get_paper(conn, "/publ/work1370")["reported_at"] is not None
     assert [r["status"] for r in conn.execute("SELECT status FROM deliveries")] == ["assumed_sent"]
     # 信不一定到了：日志点名是哪几篇，「最近一期」和运行记录也看得到，好让人自己转发
@@ -436,6 +439,44 @@ def test_crash_in_send_window_is_reconciled_not_resent(conn, monkeypatch, caplog
     again = pipeline.run_check(conn, trigger="after-restart")
     assert again.new_count == 0
     assert sent == []
+
+
+@pytest.mark.parametrize("dies", [True, False])
+def test_a_digest_that_was_sent_can_be_looked_up(conn, monkeypatch, dies) -> None:
+    """信寄出去了，记下「检查做完了」之前进程被杀，或者库恰好写不进。「最近一期」里要有它。"""
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers, register: (register(), (True, "sent to 1 recipient"))[1])
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn)
+    use_client(monkeypatch, FakeClient([make_stub("1371", "2026-07-20"), make_stub("1370", "2026-07-20"), make_stub("1369")]))
+    finish, calls = db.finish_run, []
+
+    def broken_once(*args, **kwargs) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt("进程被杀") if dies else sqlite3.OperationalError("database is locked")
+        finish(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "finish_run", broken_once)
+        if dies:
+            with pytest.raises(KeyboardInterrupt):
+                pipeline.run_check(conn)
+        else:
+            assert pipeline.run_check(conn).status == "error"
+    for _again in range(2):
+        assert db.reconcile_interrupted(conn)["papers"] == 0
+        assert {paper["series"] for paper in db.latest_digest(conn)[0]} == {"1370", "1371"}
+        run = db.recent_runs(conn, 1)[0]
+        assert (run["status"], run["new_count"], run["email_status"]) == ("interrupted" if dies else "error", 2, "sent to 1 recipient")
+    assert db.unreported(conn) == []
+    # 正常记完的运行，对账一个字都不改
+    use_client(monkeypatch, FakeClient([make_stub("1372", "2026-07-27"), make_stub("1371", "2026-07-20"), make_stub("1370", "2026-07-20"), make_stub("1369")]))
+    pipeline.run_check(conn)
+    conn.execute("UPDATE runs SET finished_at = '2099-01-01T00:00:00+00:00', email_status = 'as recorded' WHERE id = (SELECT max(id) FROM runs)")
+    before = [tuple(run) for run in db.recent_runs(conn, 9)]
+    db.reconcile_interrupted(conn)
+    assert [tuple(run) for run in db.recent_runs(conn, 9)] == before
 
 
 def test_a_stop_before_the_mail_server_answers_loses_nothing(conn, monkeypatch) -> None:

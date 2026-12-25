@@ -442,8 +442,6 @@ CATALOG: dict[str, str] = {
     "The process was stopped during the check": "进程在运行期间被终止",
     "The external mailer did not confirm; treated as not delivered and retried at the next check":
         "外部代发未回调确认，判为未送达，下次运行会重试",
-    "The process was stopped while sending; treated as delivered to avoid sending twice":
-        "进程在发信窗口内被终止，按已送达处理以避免重复发送",
 
     # ---------------------------------------------------------------- mail
     "Not set: {names}": "未设置：{names}",

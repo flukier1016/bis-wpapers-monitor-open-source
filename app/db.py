@@ -710,14 +710,17 @@ def last_run(conn: sqlite3.Connection) -> sqlite3.Row | None:
     ).fetchone()
 
 
+_MAILED_RUNS = "SELECT run_id FROM deliveries WHERE status IN ('sent', 'partly_sent', 'assumed_sent')"
+
+
 def last_digest_run(conn: sqlite3.Connection) -> sqlite3.Row | None:
     """最近一次有新论文的运行。没有新论文的那几周不算，否则「最近一期」会变成空的。
 
-    发信途中被停掉的那次也算：按已送达处理了，信却不一定到了收件人手里，这里要能看到是哪几篇。
+    信交出去之后才被停掉、或者才出错的那次也算：不会再寄第二遍，这里要能看到是哪几篇。
     """
     return conn.execute(
-        "SELECT * FROM runs WHERE new_paths != '[]' AND (status = 'ok' OR id IN"
-        " (SELECT run_id FROM deliveries WHERE status = 'assumed_sent')) ORDER BY id DESC LIMIT 1"
+        f"SELECT * FROM runs WHERE new_paths != '[]' AND (status = 'ok' OR id IN ({_MAILED_RUNS}))"
+        " ORDER BY id DESC LIMIT 1"
     ).fetchone()
 
 
@@ -892,16 +895,17 @@ def reconcile_interrupted(conn: sqlite3.Connection) -> dict[str, int]:
         papers_settled += len(paths)
         conn.execute(
             "UPDATE deliveries SET status = 'assumed_sent', settled_at = ?, detail = ? WHERE id = ?",
-            (utcnow(),
-             _("The process was stopped while sending; treated as delivered to avoid sending twice"),
-             row["id"]),
-        )
-        conn.execute(
-            "UPDATE runs SET finished_at = ?, new_count = ?, new_paths = ?, email_status = ? WHERE id = ?",
-            (row["created_at"], len(paths), row["paths"], _("probably sent (the process was stopped while sending)"), row["run_id"]),
+            (utcnow(), _("probably sent (the process was stopped while sending)"), row["id"]),
         )
         log.warning(_("The process was stopped while sending these papers; they count as delivered, but may not have arrived: %s"),
                     ", ".join(f"No {path.removeprefix('/publ/work')}" for path in paths))
+    # 信交出去之后那次检查才断的话，它没来得及记下报了哪几篇，从投递账本里补上
+    conn.execute(
+        "UPDATE runs SET (finished_at, new_paths, new_count, email_status) ="
+        " (SELECT created_at, paths, json_array_length(paths), detail FROM deliveries"
+        "  WHERE run_id = runs.id ORDER BY id DESC LIMIT 1)"
+        f" WHERE new_count = 0 AND id IN ({_MAILED_RUNS} AND json_valid(paths))"
+    )
     conn.commit()
     return {
         "runs": max(runs_fixed, 0),

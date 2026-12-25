@@ -423,7 +423,7 @@ def _check(
 
         stubs: list[PaperStub] = client.fetch_list()
         result.listed_count = len(stubs)
-        result.left_out = client.unreadable
+        result.left_out = list(client.unreadable)
         db.set_listing(conn, run_id, result.listed_count, result.left_out)
         conn.commit()
         _guard_listing(conn, len(stubs), baseline)
