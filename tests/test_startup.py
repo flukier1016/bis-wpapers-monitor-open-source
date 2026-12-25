@@ -70,3 +70,45 @@ def test_every_check_logs_its_result(tmp_path, monkeypatch, caplog, lang) -> Non
     assert lang("Check finished (startup-baseline): Baseline complete: 1406 existing papers",
                 "检查结束（startup-baseline）：") in caplog.text
     assert lang("Check finished (manual): Check failed: no answer", "检查结束（manual）：") in caplog.text
+
+
+def test_a_failed_weekly_check_is_tried_again_the_same_day(monkeypatch, caplog) -> None:
+    """BIS 或邮件服务器一时打不开，不该让这期简报晚整整一周。"""
+    from app import pipeline
+
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", False)
+    failed = pipeline.RunResult(status="error", error="no answer")
+    unsent = pipeline.RunResult(new_count=2, delivered=False)
+    sent = pipeline.RunResult(new_count=2, delivered=True)
+    triggers: list[str] = []
+    results: list[pipeline.RunResult] = []
+    monkeypatch.setattr(scheduler, "run_locked", lambda trigger: triggers.append(trigger) or results.pop(0))
+    running = scheduler.start()
+    try:
+        weekly = scheduler.next_run_time()
+
+        def waiting() -> tuple[float, list] | None:
+            job = running.get_job("retry-bis-check")
+            return job and (round((job.next_run_time - datetime.now(timezone.utc)).total_seconds() / 3600, 1), list(job.args))
+
+        results[:] = [sent, pipeline.RunResult(), unsent, failed]
+        scheduler._job()
+        scheduler._job()
+        assert waiting() is None and scheduler.next_run_time() == weekly, "成功了、或者没有新论文，都不用再试"
+        scheduler._job()
+        assert waiting() == (1.0, [1]) and scheduler.next_run_time() != weekly, "首页的下次检查要显示重试的时间"
+        scheduler._job(1)
+        assert waiting() == (3.0, [2])
+        running.remove_job("retry-bis-check")
+        results[:] = [failed]
+        scheduler._job(3)
+        assert waiting() is None and "failed 4 times" in caplog.text, "试够了就等下一周，不会没完没了"
+        assert triggers == ["schedule", "schedule", "schedule", "retry", "retry"]
+
+        monkeypatch.setattr(config, "EMAIL_ENABLED", False)
+        results[:] = [unsent]
+        scheduler._job()
+        assert waiting() is None, "没配邮箱时没有信可补"
+    finally:
+        scheduler.shutdown()

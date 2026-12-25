@@ -28,7 +28,7 @@ The app needs a place that is always on and keeps its files, because the databas
 
 ### A. On your own Linux server
 
-The app runs its own weekly timer and sends the mail itself. Some hosting companies block outgoing SMTP; step 5 tells you whether yours does.
+The app runs its own weekly timer and sends the mail itself. If a check or a mail fails, it tries again after 1, 3 and 8 hours. Some hosting companies block outgoing SMTP; step 5 tells you whether yours does.
 
 1. Install it under a user of its own. `python3 --version` must say 3.11 or later.
 

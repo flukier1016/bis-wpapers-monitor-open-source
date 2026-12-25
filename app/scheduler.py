@@ -8,7 +8,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -24,6 +26,9 @@ _run_lock = threading.Lock()
 # 每次有人刷新仪表盘都可能恰好抢走锁，把当周的定时检查顶成 busy 而整周跳过。
 _running = threading.Event()
 _scheduler: BackgroundScheduler | None = None
+
+# 定时检查没成功（BIS 打不开、邮件没发出去）时，隔几小时再试。不试的话就要等到下一周
+_RETRY_AFTER_HOURS = (1, 3, 8)
 
 
 def run_locked(trigger: str, *, send_email: bool = True) -> pipeline.RunResult:
@@ -51,8 +56,19 @@ def is_running() -> bool:
     return _running.is_set()
 
 
-def _job() -> None:
-    run_locked("schedule")
+def _job(retry: int = 0) -> None:
+    """定时检查。没成功就安排当天再试；下一次尝试会把没报告的论文一并带上，不会漏也不会重。"""
+    result = run_locked("retry" if retry else "schedule")
+    unsent = config.EMAIL_ENABLED and result.new_count > 0 and not result.delivered
+    if (result.status == "ok" and not unsent) or _scheduler is None or not _scheduler.running:
+        return
+    if retry >= len(_RETRY_AFTER_HOURS):
+        log.error(_("The scheduled check failed %d times; the next one is the regular weekly check"), retry + 1)
+        return
+    when = datetime.now(timezone.utc) + timedelta(hours=_RETRY_AFTER_HOURS[retry])
+    _scheduler.add_job(_job, "date", run_date=when, args=[retry + 1], id="retry-bis-check", replace_existing=True,
+                       misfire_grace_time=3600)
+    log.warning(_("The scheduled check did not succeed; trying again in %d hours"), _RETRY_AFTER_HOURS[retry])
 
 
 def start(on_startup: Callable[[], Any] | None = None) -> BackgroundScheduler:
@@ -123,7 +139,7 @@ def next_run_time() -> str:
         return _("Set by GitHub Actions")
     if not _scheduler:
         return _("Not started")
-    job = _scheduler.get_job("weekly-bis-check")
-    if not job or not job.next_run_time:
+    times = [job.next_run_time for job in _scheduler.get_jobs() if job.next_run_time]
+    if not times:
         return _("Not scheduled")
-    return job.next_run_time.strftime("%Y-%m-%d %H:%M %Z")
+    return min(times).astimezone(ZoneInfo(config.TIMEZONE)).strftime("%Y-%m-%d %H:%M %Z")
