@@ -77,6 +77,7 @@ CATALOG: dict[str, str] = {
     "No check has succeeded yet.": "还没有一次成功的检查。",
     "The latest digest was not delivered. Its papers will be sent again after the next check.":
         "最近一期简报没有送到，里面的论文会在下次检查后重发。",
+    "New papers have not been sent, because {names} is not set. They wait until it is.": "没有设置 {names}，新论文还没有寄出，等设置好再发。",
     "See the run history": "看运行记录",
     "Last check {time} ({zone})": "上次检查 {time}（{zone}）",
     "Listed {count}": "列表 {count} 篇",

@@ -538,6 +538,7 @@ def index(
             stats=db.stats(conn),
             last_run=db.last_run(conn),
             freshness=_freshness(conn),
+            mail_missing=config.MAIL_MISSING,
             next_run=scheduler.next_run_time(),
             running=scheduler.is_running(),
         ),

@@ -28,7 +28,11 @@
 </div>
 {% elif freshness.undelivered %}
 <div class="note note-warn">
+  {% if mail_missing %}
+  {{ _("New papers have not been sent, because {names} is not set. They wait until it is.").format(names=mail_missing | join(", ")) }}
+  {% else %}
   {{ _("The latest digest was not delivered. Its papers will be sent again after the next check.") }}
+  {% endif %}
   <a href="/runs">{{ _("See the run history") }}</a>
 </div>
 {% elif last_run and last_run.left_out %}

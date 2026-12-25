@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app import config, db, exporter, mailer, render
+from app import config, db, exporter, mailer, render, scheduler
 
 from test_pages import client  # noqa: F401
 
@@ -262,6 +262,13 @@ def test_a_forgotten_recipient_does_not_lose_the_digest(client, monkeypatch, lan
     assert _waiting() == result.new_paths != []
     assert client.get("/healthz?strict=1").json()["status"] == "undelivered"
     assert lang("MAIL_TO is not set; new papers wait until it is set", "没有设置 MAIL_TO；新论文先留着，设好之后一起发") in client.get("/runs").text
+    _run_finished(0)
+    home = client.get("/").text
+    assert lang("because MAIL_TO is not set. They wait until it is.", "没有设置 MAIL_TO，新论文还没有寄出") in home
+    assert lang("sent again after the next check", "会在下次检查后重发") not in home, "补上之前，再查几次也不会发"
+    with monkeypatch.context() as patch:
+        patch.setattr(scheduler, "is_running", lambda: True)
+        assert client.get("/healthz?strict=1").status_code == 200, "检查进行中，新论文还没轮到发"
     monkeypatch.setattr(mailer, "probe_egress", lambda: {})
     login = client.post("/admin/check-smtp", headers=ADMIN).json()
     assert (login["ok"], login["result"]) == (False, lang("Not set: MAIL_TO", "未设置：MAIL_TO")), "登录成功但没有收件人，不能说一切正常"
