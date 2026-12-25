@@ -97,15 +97,25 @@ WORDS = [
     ('"bank"', ["a bank."], ["banks"]), ('"Bordier, Angelo"', ["Cara Bordier, Angelo Ranaldo"], ["Angelo Bordier"]),
     ("monetary/policy", ["monetary policy", "policy, monetary"], ["monetary"]), ("mone\u00adtary", ["monetary"], ["money"]),
     ("拨备、信贷", ["信贷与拨备"], ["拨备"]), ("拨备", ["银行拨备政策"], ["准备"]), ("“货币政策”", ["货币政策传导"], ["货币 与 政策"]),
-    ("AI模型", ["用AI模型预测"], ["模型"]),
+    ("AI模型", ["用AI模型预测"], ["模型"]), ("AI和模型", ["AI和模型"], ["AI模型"]), ("US和UK", ["the UK and the US"], ["the UK"]),
+    ("u.s. dollar", ["the US dollar", "the U.S. dollar"], ["it lets us use the dollar"]), ("u.k.", ["the UK"], ["duke"]),
+    ("supply and demand", ["demand, supply"], ["demand"]), ('"supply and demand"', ["supply and demand"], ["demand and supply"]),
+    ("and", ["bread and butter"], ["bread"]), ("JEL E52", ["E52"], ["E5"]), ("jel codes: e52", ["E52"], ["JEL codes"]), ("jel", ["JEL"], ["E52"]),
+    ("evid- ence", ["evidence"], ["ence"]), ("short- and long-term", ["short- and long-term rates"], ["long-term rates"]),
+    ("a fear of crises1", ["a fear of crises"], ["fear of crisps"]), ("crises1", ["crises1"], ["crises"]),
+    # 英式和美式拼写，连写和带连字符
+    ("globalization", ["globalisation"], ["global"]), ("globalize", ["globalised"], ["global"]), ("globaliz", ["globalised"], ["global"]), ("analyse", ["analyzed"], ["analogy"]),
+    ("labor", ["labour markets"], ["elaborate"]), ("behaviours", ["behavior"], ["behave"]), ("financial centers", ["a financial centre"], ["financial cents"]),
+    ("signaling", ["signalling"], ["sign"]), ("programmes", ["a program"], ["progress"]), ('"labor market"', ["the labour market"], ["labour markets"]),
+    ("passthrough", ["pass-through"], ["pass through"]), ("nonbank", ["non-banks"], ["no bank"]), ("covid19", ["COVID-19"], ["covid"]),
 ]
 
 
 @pytest.mark.parametrize("query, found, missed", WORDS, ids=[row[0] for row in WORDS])
 def test_words_are_found_in_their_usual_forms(query, found, missed) -> None:
     """按子串找时，AI 会找到 aim 和 said，repo 会找到 report。"""
-    assert [text for text in found if not search._matches(query, "1", text)] == []
-    assert [text for text in missed if search._matches(query, "1", text)] == []
+    assert [text for text in found if not search._matches(query, "1", "", text)] == []
+    assert [text for text in missed if search._matches(query, "1", "", text)] == []
 
 
 def test_names_can_be_typed_in_other_ways(conn) -> None:
@@ -116,14 +126,42 @@ def test_names_can_be_typed_in_other_ways(conn) -> None:
     assert _found(conn, q="DONG HO") == []
 
 
+def test_authors_are_found_the_way_papers_are_cited(conn) -> None:
+    """“Borio (2014)”以前一篇都找不到，或者找到一篇正文里恰好提到 2014 的。"""
+    names = ["Claudio Borio", "Hyun Song Shin", "Jean-Pierre Landau", "Rainer Böhme", "Sebastian Doerr", "Robert N McCauley"]
+    db.insert_stub(conn, PaperStub("/publ/work7", "7", "Forward guidance", names, "2014-12-01"), baseline=True)
+    for query in ("Borio (2014)", "Borio 2014", "Borio (2014a)", "Borio et al. (2014)", "Borio et al.(2014)", "borio et al", "Borio and Shin", "Borio & Shin (2014)",
+                  "Borio, Shin, and Landau (2014)", "BORIO AND SHIN", "Borio-Shin", "Borio\u2013Shin (2014)", "Borio和Shin", "Borio等（2014年）", "Borio等人", "2014",
+                  "H.S. Shin", "HS Shin", "hs shin", "HS SHIN", "Shin HS", "Shin, H.S.", "H. S. Shin", "J.-P. Landau", "JP Landau", "RN McCauley", "R.N. McCauley (2014)",
+                  "Boehme", "Bohme", "Böhme", "Dörr", "Doerr", "Dorr"):
+        assert _found(conn, q=query) == ["7"], query
+    for query in ("Borio (2013)", "HT Shin", "SH Shin", "HS Borio", "PH Shin", "HS Landau", "Borio-Smith", '"Borio and Shin"', '"HS Shin"', "Boehmer", "HS", "Smith et al. (2014)"):
+        assert _found(conn, q=query) == [], query
+
+
+def test_a_page_without_a_number_in_its_address_is_found(conn) -> None:
+    conn.execute("UPDATE papers SET abstract_url = 'https://www.bis.org/publications/bank-liquidity' WHERE series = '1403'")
+    conn.execute("UPDATE papers SET abstract_url = '' WHERE series = '42'")
+    for link in ("https://www.bis.org/publications/bank-liquidity", "www.bis.org/publications/bank-liquidity/", "http://bis.org/publications/bank-liquidity.pdf",
+                 "https://www.bis.org/publications/bank-liquidity?m=1#top"):
+        assert _found(conn, q=link) == ["1403"], link
+    for link in ("https://www.bis.org/publications/", "https://www.bis.org/publications/bank_liquidity", "https://www.bis.org/publications/%", "https://www.bis.org/", "nothing like it"):
+        assert _found(conn, q=link) == [], link
+
+
 def test_the_usual_ways_to_write_a_paper_number() -> None:
     for query in ("1404", "No 1404", "no.1404", "#1404", "WP1404", "WP-1404", "WP No. 1404", "BIS WP 1404", "work1404", "Working Paper 1404",
                   "BIS Working Paper 1404", "BIS Working Papers No 1404", "BIS Working Papers, No 1404", "number 1404",
-                  "https://www.bis.org/publ/work1404.htm", "https://www.bis.org/publications/working-paper-1404-the-term-structure"):
-        assert search._matches(query, "1404", "x"), query
-        assert not search._matches(query, "140", "x"), query
-    assert not search._matches("crisis 2008", "2008", "x") and not search._matches("work 2008", "2008", "x")
-    assert not search._matches("G-20", "20", "x") and not search._matches('"10-K"', "10", "x"), "复合词里的数字不是刊号"
+                  "https://www.bis.org/publ/work1404.htm", "https://www.bis.org/publications/working-paper-1404-the-term-structure",
+                  "Nr 1404", "01404", "work1404.pdf", "work1404.htm", "Hördahl, P (2026): “The term structure”, BIS Working Papers, no 1404, December.",
+                  "Hördahl, P. (2026). The term structure. BIS Working Papers No 1404. Bank for International Settlements."):
+        assert search._matches(query, "1404", "", "x"), query
+        assert not search._matches(query, "140", "", "x"), query
+    assert not search._matches("crisis 2008", "2008", "", "x") and not search._matches("work 2008", "2008", "", "x")
+    both = "BIS Working Papers No 1404 and BIS Working Papers No 1405"
+    assert [number for number in ("140", "1404", "1405", "1406") if search._matches(both, number, "", "x")] == ["1404", "1405"]
+    assert not search._matches("BIS working papers 2014 inflation", "2014", "", "x"), "没有 No 的是年份"
+    assert not search._matches("G-20", "20", "", "x") and not search._matches('"10-K"', "10", "", "x"), "复合词里的数字不是刊号"
 
 
 def test_all_that_the_notes_show_can_be_found_but_not_the_names_of_their_fields(conn) -> None:
@@ -220,7 +258,7 @@ def test_no_query_keeps_the_service_busy(query) -> None:
     before = signal.signal(signal.SIGVTALRM, too_slow)
     signal.setitimer(signal.ITIMER_VIRTUAL, 2)          # 按占用的 CPU 时间算，机器忙的时候不会误报
     try:
-        search._matches(query, "1", "a banana, an area - -- ... and aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa " * 20 + "q")
+        search._matches(query, "1", "", "a banana, an area - -- ... and aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa " * 20 + "q")
     finally:
         signal.setitimer(signal.ITIMER_VIRTUAL, 0)
         signal.signal(signal.SIGVTALRM, before)

@@ -232,7 +232,7 @@ The home page, the feed and the JSON take the same filters:
 
 | Parameter | Example | Finds |
 |---|---|---|
-| `q` | `dollar "term structure"` | Papers that contain every word, in any field or in the Chinese notes. `bank` also finds *banks* and *banking*, and a longer word whatever starts with it, such as `crypto` *cryptoassets*. Quotes find exactly these words, and `*` stands for any letters. `No 1404` finds that paper |
+| `q` | `dollar "term structure"` | Papers that contain every word, in any field or in the Chinese notes. `bank` also finds *banks* and *banking*, and a longer word whatever starts with it, such as `crypto` *cryptoassets*. Quotes find exactly these words, and `*` stands for any letters. `No 1404` finds that paper, and `Borio 2014` what Borio published in 2014 or wrote about that year |
 | `jel` | `E5` | Papers with a code that starts like this, such as E52 or E58 |
 | `year` | `2026` | Papers published in that year |
 | `topic` | `Exchange rates` | Papers with that BIS topic |

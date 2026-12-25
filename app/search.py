@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from typing import Any, NamedTuple
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from . import ranking
 
@@ -31,14 +31,34 @@ _LOOKALIKES = {
     "ø": "o", "ł": "l", "đ": "d", "ı": "i", "æ": "ae", "œ": "oe",
 }
 _LOOKALIKE = re.compile(f"[{''.join(_LOOKALIKES)}]")
+# British and American spellings, where the text of a paper and a query may differ. Both are changed
+# in the same way, so it does no harm that this also makes "sise" of a size.
+_SPELLINGS = (
+    ("iz", "is"), ("yz", "ys"), ("labour", "labor"), ("haviour", "havior"), ("favour", "favor"), ("neighbour", "neighbor"), ("colour", "color"),
+    ("harbour", "harbor"), ("honour", "honor"), ("rumour", "rumor"), ("rigour", "rigor"), ("endeavour", "endeavor"), ("centred", "centered"),
+    ("centre", "center"), ("programme", "program"), ("defence", "defense"), ("licence", "license"), ("offence", "offense"),
+    ("judgement", "judgment"), ("ageing", "aging"),
+    *((f"{stem}l{end}", f"{stem}{end}") for stem in ("model", "signal", "label", "channel", "cancel", "level", "travel", "fuel")
+      for end in ("ed", "er", "ing")),
+)
+_UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ø": "oe", "å": "aa"})
 _DOTTED = re.compile(r"\b(?:[A-Z]\.)+[A-Z]\b\.?")
 _ABBREVIATION = re.compile(r"(?<![A-Za-z\d])[A-Z]{2}(?=s?(?![A-Za-z\d]))")
-_TERM = re.compile(r'"([^"]+)"|“([^”]+)”|「([^」]+)」|([^\s,;:/|()\[\]{}<>!?"“”，；：。！？、（）《》「」…]+)')
+# In a query, "et al." and the "JEL" in front of a code say nothing about the text of a paper
+_TERM = re.compile(
+    r'"([^"]+)"|“([^”]+)”|「([^」]+)」|\b(?i:et\.?\s+al\b\.?|jel(?:\s+codes?)?:?\s+(?=[a-z]\d))'
+    r'|([^\s,;:/|()\[\]{}<>!?"“”，；：。！？、（）《》「」…]+)'
+)
+_QUERY_INITIALS = re.compile(r"(?<![^\W_])(?:[^\W\d_]\.-?)+[^\W\d_](?![^\W_])\.?")
+# Borio和Drehmann, Borio等, 2014年
+_CHINESE_LINK = re.compile(r"(?<=[A-Za-z])(?:[和与及]|等人?)(?=[A-Za-z\d]|$)|(?<=\d{4})年$")
 _LINK = re.compile(r"\S*/(?:work|working-paper-)(\d{1,5})(?!\d)\S*", re.IGNORECASE)
 _NUMBER = re.compile(
-    r"(?:(?:bis[\s,]+)?(?:working[\s-]+papers?|wps?)[\s,.-]*(?:(?:no|number)[\s.]*|#\s*)?|(?:no|number)[\s.]*|#\s*|work)(\d{1,5})\.?",
+    r"(?:(?:bis[\s,]+)?(?:working[\s-]+papers?|wps?)[\s,.-]*(?:(?:no|nr|number)[\s.]*|#\s*)?|(?:no|nr|number)[\s.]*|#\s*|work)"
+    r"(\d{1,5})(?:\.(?:pdf|html?))?\.?",
     re.IGNORECASE,
 )
+_CITED = re.compile(r"\bbis\s+working\s+papers?[\s,]*(?:no|nr|number|#)[\s.]*(\d{1,5})(?!\d)", re.IGNORECASE)
 # Papers without a score have relevance 0, but that does not make them unimportant
 SCORED = "(detail_fetched = 1 OR relevance_why != '')"
 _JEL_CODE = re.compile(r"(?<![A-Za-z\d])[A-Za-z]\d{1,2}(?![A-Za-z\d])|^[A-Za-z]$")
@@ -49,9 +69,9 @@ def clean(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", _INVISIBLE.sub("", text)).split())
 
 
-def _join_initials(text: str) -> str:
-    """U.S. is read as US, and J.P. Morgan as JP Morgan."""
-    return _DOTTED.sub(lambda match: match.group().replace(".", ""), text)
+def _join_initials(text: str, dotted: re.Pattern[str] = _DOTTED) -> str:
+    """U.S. is read as US, and J.P. Morgan as JP Morgan. In a query, so are u.s. and J.-P."""
+    return dotted.sub(lambda match: re.sub("[.-]", "", match.group()).upper(), text)
 
 
 def fold(text: str) -> str:
@@ -61,6 +81,14 @@ def fold(text: str) -> str:
     # Regular expressions: going through every character took a second for a full library
     text = _LOOKALIKE.sub(lambda match: _LOOKALIKES[match.group()], _INVISIBLE.sub("", text).casefold())
     return _ACCENTS.sub("", unicodedata.normalize("NFKD", text))
+
+
+def _plain(text: str) -> str:
+    """Folded, and with one spelling for words that have two."""
+    text = fold(text)
+    for british, american in _SPELLINGS:
+        text = text.replace(british, american)
+    return text
 
 
 # ---------------------------------------------------------------- what a paper offers
@@ -91,15 +119,28 @@ def _shown(field: str) -> str:
     return field
 
 
-@lru_cache(maxsize=2000)            # one entry per paper; every query of a page reads the same texts
-def _searchable(fields: tuple[str | None, ...]) -> tuple[str, frozenset[str]]:
-    """The folded text of a paper, and the abbreviations of two letters in it.
+class Paper(NamedTuple):
+    text: str                           # everything that can be searched, folded
+    abbreviations: frozenset[str]       # those of two letters
+    authors: str
 
-    Short names of authors count as well, because names are often written in capitals: DONG HE.
+
+@lru_cache(maxsize=2000)            # one entry per paper; every query of a page reads the same texts
+def _searchable(fields: tuple[str | None, ...]) -> Paper:
+    """What a search looks at.
+
+    Short names of authors count as abbreviations, because names are often written in capitals: DONG HE.
     """
     text = _join_initials("\n".join(_shown(field) for field in fields if field))
-    names = re.findall("(?<![A-Za-z])[A-Z][a-z](?![A-Za-z])", " ".join(field or "" for field in fields[1:2]))
-    return fold(text), frozenset([*_ABBREVIATION.findall(text), *(name.upper() for name in names)])
+    authors = _shown("".join(field or "" for field in fields[1:2]))
+    names = re.findall("(?<![A-Za-z])[A-Z][a-z](?![A-Za-z])", authors)
+    folded = _plain(text)
+    # Other ways to write the same: "passthrough" for pass-through; Hoerdahl for Hördahl, and Dörr for Doerr
+    also = {word.replace("-", "") for word in re.findall(r"(?<![a-z\d])[a-z]+(?:-[a-z\d]+)+", folded)}
+    for name in re.findall(r"\w+", authors.lower()):
+        spelled_out = name.translate(_UMLAUTS)
+        also.add(_plain(spelled_out if spelled_out != name else re.sub("(?<=[aou])e", "", name)))
+    return Paper("\n".join([folded, *also]), frozenset([*_ABBREVIATION.findall(text), *(name.upper() for name in names)]), _plain(authors))
 
 
 # ---------------------------------------------------------------- what a query asks for
@@ -112,12 +153,15 @@ class Term(NamedTuple):
     literal: str                                # has to be in the text; quick to check
     pattern: re.Pattern[str] | None = None      # and has to stand there like this
     abbreviation: str = ""                      # found in capitals only: "US", not "us"
-    number: str = ""                            # also finds the paper with this number
+    number: str = ""                            # also finds the paper with this number, and those of this year
+    authors: re.Pattern[str] | None = None      # or the names of the authors look like this
 
-    def found(self, text: str, abbreviations: frozenset[str]) -> bool:
+    def found(self, paper: Paper) -> bool:
         if self.abbreviation:
-            return self.abbreviation in abbreviations
-        return self.literal in text and (self.pattern is None or self.pattern.search(text) is not None)
+            there = self.abbreviation in paper.abbreviations
+        else:
+            there = self.literal in paper.text and (self.pattern is None or self.pattern.search(paper.text) is not None)
+        return there or self.authors is not None and self.authors.search(paper.authors) is not None
 
 
 def _forms(word: str) -> tuple[str, str]:
@@ -186,7 +230,7 @@ def _term(text: str, *, exact: bool, capitals: bool) -> Term | None:
         return Term("", abbreviation=short.group())
     if not exact:
         parts = [re.sub("^([A-Z]{2,})s$", r"\1", part) for part in parts]       # SMEs, ETFs
-    words = [fold(part) for part in parts]
+    words = [_plain(part) for part in parts]
     while words[0] == "*":                  # any word before or after the others says nothing
         words.pop(0)
     while words[-1] == "*":
@@ -212,33 +256,65 @@ def _term(text: str, *, exact: bool, capitals: bool) -> Term | None:
     # Chinese is written without blanks, so a word can start and end anywhere
     start = _START if words[0][:1].isascii() else ""
     return Term(max(literals, key=len), re.compile(start + pattern + (_END if words[-1][-1:].isascii() else "")),
-                number=words[0] if len(words) == 1 and words[0].isdigit() else "")
+                number=words[0].lstrip("0") if len(words) == 1 and words[0].isdigit() else "")
+
+
+def _authors(word: str, beside: list[str]) -> re.Pattern[str] | None:
+    """Two ways to write authors that differ from their names in the text: HS Shin, and Borio-Drehmann."""
+    if re.fullmatch("[a-z]{2,3}", word):
+        if last_names := "|".join(name for name in beside if re.fullmatch("[a-z][a-z'-]+", name)):
+            first_names = r"[a-z']*[ .-]+".join(word)
+            return re.compile(f"{_START}{first_names}[^,]*[ -](?:{last_names}){_END}")
+    elif re.fullmatch("[a-z']{2,}(?:-[a-z']{2,})+", word):
+        return re.compile("^" + "".join(f"(?=.*{_START}{name}{_END})" for name in word.split("-")))
+    return None
+
+
+def _words(query: str) -> Iterator[tuple[str, bool]]:
+    """The words of a query that say something, and whether they were in quotes."""
+    for match in _TERM.finditer(query):
+        if match.lastindex == 4:
+            for word in _CHINESE_LINK.split(match[4]):
+                word = re.sub(r"['’]s$", "", re.sub(r"^((?:19|20)\d\d)[a-d]$", r"\1", word))      # China's; Borio (2014a)
+                if word and word.lower() != "and":
+                    yield word, False
+        elif match.lastindex:
+            yield match[match.lastindex], True
 
 
 @lru_cache(maxsize=256)
 def terms(query: str) -> tuple[Term, ...]:
     """The words and quoted phrases of a query. A paper has to contain all of them."""
-    query = _join_initials(clean(query))
+    # Copied from a PDF: "evid- ence" at the end of a line. But not "short- and long-term"
+    query = re.sub(r"(?<=[^\W\d_])- (?!(?:and|or|to)\b)(?=[^\W\d_])", "", clean(query))
+    query = _join_initials(query, _QUERY_INITIALS)
     # Capitals mean something unless everything is written in them
     capitals = not (query.isupper() and re.search("[A-Z]{5}", query))
+    words = list(_words(query))
+    if len(words) > 3 and not words[-1][1]:
+        words[-1] = re.sub(r"(?<=[A-Za-z]{4})\d$", "", words[-1][0]), False        # a title with the number of its footnote
+    plain = ["", *("" if quoted else _plain(word) for word, quoted in words), ""]
     found = []
-    for match in _TERM.finditer(query):
-        word = match.group(4)
-        text = word if word is not None else match.group(match.lastindex or 0)
-        if word is not None:
-            text = re.sub(r"['’]s$", "", text)
-        if term := _term(text, exact=word is None, capitals=capitals):
-            found.append(term)
+    for position, (word, quoted) in enumerate(words, start=1):
+        if term := _term(word, exact=quoted, capitals=capitals):
+            found.append(term._replace(authors=_authors(plain[position], [plain[position - 1], plain[position + 1]])))
     # Only signs, such as "%": look for them as they are instead of listing everything
-    return tuple(dict.fromkeys(found)) or ((Term(fold(query)),) if query else ())
+    return tuple(dict.fromkeys(found)) or ((Term(_plain(query)),) if query else ())
 
 
-def _matches(query: str, series: str, *fields: str | None) -> bool:
-    wanted = clean(query)
-    if number := _NUMBER.fullmatch(wanted) or _LINK.fullmatch(wanted):      # "No 1404", "WP1404", a link to BIS
-        return series == number.group(1).lstrip("0")
-    text, abbreviations = _searchable(fields)
-    return all(term.found(text, abbreviations) or term.number == series for term in terms(query))
+@lru_cache(maxsize=256)
+def _numbers(query: str) -> frozenset[str]:
+    """The papers that a query names: "No 1404", "WP1404", a link to BIS, or a citation with the number in it."""
+    query = clean(query)
+    named = _NUMBER.fullmatch(query) or _LINK.fullmatch(query)
+    return frozenset(number.lstrip("0") for number in ([named[1]] if named else _CITED.findall(query)))
+
+
+def _matches(query: str, series: str, date: str | None, *fields: str | None) -> bool:
+    if numbers := _numbers(query):
+        return series in numbers
+    paper = _searchable(fields)
+    return all(term.found(paper) or term.number and term.number in (series, (date or "")[:4]) for term in terms(query))
 
 
 def register(conn: sqlite3.Connection) -> None:
@@ -284,8 +360,11 @@ class Filters:
 
         if clean(self.q):
             notes = ", ".join(f"(SELECT s.{name} FROM summaries s WHERE s.series = papers.series)" for name in _NOTE_FIELDS)
-            sql.append(f"matches(?, papers.series, {', '.join(f'papers.{name}' for name in _FIELDS)}, {notes})")
-            args.append(self.q)
+            sql.append(f"(matches(?, papers.series, papers.pub_date, {', '.join(f'papers.{name}' for name in _FIELDS)}, {notes})"
+                       " OR abstract_url LIKE ? ESCAPE '\\')")
+            # A few pages of BIS have no number in their address
+            page = urlsplit(clean(self.q)).path.rstrip("/").removesuffix(".pdf") if "bis.org/" in self.q else ""
+            args += [self.q, f"%{_like(page)}" if page else None]
 
         if jel := clean(self.jel):
             # Codes win over the label next to them: "G21 - Banks; Mortgages" means G21
