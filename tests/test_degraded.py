@@ -277,16 +277,19 @@ def test_papers_stored_by_an_older_version_are_completed_once(older, monkeypatch
 
 
 def test_completing_an_older_record_never_loses_text(older, monkeypatch) -> None:
-    before = {series: _stored(older, series) for series in ("1381", "1380", "1300")}
-    client, _ = _check(older, monkeypatch, w1381=PaperDetail(abstract="A shorter page.", topics=["Debt"]),
-                       w1380=PaperDetail(jel_codes=["Z1"]), w1300=PaperDetail(moved_to="1242"))
+    older.execute("""UPDATE papers SET jel_codes = '["F34 - International Lending"]' WHERE series = '0411'""")
+    before = {series: _stored(older, series) for series in ("1381", "1380", "1300", "0411")}
+    empty = PaperDetail(jel_codes=["Z1"], topics=["Debt"])          # 有页面，没有正文
+    _check(older, monkeypatch, w1381=PaperDetail(abstract="A shorter page.", topics=["Debt"]),
+           w1380=empty, w0411=empty, w1300=PaperDetail(moved_to="1242"))
     after = {series: _stored(older, series) for series in before}
-    assert {name: after["1381"][name] for name in WHOLE} == WHOLE and after["1381"]["topics"] == ["Debt"]
-    for series in ("1380", "1300"):
-        assert (after[series]["abstract"], after[series]["jel_codes"]) == (before[series]["abstract"], before[series]["jel_codes"])
-        assert after[series]["detail_fetched"] == 1
+    assert {name: after["1381"][name] for name in WHOLE} == WHOLE
+    assert [after[series]["topics"] for series in after] == [["Debt"], ["Debt"], [], ["Debt"]]
+    assert (after["1380"]["jel_codes"], after["0411"]["jel_codes"]) == (["Z1"], ["F34 - International Lending"])
+    for series in ("1380", "1300", "0411"):
+        assert (after[series]["abstract"], after[series]["detail_fetched"]) == (before[series]["abstract"], 1)
     client, _ = _check(older, monkeypatch)
-    assert client.fetched == ["/publ/work1380"], "1380 这次没读到，还要再试；1300 的地址已经是别的论文，不再试"
+    assert client.fetched == ["/publ/work1380", "/publ/work0411"], "这次没读到的还要再试；1300 的地址已经是别的论文，不再试"
 
 
 def test_completing_is_spread_over_several_checks(older, monkeypatch) -> None:

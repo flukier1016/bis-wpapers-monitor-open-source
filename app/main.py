@@ -6,6 +6,7 @@ import logging
 import math
 import re
 import secrets
+import tempfile
 import unicodedata
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -315,10 +316,9 @@ def _verify_data_dir() -> None:
               "To use a temporary directory on purpose, set STRICT_DATA_DIR=false.").format(path=path)
         )
     path.mkdir(parents=True, exist_ok=True)
-    probe = path / ".write-probe"
     try:
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink()
+        with tempfile.TemporaryFile(dir=path) as probe:     # 名字不重复：同时启动的两个进程不会删掉对方的
+            probe.write(b"ok")
     except OSError as exc:
         raise RuntimeError(_("DATA_DIR={path} is not writable: {error}").format(path=path, error=exc)) from exc
     log.info(_("Data directory ready: %s"), path.resolve())

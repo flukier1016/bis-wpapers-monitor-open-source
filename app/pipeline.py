@@ -82,13 +82,16 @@ def fetch_and_store_detail(
     row = db.get_paper(conn, path)
     detail = client.fetch_detail(path, row["abstract_url"] if row else "")
     if not detail.has_summary:
+        found = detail
         if row is not None and db.is_outdated(row):
-            if detail.moved_to:         # BIS 把它的地址跳到了别的论文，再抓也没有
+            if detail.moved_to:                             # BIS 把它的地址跳到了别的论文，再抓也没有
                 db.mark_current(conn, path)
+            if row["jel_codes"] not in ("", "[]"):          # 库里的带释义，不换
+                found = replace(detail, jel_codes=[])
         else:
-            # 页面可能先挂出来、正文还没上；JEL 和 PDF 链接能拿到就先存下
-            db.update_partial(conn, path, detail)
             log.warning(_("No abstract text for %s yet; it will be retried"), path)
+        # 页面可能先挂出来、正文还没上；JEL 和 PDF 链接能拿到就先存下
+        db.update_partial(conn, path, found)
         conn.commit()
         return detail
     _store(conn, row, detail, path)

@@ -151,6 +151,15 @@ def test_the_log_says_whether_mail_will_be_sent(tmp_path, monkeypatch, caplog, m
     assert [r.levelname for r in caplog.records if text in r.getMessage()] == [level]
 
 
+def test_a_data_folder_that_cannot_be_written_stops_the_start(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    main._verify_data_dir()
+    assert list(tmp_path.iterdir()) == []
+    monkeypatch.setattr(main.tempfile, "TemporaryFile", lambda dir: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    with pytest.raises(RuntimeError, match="not writable"):
+        main._verify_data_dir()
+
+
 def test_two_processes_may_upgrade_the_same_database(tmp_path) -> None:
     """另一个进程在「看有哪些列」和「补列」之间抢先补上了：以前会报 duplicate column name，启动失败。"""
     class Slower(sqlite3.Connection):
