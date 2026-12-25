@@ -33,12 +33,43 @@ def test_send_status_never_contains_addresses(monkeypatch, caplog) -> None:
     assert "alice@" not in caplog.text and "bob@" not in caplog.text
 
 
+def test_a_refused_recipient_is_not_counted_as_reached(monkeypatch, caplog) -> None:
+    """服务器只拒收其中几位时，smtplib 不抛异常，只在返回值里说。"""
+    class Server:
+        def send_message(self, msg): return {"bob@example.org": (550, b"no such user bob@example.org")}
+        def quit(self): ...
+
+    monkeypatch.setattr(config, "MAIL_TO", ["alice@example.org", "bob@example.org"])
+    monkeypatch.setattr(mailer, "_connect_with_fallback", lambda: (Server(), False))
+    ok, status = mailer._send(mailer._build("s", "t", "<p>t</p>"))
+    assert (ok, status) == (True, "sent to 1 recipient (1 refused)"), "别人已经收到了，不能整封重发"
+    assert mailer.public_status(status) == status
+    assert "b***b@example.org" in caplog.text and "550" in caplog.text and "bob@" not in caplog.text
+
+
+@pytest.mark.parametrize("raw, sender", [
+    ("m@example.org", ("BIS Working Papers Monitor", "m@example.org")), ("BIS Digest <m@example.org>", ("BIS Digest", "m@example.org")),
+    ("<m@example.org>", ("BIS Working Papers Monitor", "m@example.org")), ('"BIS, weekly" <m@example.org>', ("BIS, weekly", "m@example.org")),
+    ("BIS, weekly <m@example.org>", ("BIS, weekly", "m@example.org")), ("BIS 工作论文监控", ("BIS 工作论文监控", "login@example.org")),
+    ("BIS Digest", ("BIS Digest", "login@example.org")),
+])
+def test_the_sender_may_be_an_address_a_name_or_both(monkeypatch, raw, sender) -> None:
+    from email.utils import parseaddr
+
+    monkeypatch.setattr(config, "SITE_TITLE", "BIS Working Papers Monitor")
+    monkeypatch.setattr(config, "MAIL_FROM", raw)
+    monkeypatch.setattr(config, "SMTP_USER", "login@example.org")
+    msg = mailer.build_digest([])
+    assert parseaddr(str(msg["From"])) == sender and msg["From"].addresses[0].addr_spec == sender[1]
+
+
 @pytest.mark.parametrize("error", [
     UnicodeEncodeError("ascii", "ab\u00a0cd", 2, 3, "ordinal not in range(128)"),
     TimeoutError("timed out"), ValueError("bad header"),
     mailer.smtplib.SMTPAuthenticationError(535, b"5.7.8 smtp.example.org"),
 ])
-def test_any_error_while_sending_counts_as_not_sent(tmp_path, monkeypatch, error) -> None:
+@pytest.mark.parametrize("step", ["_connect_with_fallback", "build_digest"])
+def test_any_error_while_sending_counts_as_not_sent(tmp_path, monkeypatch, error, step) -> None:
     """漏掉一种异常，投递就停在 sending；下次启动按「可能已送达」处理，论文再也不会发。"""
     from app import pipeline
     from test_pipeline import FakeClient, make_stub, use_client
@@ -49,10 +80,10 @@ def test_any_error_while_sending_counts_as_not_sent(tmp_path, monkeypatch, error
     monkeypatch.setattr(config, "EMAIL_ENABLED", True)
     monkeypatch.setattr(config, "MAIL_TO", ["alice@example.org"])
 
-    def fail():
+    def fail(*args):
         raise error
 
-    monkeypatch.setattr(mailer, "_connect_with_fallback", fail)
+    monkeypatch.setattr(mailer, step, fail)
     with db.session(tmp_path / "t.db") as store:
         use_client(monkeypatch, FakeClient([make_stub("1369")]))
         pipeline.run_check(store, trigger="baseline")
@@ -88,6 +119,12 @@ def test_checking_the_login_explains_what_is_wrong(client, monkeypatch, error, s
     answer = client.post("/admin/check-smtp", headers=ADMIN)
     assert answer.status_code == 200 and answer.json()["ok"] is (error is None)
     assert answer.json()["result"].startswith(says)
+    monkeypatch.setattr(config, "MAIL_TO", ["alice@example.org bob@example.org"])
+    assert "MAIL_TO" in client.post("/admin/check-smtp", headers=ADMIN).json()["result"], "用空格隔开的几个地址"
+    monkeypatch.setattr(config, "MAIL_FROM", "监控@example.org")
+    for path in ("/admin/check-smtp", "/admin/test-email"):
+        answer = client.post(path, headers=ADMIN)
+        assert answer.status_code == 200 and not answer.json()["ok"] and "UnicodeEncodeError" in answer.json()["result"]
 
 
 def test_mail_falls_back_to_ipv4_only_without_a_route(monkeypatch) -> None:

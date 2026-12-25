@@ -416,6 +416,10 @@ CATALOG: dict[str, str] = {
     "not sent ({names} is not set; papers remain unreported)": "未发信（没有设置 {names}，论文保持未报告）",
     "sent to {count} recipient": "sent（{count} 位收件人）",
     "sent to {count} recipients": "sent（{count} 位收件人）",
+    " ({count} refused)": "，另有 {count} 位被拒收",
+    "The mail server refused some recipients: %s": "邮件服务器拒收了几位收件人：%s",
+    "MAIL_TO takes one address after another, separated by commas. This is not one address: {entry}": "MAIL_TO 里的地址要用逗号隔开，这一段不是一个地址：{entry}",
+    "The email cannot be put together, check MAIL_FROM and MAIL_TO: {error}": "邮件生成不了，检查一下 MAIL_FROM 和 MAIL_TO：{error}",
     "The baseline listing has only {count} papers (minimum {minimum}). BIS probably returned a partial listing, so nothing was stored.":
         "基线播种时列表只有 {count} 篇（阈值 {minimum}），判定为 BIS 返回残缺响应，已中止以免播种出错误的基线",
     "The listing has only {count} papers, far fewer than the {previous} seen before (minimum {ratio}). BIS probably returned a partial listing, so nothing was stored.":

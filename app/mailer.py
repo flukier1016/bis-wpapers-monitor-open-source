@@ -16,8 +16,8 @@ import smtplib
 import socket
 import ssl
 from email.message import EmailMessage
-from email.utils import formataddr, formatdate, parseaddr
-from typing import Any, Sequence
+from email.utils import formataddr, formatdate
+from typing import Any, Callable, Sequence
 
 from . import config, render
 from .i18n import _, _n
@@ -110,16 +110,45 @@ def _connect_with_fallback() -> tuple[smtplib.SMTP, bool]:
         return _connect(force_ipv4=True), True
 
 
+def _sender() -> tuple[str, str]:
+    """MAIL_FROM -> (名字, 地址)。可以只写地址，写成「BIS Digest <monitor@example.org>」，也可以只写名字。
+
+    标准库的 parseaddr 会把只写了名字的「BIS简报」当成地址，名字里有逗号时又什么都认不出来。
+    """
+    if match := re.fullmatch(r"(.*)<([^<>]*)>", config.MAIL_FROM):
+        name, address = match[1].strip(' "'), match[2].strip()
+    elif "@" in config.MAIL_FROM:
+        name, address = "", config.MAIL_FROM
+    else:
+        name, address = config.MAIL_FROM, ""
+    return name or config.SITE_TITLE, address or config.SMTP_USER
+
+
 def _build(subject: str, text_body: str, html_body: str) -> EmailMessage:
     msg = EmailMessage()
     msg["Subject"] = f"{config.MAIL_SUBJECT_PREFIX} {subject}".strip()
-    name, address = parseaddr(config.MAIL_FROM)          # 也可以写成「BIS Digest <monitor@example.org>」
-    msg["From"] = formataddr((name or config.SITE_TITLE, address or config.MAIL_FROM))
+    msg["From"] = formataddr(_sender())
     msg["To"] = ", ".join(config.MAIL_TO)
     msg["Date"] = formatdate(localtime=True)
     msg.set_content(text_body)
     msg.add_alternative(html_body, subtype="html")
     return msg
+
+
+def _failed(exc: Exception) -> tuple[bool, str]:
+    """状态会存进 runs 表、显示在公开页面上，所以只写错误类别；完整的回应只进日志，也不带堆栈。"""
+    code = getattr(exc, "smtp_code", None)
+    log.error(_("Could not send the email: %s"), mask_addresses(f"{type(exc).__name__}: {exc}"))
+    return False, f"failed: {type(exc).__name__}" + (f" {code}" if isinstance(code, int) else "")
+
+
+def _build_and_send(build: Callable[[], EmailMessage]) -> tuple[bool, str]:
+    """邮件在生成这一步就会出错（发件人写错、标题前缀里有换行），后果和发不出去一样，见 _send。"""
+    try:
+        msg = build()
+    except Exception as exc:
+        return _failed(exc)
+    return _send(msg)
 
 
 def _send(msg: EmailMessage) -> tuple[bool, str]:
@@ -133,19 +162,20 @@ def _send(msg: EmailMessage) -> tuple[bool, str]:
     try:
         server, _used_ipv4 = _connect_with_fallback()
         try:
-            server.send_message(msg)
+            refused = server.send_message(msg) or {}        # 全部被拒才会抛异常
         finally:
             try:
                 server.quit()
             except Exception:
                 pass
     except Exception as exc:
-        # 状态会存进 runs 表、显示在公开页面上，所以只写错误类别；完整的回应只进日志，也不带堆栈
-        code = getattr(exc, "smtp_code", None)
-        log.error(_("Could not send the email: %s"), mask_addresses(f"{type(exc).__name__}: {exc}"))
-        return False, f"failed: {type(exc).__name__}" + (f" {code}" if isinstance(code, int) else "")
+        return _failed(exc)
 
-    status = _sent(len(config.MAIL_TO))
+    status = _sent(len(config.MAIL_TO) - len(refused))
+    if refused:
+        # 其他人已经收到，不能为这几位整封重发，所以仍算送达
+        status += _n(" ({count} refused)", " ({count} refused)", len(refused))
+        log.error(_("The mail server refused some recipients: %s"), mask_addresses(str(refused)))
     log.info(_("Email %s"), status)
     return True, status
 
@@ -161,13 +191,13 @@ def build_digest(papers: Sequence[dict[str, Any]], *, checked: str = "") -> Emai
 def send_digest(papers: Sequence[dict[str, Any]]) -> tuple[bool, str]:
     if not config.EMAIL_ENABLED:
         return False, _("skipped (SMTP not configured)")
-    return _send(build_digest(papers))
+    return _build_and_send(lambda: build_digest(papers))
 
 
 def send_empty_notice() -> tuple[bool, str]:
     if not config.EMAIL_ENABLED:
         return False, _("skipped (SMTP not configured)")
-    return _send(build_digest([]))
+    return _build_and_send(lambda: build_digest([]))
 
 
 def probe_egress() -> dict[str, str]:
@@ -222,6 +252,13 @@ def check_login() -> tuple[bool, str]:
     """
     if missing := _not_set():
         return False, missing
+    try:
+        build_digest([])
+    except Exception as exc:
+        return False, _("The email cannot be put together, check MAIL_FROM and MAIL_TO: {error}").format(
+            error=f"{type(exc).__name__}: {exc}")
+    if odd := next((entry for entry in config.MAIL_TO if entry.count("@") != 1), ""):
+        return False, _("MAIL_TO takes one address after another, separated by commas. This is not one address: {entry}").format(entry=odd)
 
     used_ipv4 = False
     try:
@@ -254,4 +291,4 @@ def send_test() -> tuple[bool, str]:
         return False, missing
     first = _("This is a test email from bis-wpapers-monitor.")
     second = _("Sent at {time}").format(time=render.stamp())
-    return _send(_build(_("Test email"), f"{first}\n{second}\n", f"<p>{first}</p><p>{second}</p>"))
+    return _build_and_send(lambda: _build(_("Test email"), f"{first}\n{second}\n", f"<p>{first}</p><p>{second}</p>"))
