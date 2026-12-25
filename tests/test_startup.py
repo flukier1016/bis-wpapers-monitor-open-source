@@ -8,10 +8,11 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
-from app import config, db, main, scheduler
+from app import config, db, main, pipeline, scheduler
 from app.bis import PaperStub
 
 
@@ -20,7 +21,7 @@ def calls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
     recorded: list[str] = []
-    monkeypatch.setattr(scheduler, "run_locked", lambda trigger, **_: recorded.append(trigger))
+    monkeypatch.setattr(scheduler, "run_locked", lambda trigger, **_: recorded.append(trigger) or pipeline.RunResult())
     with db.session() as conn:
         db.init(conn)
     return recorded
@@ -54,6 +55,105 @@ def test_in_process_mode_still_catches_up(calls, monkeypatch) -> None:
     _seed_with_last_run(days_ago=7)
     main._startup_check()
     assert calls == ["startup-catchup"]
+
+
+@pytest.mark.parametrize("runs, waiting, mail, expected", [
+    # 定时点在两小时前。runs 是（几分钟前开始的检查，它的结果）
+    ([(60, "ok")], False, True, []), ([(60, "ok")], True, False, []),
+    ([(60, "ok")], True, True, ["startup-catchup"]),                    # 查过了，简报没发出去（或者只是干跑）
+    ([(180, "ok")], False, True, ["startup-catchup"]),                  # 那个时刻服务没开着
+    ([(180, "ok"), (100, "error")], False, True, ["startup-catchup"]),
+    ([(180, "ok"), (100, "interrupted")], False, True, ["startup-catchup"]),
+    ([(180, "ok"), (20, "error")], False, True, 40), ([(180, "ok"), (20, "interrupted")], False, True, 40),
+    ([(20, "error"), (10, "ok")], False, True, []),
+])
+def test_a_weekly_check_that_did_not_succeed_is_made_up_for(calls, monkeypatch, runs, waiting, mail, expected) -> None:
+    """重启前只看「24 小时内查过没有」：失败的、被打断的、没发出去的也算查过，那一期就晚了整整一周。"""
+    now = datetime.now(timezone.utc)
+    due = now - timedelta(hours=2)
+    for name, value in (("TIMEZONE", "UTC"), ("CRON_DAY_OF_WEEK", due.strftime("%a").lower()), ("CRON_HOUR", due.hour),
+                        ("CRON_MINUTE", due.minute), ("EXTERNAL_MAILER", False), ("EMAIL_ENABLED", mail)):
+        monkeypatch.setattr(config, name, value)
+    with db.session() as conn:
+        db.insert_stub(conn, PaperStub("/publ/work1370", "1370", "Paper"), baseline=not waiting)
+        for ago, status in runs:
+            at = (now - timedelta(minutes=ago)).isoformat(timespec="seconds")
+            conn.execute("INSERT INTO runs (trigger, started_at, finished_at, status) VALUES ('test', ?, ?, ?)", (at, at, status))
+    running = scheduler.start()
+    try:
+        main._startup_check()
+        job = running.get_job("retry-bis-check")
+        if isinstance(expected, int):
+            assert calls == [] and round((job.next_run_time - now).total_seconds() / 60) == expected, "刚失败过的不马上再抓一遍"
+            assert job.args == (0, "startup-catchup")
+        else:
+            assert calls == expected and job is None
+    finally:
+        scheduler.shutdown()
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_a_failed_first_check_is_tried_again(calls, monkeypatch, external) -> None:
+    """第一次部署时 BIS 正好打不开：基线拖到下周一才建，这中间发布的论文就都算旧的，再也不会报告。"""
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", external)
+    monkeypatch.setattr(scheduler, "run_locked", lambda trigger: calls.append(trigger) or pipeline.RunResult(status="error"))
+    running = scheduler.start()
+    try:
+        main._startup_check()
+        retry = running.get_job("retry-bis-check")
+        assert calls == ["startup-baseline"] and retry.args == (1, "startup-baseline")
+        with db.session() as conn:
+            db.insert_stub(conn, PaperStub("/publ/work1369", "1369", "Paper"), baseline=True)
+        retry.func(*retry.args)
+        assert calls[1:] == ([] if external else ["retry"]), "外部代发的请求先建好了基线，就不要再去占着锁"
+    finally:
+        scheduler.shutdown()
+
+
+def _fires(zone: str, day: str, hour: int, minute: int, now: datetime) -> list[datetime]:
+    """照 APScheduler 的做法取某一刻该跑几次：Job._get_run_times 里的循环，多数五次就停。"""
+    trigger = scheduler._Weekly(day_of_week=day, hour=hour, minute=minute, timezone=zone)
+    now = now.astimezone(ZoneInfo(zone))
+    found: list[datetime] = []
+    when = trigger.get_next_fire_time(None, now - timedelta(hours=5))
+    while when and when <= now and len(found) < 5:
+        found.append(when)
+        when = trigger.get_next_fire_time(when, now)
+    assert when > now or len(found) == 5
+    return found
+
+
+@pytest.mark.parametrize("zone, day, hour, minute, at", [
+    ("Europe/Berlin", "sun", 2, 0, "2026-10-25T00:00"), ("Europe/Berlin", "sun", 2, 30, "2026-10-25T00:30"),
+    ("Europe/London", "*", 1, 0, "2026-10-25T00:00"), ("America/New_York", "sun", 1, 0, "2026-11-01T05:00"),
+    ("Europe/Berlin", "sun", 3, 0, "2026-10-25T02:00"), ("Asia/Shanghai", "mon", 9, 0, "2026-10-26T01:00"),
+])
+def test_the_hour_that_comes_twice_does_not_stop_the_site(zone, day, hour, minute, at) -> None:
+    """秋天拨回时钟的那晚，APScheduler 会陷入死循环，整个网站都不再响应，直到那一小时过去、再重启。"""
+    first = datetime.fromisoformat(at).replace(tzinfo=timezone.utc)
+    for late in (timedelta(0), timedelta(milliseconds=50)):
+        assert _fires(zone, day, hour, minute, first + late) == [first]
+        assert _fires(zone, day, hour, minute, first + timedelta(hours=1) + late) == [first], "同一个钟点第二次到来时不再查一遍"
+
+
+def test_the_weekly_time_follows_the_local_clock() -> None:
+    trigger = scheduler._Weekly(day_of_week="mon", hour=9, minute=0, timezone="Europe/Berlin")
+    when, seen = datetime(2026, 3, 16, tzinfo=timezone.utc), []
+    for _week in range(4):
+        when = trigger.get_next_fire_time(None, when + timedelta(seconds=1))
+        seen.append(when.isoformat())
+    assert seen == ["2026-03-16T08:00:00+00:00", "2026-03-23T08:00:00+00:00", "2026-03-30T07:00:00+00:00", "2026-04-06T07:00:00+00:00"]
+
+
+def test_a_check_missed_while_the_computer_slept_still_runs(monkeypatch) -> None:
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", False)
+    running = scheduler.start()
+    try:
+        weekly = running.get_job("weekly-bis-check")
+        assert weekly.misfire_grace_time is None and weekly.coalesce, "睡过了头也要跑，但只跑一次"
+        assert scheduler.last_due(datetime.now(timezone.utc)) == weekly.next_run_time - timedelta(days=7)
+    finally:
+        scheduler.shutdown()
 
 
 def test_every_check_logs_its_result(tmp_path, monkeypatch, caplog, lang) -> None:
@@ -98,9 +198,9 @@ def test_a_failed_weekly_check_is_tried_again_the_same_day(monkeypatch, caplog) 
         scheduler._job()
         assert waiting() is None and scheduler.next_run_time() == weekly, "成功了、或者没有新论文，都不用再试"
         scheduler._job()
-        assert waiting() == (1.0, [1]) and scheduler.next_run_time() != weekly, "首页的下次检查要显示重试的时间"
+        assert waiting() == (1.0, [1, "schedule"]) and scheduler.next_run_time() != weekly, "首页的下次检查要显示重试的时间"
         scheduler._job(1)
-        assert waiting() == (3.0, [2])
+        assert waiting() == (3.0, [2, "schedule"])
         running.remove_job("retry-bis-check")
         results[:] = [failed]
         scheduler._job(3)
@@ -126,7 +226,7 @@ def test_a_check_that_crashes_is_tried_again_too(monkeypatch, caplog) -> None:
     running = scheduler.start()
     try:
         scheduler._job()
-        assert running.get_job("retry-bis-check").args == (1,)
+        assert running.get_job("retry-bis-check").args == (1, "schedule")
         assert "database is locked" in caplog.text
     finally:
         scheduler.shutdown()

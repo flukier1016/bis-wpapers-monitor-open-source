@@ -51,6 +51,7 @@ class RunResult:
     new_paths: list[str] = field(default_factory=list)
     email_status: str = ""
     delivered: bool = False
+    notice_failed: bool = False         # 「没有新论文」的通知没发出去
     export_path: str = ""
     error: str = ""
     left_out: list[str] = field(default_factory=list)       # 列表上读不出来、这次没收的条目
@@ -372,7 +373,8 @@ def _check(
 
         if not rows:
             if send_email and config.EMAIL_ENABLED and config.MAIL_ON_EMPTY:
-                _sent, result.email_status = mailer.send_empty_notice()
+                sent, result.email_status = mailer.send_empty_notice()
+                result.notice_failed = not sent
             else:
                 result.email_status = _("skipped (no new papers)")
             db.finish_run(
