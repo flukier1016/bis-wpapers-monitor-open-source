@@ -470,6 +470,7 @@ CATALOG: dict[str, str] = {
     "Waiting up to %.0f s for the running check to finish": "等待在途的检查完成（最多 %.0f 秒）…",
     "The running check did not finish in time; the next start will reconcile it": "在途检查未能在超时内结束，启动时将由对账逻辑处理",
     "%s=%s is not a valid value; using %s": "%s=%s 不是有效的取值，改用 %s",
+    "no address": "空的网址",
     "Added columns to table %s: %s": "为表 %s 补充字段：%s",
     "Decoded HTML entities in %d records": "已解码 %d 条记录里的 HTML 实体",
     "Could not load the Chinese note %s: %s": "载入中文总结失败 %s：%s",

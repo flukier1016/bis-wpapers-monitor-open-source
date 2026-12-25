@@ -101,6 +101,15 @@ class TestMailTo:
         cfg = _reload(monkeypatch, MAIL_TO="")
         assert cfg.MAIL_TO == []
 
+    @pytest.mark.parametrize("raw, expected", [
+        ("a@x.com b@y.com", ["a@x.com", "b@y.com"]), ("a@x.com\nb@y.com,", ["a@x.com", "b@y.com"]),
+        ("a@x.com，b@y.com；c@z.com、d@w.com", ["a@x.com", "b@y.com", "c@z.com", "d@w.com"]),
+        ('"Doe, Jane" <jane@x.com>, 李四 <li@y.com> z@z.com', ['"Doe, Jane" <jane@x.com>', "李四 <li@y.com>", "z@z.com"]),
+    ])
+    def test_other_ways_to_write_a_list(self, monkeypatch, raw, expected) -> None:
+        """用空格隔开时，整串曾被当成一个地址：只有第一个人收得到，页面上还写着已发出。"""
+        assert _reload(monkeypatch, MAIL_TO=raw).MAIL_TO == expected
+
 
 class TestNormalisationFlag:
     """归一化标志供启动日志使用。
@@ -175,13 +184,25 @@ def test_a_relay_gets_a_shorter_time_budget(monkeypatch) -> None:
 def test_a_site_address_without_a_scheme_is_completed(monkeypatch) -> None:
     """只写域名时，邮件里的链接会变成 <a href='papers.example.org'>，点不开。"""
     for raw, expected in (("papers.example.org/", "https://papers.example.org"), ("http://10.0.0.5:8099", "http://10.0.0.5:8099"),
-                          ("HTTPS://papers.example.org", "HTTPS://papers.example.org"), ("", "")):
+                          ("HTTPS://papers.example.org", "HTTPS://papers.example.org"), ("", ""), ("[::1]:8099/papers", "https://[::1]:8099/papers")):
         assert _reload(monkeypatch, PUBLIC_URL=raw).PUBLIC_URL == expected
+
+
+@pytest.mark.parametrize("raw", ["ftp://papers.example.org", "my papers.org", "papers.example.org?a=1", "papers.example.org:80a"])
+def test_a_site_address_that_cannot_work_is_not_put_into_links(monkeypatch, caplog, raw) -> None:
+    assert _reload(monkeypatch, PUBLIC_URL=raw).PUBLIC_URL == ""
+    assert f"PUBLIC_URL={raw} is not a valid value" in caplog.text
+
+
+@pytest.mark.parametrize("raw, value", [("1", True), ("true", True), ("YES", True), ("on", True), ("0", False), ("False", False), ("no", False), ("off", False)])
+def test_ways_to_write_yes_and_no(monkeypatch, caplog, raw, value) -> None:
+    cfg = _reload(monkeypatch, RUN_ON_STARTUP=raw, MAIL_ON_EMPTY=raw)
+    assert (cfg.RUN_ON_STARTUP, cfg.MAIL_ON_EMPTY) == (value, value) and caplog.text == ""
 
 
 @pytest.mark.parametrize("raw, day", [
     ("Monday", "mon"), ("wednesday", "wed"), ("Thursday,saturday", "thu,sat"), ("mon-fri", "mon-fri"), ("tue", "tue"), ("*", "*"),
-    ("1", "tue"), ("0-4", "mon-fri"), ("", "mon"),
+    ("1", "tue"), ("0-4", "mon-fri"), ("", "mon"), ("mon thu", "mon,thu"), ("Mon; Thu;", "mon,thu"), ("Monday - Friday", "mon-fri"),
 ])
 def test_the_day_of_the_week_may_be_written_in_several_ways(monkeypatch, raw, day) -> None:
     """数字按 APScheduler 的算法，0 是周一；换成名字之后，日志和 /runs 上看得出是哪天。"""
@@ -192,7 +213,8 @@ def test_the_day_of_the_week_may_be_written_in_several_ways(monkeypatch, raw, da
     ("CRON_DAY_OF_WEEK", "someday", "mon"), ("CRON_DAY_OF_WEEK", "fri-mon", "mon"), ("CRON_HOUR", "25", 9), ("CRON_HOUR", "9am", 9),
     ("CRON_MINUTE", "60", 0), ("TIMEZONE", "Peking", "Asia/Shanghai"), ("MIN_LIST_RATIO", "90", 0.9), ("MIN_LIST_RATIO", "nan", 0.9),
     ("FETCH_DELAY_MS", "-1", 400), ("HTTP_TIMEOUT", "0", 30), ("SMTP_PORT", "ssl", 587), ("SMTP_PORT", "0", 587),
-    ("SMTP_PORT", "70000", 587), ("USER_AGENT", "BIS监控/1.0", site_defaults.USER_AGENT), ("USER_AGENT", "a\nb", site_defaults.USER_AGENT),
+    ("CRON_DAY_OF_WEEK", "tue/thu", "mon"), ("CRON_DAY_OF_WEEK", "tue..fri", "mon"), ("CRON_DAY_OF_WEEK", "tuesday and friday", "mon"),
+    ("EXTERNAL_MAILER", "ture", False), ("RUN_ON_STARTUP", '"false"', True), ("SMTP_PORT", "70000", 587), ("USER_AGENT", "BIS监控/1.0", site_defaults.USER_AGENT), ("USER_AGENT", "a\nb", site_defaults.USER_AGENT),
 ])
 def test_a_wrong_value_is_reported_and_replaced(monkeypatch, caplog, name, raw, default) -> None:
     """以前有的让服务起不来，有的悄悄换成默认值。"""
@@ -200,7 +222,8 @@ def test_a_wrong_value_is_reported_and_replaced(monkeypatch, caplog, name, raw, 
 
     cfg = _reload(monkeypatch, **{name: raw})
     assert getattr(cfg, name) == default
-    assert f"{name}={raw} is not a valid value; using {default}" in caplog.text
+    shown = str(default).lower() if isinstance(default, bool) else default
+    assert f"{name}={raw} is not a valid value; using {shown}" in caplog.text
     CronTrigger(day_of_week=cfg.CRON_DAY_OF_WEEK, hour=cfg.CRON_HOUR, minute=cfg.CRON_MINUTE, timezone=cfg.TIMEZONE)
 
 

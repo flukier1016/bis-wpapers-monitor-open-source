@@ -365,6 +365,8 @@ async def lifespan(app: FastAPI):
         log.info(_("Email is on: %s:%d, %d recipients"), config.SMTP_HOST, config.SMTP_PORT, len(config.MAIL_TO))
     else:
         log.info(_("Email is off"))
+    if odd := mailer.odd_recipient():
+        log.error("%s", mailer.mask_addresses(odd))
     scheduler.start(on_startup=_startup_check if config.RUN_ON_STARTUP else None)
     log.info(_("Started; data directory %s, time zone %s"), config.DATA_DIR, config.TIMEZONE)
     yield

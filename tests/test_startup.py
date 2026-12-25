@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app import config, db, main, pipeline, scheduler
+from app import config, db, mailer, main, pipeline, scheduler
 from app.bis import PaperStub
 
 
@@ -248,6 +248,29 @@ def test_the_log_says_whether_mail_will_be_sent(tmp_path, monkeypatch, caplog, m
     with caplog.at_level("INFO"), TestClient(app):
         pass
     assert [r.levelname for r in caplog.records if text in r.getMessage()] == [level]
+
+
+def test_a_start_repairs_old_records_and_names_a_recipient_that_is_no_address(tmp_path, monkeypatch, caplog) -> None:
+    from fastapi.testclient import TestClient
+
+    for name, value in (("DATA_DIR", tmp_path), ("DB_PATH", tmp_path / "t.db"), ("RUN_ON_STARTUP", False),
+                        ("MAIL_TO", ["Jane <jane@example.org>", "bob@example.org/carol@example.org"])):
+        monkeypatch.setattr(config, name, value)
+    with db.session() as conn:
+        db.init(conn)
+        db.insert_stub(conn, PaperStub("/publ/work162", "162", "Paper"), baseline=False)
+        conn.execute("UPDATE papers SET detail_fetched = 1, abstract = 'Abstract of BIS Working Papers No. 162'")
+    with TestClient(main.app):
+        pass
+    with db.session() as conn:
+        assert tuple(conn.execute("SELECT abstract, detail_fetched FROM papers").fetchone()) == ("", 0), "占位句不是摘要"
+    odd = [r.getMessage() for r in caplog.records if "This is not one address" in r.getMessage()]
+    assert len(odd) == 1 and "bob@" not in odd[0] and "jane" not in odd[0].lower(), "日志里的地址要打码"
+    monkeypatch.setattr(config, "MAIL_TO", ["a@example.org", "<b@example.org>", '"Doe, Jane" <jane@example.org>', "李四 <li@例子.中国>"])
+    assert mailer.odd_recipient() == ""
+    for entry in ("bob", "a@b@example.org", "Jane <jane>", "a@example.org b@example.org", "@example.org"):
+        monkeypatch.setattr(config, "MAIL_TO", ["a@example.org", entry])
+        assert entry in mailer.odd_recipient(), entry
 
 
 def test_a_data_folder_that_cannot_be_written_stops_the_start(tmp_path, monkeypatch) -> None:

@@ -276,6 +276,14 @@ def _not_set() -> str:
     return _("Not set: {names}").format(names=", ".join(names)) if names else ""
 
 
+def odd_recipient() -> str:
+    """MAIL_TO 里第一个不像地址的收件人。服务器会拒收它，其他人照样收到，所以不说出来就没人知道。"""
+    for entry in config.MAIL_TO:
+        if not re.fullmatch(r"(?:.*<)?[^\s@<>\"]+@[^\s@<>\"]+>?", entry):
+            return _("MAIL_TO takes one address after another, separated by commas. This is not one address: {entry}").format(entry=entry)
+    return ""
+
+
 def check_login() -> tuple[bool, str]:
     """只验证 SMTP 能否登录，**不发送任何邮件**。
 
@@ -293,8 +301,8 @@ def check_login() -> tuple[bool, str]:
             error=f"{type(exc).__name__}: {exc}")
     if "@" not in _sender()[1]:                 # 有些服务的登录名是 apikey 这样的词
         return False, _("MAIL_FROM needs an address, because SMTP_USER is not one")
-    if odd := next((entry for entry in config.MAIL_TO if entry.count("@") != 1), ""):
-        return False, _("MAIL_TO takes one address after another, separated by commas. This is not one address: {entry}").format(entry=odd)
+    if odd := odd_recipient():
+        return False, odd
 
     used_ipv4 = False
     try:

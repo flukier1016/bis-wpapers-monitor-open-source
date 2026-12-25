@@ -20,13 +20,19 @@ def _str(name: str, default: str = "") -> str:
     return os.getenv(name, "").strip() or default
 
 
-def _bool(name: str, default: bool = False) -> bool:
-    return _str(name, str(default)).lower() in {"1", "true", "yes", "on"}
-
-
 def _wrong(name: str, value: str, default: object) -> None:
     """写错的值退回默认值，不让整个服务起不来；但要留下日志，否则没人知道自己写的没生效。"""
     logging.getLogger(__name__).error(_("%s=%s is not a valid value; using %s"), name, value, default)
+
+
+_YES_NO = {"1": True, "true": True, "yes": True, "on": True, "0": False, "false": False, "no": False, "off": False}
+
+
+def _bool(name: str, default: bool = False) -> bool:
+    raw = _str(name)
+    if raw and raw.lower() not in _YES_NO:
+        _wrong(name, raw, str(default).lower())
+    return _YES_NO.get(raw.lower(), default)
 
 
 def _float(name: str, default: float, low: float = float("-inf"), high: float = float("inf")) -> float:
@@ -53,9 +59,10 @@ def _int(name: str, default: int, low: int = 0, high: int = 1_000_000) -> int:
     return default
 
 
-def _list(name: str) -> list[str]:
-    raw = os.getenv(name, "")
-    return [x.strip() for x in raw.replace(";", ",").split(",") if x.strip()]
+def _recipients(name: str) -> list[str]:
+    """一个个地址，带不带名字都行。只用空格或中文逗号隔开也认：整串当成一个地址的话，只有第一个人收得到。"""
+    found = re.findall(r'(?:"[^"]*"|[^,;，；、<>"@\n]*)\s*<[^<>]*>|[^\s,;，；、]+', os.getenv(name, ""))
+    return [entry.strip() for entry in found]
 
 
 # ---------------------------------------------------------------- 存储
@@ -142,14 +149,17 @@ def _weekday(name: str, default: str = "mon") -> str:
     """
     raw = _str(name, default)
     value = re.sub(r"\b(mon|tue|wed|thu|fri|sat|sun)(?:s|nes|rs|ur)?day\b", r"\1", raw.lower())
+    value = re.sub(r"[\s,;]+", ",", re.sub(r"\s*-\s*", "-", value)).strip(",")
     if re.fullmatch(r"[0-6](?:[-,][0-6])*", value):
         value = re.sub(r"\d", lambda digit: _DAYS[int(digit.group())], value)
     if value != default:
         from apscheduler.triggers.cron import CronTrigger
 
         try:
-            CronTrigger(day_of_week=value)
+            read = {field.name: str(field) for field in CronTrigger(day_of_week=value).fields}["day_of_week"]
         except ValueError:
+            read = ""
+        if read != value:                   # 认不出的部分它不报错，只是不算：mon/thu 会变成只有周一
             _wrong(name, raw, default)
             return default
     return value
@@ -212,7 +222,7 @@ SMTP_PASSWORD_NORMALISED = bool(
     _RAW_SMTP_PASSWORD and _RAW_SMTP_PASSWORD != SMTP_PASSWORD
 )
 MAIL_FROM = _str("MAIL_FROM", SMTP_USER)
-MAIL_TO = _list("MAIL_TO")
+MAIL_TO = _recipients("MAIL_TO")
 MAIL_SUBJECT_PREFIX = _str("MAIL_SUBJECT_PREFIX", "[BIS Working Papers]")
 # 没有发现新论文时是否也发一封"本次检查未发现新论文"
 MAIL_ON_EMPTY = _bool("MAIL_ON_EMPTY", False)
@@ -240,8 +250,14 @@ MAIL_MISSING = _mail_missing()
 # ---------------------------------------------------------------- 站点
 def _address(name: str) -> str:
     """网址漏写 https:// 时补上：没有它，邮件和订阅源里的链接会点不开。"""
-    raw = _str(name).rstrip("/")
-    return raw if not raw or re.match("https?://", raw, re.IGNORECASE) else f"https://{raw}"
+    raw = _str(name)
+    address = raw.rstrip("/")
+    if address and not re.match("https?://", address, re.IGNORECASE):
+        address = f"https://{address}"
+    if address and not re.fullmatch(r"https?://(?:[^\s/:?#@\[\]]+|\[[\da-f:.]+\])(?::\d+)?(?:/[^\s?#]*)?", address, re.IGNORECASE):
+        _wrong(name, raw, _("no address"))
+        return ""
+    return address
 
 
 SITE_TITLE = _str("SITE_TITLE", site_defaults.SITE_TITLE)
