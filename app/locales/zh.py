@@ -400,7 +400,7 @@ CATALOG: dict[str, str] = {
     "No new papers found.": "本次检查未发现新论文。",
     "Found {count} new paper.": "发现 {count} 篇新论文。",
     "Found {count} new papers.": "发现 {count} 篇新论文。",
-    "(delivery unconfirmed; it will be retried at the next check)": "（尚未确认送达，下次运行会重试）",
+    " (delivery unconfirmed; it will be retried at the next check)": "（尚未确认送达，下次运行会重试）",
     "skipped (baseline; no email)": "skipped（基线播种不发信）",
     "skipped (no new papers)": "skipped（无新论文）",
     "aborted (archive failed; it will be retried at the next check)": "aborted（归档失败，未发信，下次重试）",
@@ -511,7 +511,13 @@ CATALOG: dict[str, str] = {
     "No papers could be parsed from a BIS listing page; the page layout may have changed": "BIS 列表页一篇论文都没解析出来，页面结构可能变了",
     "The BIS listing changed while it was being read ({before} -> {after} items)": "读取途中 BIS 列表的总数变了（{before} -> {after} 条）",
     "Incomplete BIS listing: parsed {papers} papers and {appendices} appendices, but the page reports {total} items": "BIS 列表不完整：解析出 {papers} 篇论文和 {appendices} 个附录，页面写着 {total} 条",
-    "Ambiguous BIS paper number: {path} is listed for two different papers": "BIS 刊号冲突：{path} 在列表里对应两篇不同的论文",
+    "No {number} is listed for two different papers: {first} / {second}": "No {number} 在列表里对应两篇不同的论文：{first} / {second}",
+    "{count} entries of the BIS listing cannot be read, so its layout may have changed. The first: {example}":
+        "BIS 列表有 {count} 条读不出来，页面可能改版了。第一条：{example}",
+    "Left out of this check: %s": "这次检查没有收：%s",
+    " Left out: {entries}": "没有收：{entries}",
+    "The last check could not read every entry of the BIS listing, so a new paper may be missing.":
+        "上次检查时，BIS 列表有条目读不出来，可能少了新论文。",
     "The baseline marker exists but the paper table is empty: earlier state was lost. A new baseline will be stored, and papers published in between will not be reported.": "检测到基线标记文件存在但论文表为空：历史状态已丢失，本次将重新播种基线，其间发布的论文不会被报告。",
     "DATA_DIR={path} does not exist. On Railway, check that a volume is mounted there. To use a temporary directory on purpose, set STRICT_DATA_DIR=false.": "DATA_DIR={path} 不存在。若部署在 Railway，请确认已挂载 Volume 到该路径；确实想用临时目录请显式设置 STRICT_DATA_DIR=false。",
     "DATA_DIR={path} is not writable: {error}": "DATA_DIR={path} 不可写：{error}",

@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS runs (
     is_baseline   INTEGER NOT NULL DEFAULT 0,
     email_status  TEXT NOT NULL DEFAULT '',
     error         TEXT NOT NULL DEFAULT '',
-    new_paths     TEXT NOT NULL DEFAULT '[]'
+    new_paths     TEXT NOT NULL DEFAULT '[]',
+    left_out      TEXT NOT NULL DEFAULT ''              -- 列表上读不出来、这次没收的条目
 );
 CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at DESC);
 
@@ -94,6 +95,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 # 建表之后新增的列，靠 ensure_columns 补到老库上
+RUN_ADDED_COLUMNS = {"left_out": "TEXT NOT NULL DEFAULT ''"}
 DELIVERY_ADDED_COLUMNS = {"channel": "TEXT NOT NULL DEFAULT 'smtp'"}
 PAPER_ADDED_COLUMNS = {
     "teaser": "TEXT NOT NULL DEFAULT ''",
@@ -172,6 +174,7 @@ def ensure_columns(
 
 def init(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    ensure_columns(conn, "runs", RUN_ADDED_COLUMNS)
     ensure_columns(conn, "deliveries", DELIVERY_ADDED_COLUMNS)
     ensure_columns(conn, "papers", PAPER_ADDED_COLUMNS)
     conn.commit()
@@ -613,6 +616,10 @@ def finish_run(
         ),
     )
     conn.commit()
+
+
+def set_left_out(conn: sqlite3.Connection, run_id: int, problems: Sequence[str]) -> None:
+    conn.execute("UPDATE runs SET left_out = ? WHERE id = ?", ("; ".join(problems), run_id))
 
 
 def recent_runs(conn: sqlite3.Connection, limit: int = 20) -> list[sqlite3.Row]:

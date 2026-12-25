@@ -177,10 +177,12 @@ def test_a_redirect_to_an_unnumbered_page_is_not_trusted(naps) -> None:
 
 def test_listing_that_changes_midway_is_read_again(naps) -> None:
     """BIS 正好在翻页途中发布新论文：重走一遍，而不是等下周。"""
-    before = _listing(_card("2"), total=2, last_page=1)
-    after = [_listing(_card("3"), _card("2"), total=3, last_page=1), _listing(_card("1"), total=3, last_page=1)]
+    odd = _card(series=None, title="Without a number")
+    before = _listing(_card("2"), odd, total=3, last_page=1)
+    after = [_listing(_card("3"), _card("2"), odd, total=4, last_page=1), _listing(_card("1"), total=4, last_page=1)]
     session, calls = _scripted(httpx.Response(200, text=before), httpx.Response(200, text=after[1]),
                                httpx.Response(200, text=after[0]), httpx.Response(200, text=after[1]))
     with session, bis.BisClient(session) as client:
         assert [s.series for s in client.fetch_list()] == ["3", "2", "1"]
+        assert len(client.unreadable) == 1, "第一遍读到的不能再算一次"
     assert len(calls) == 4

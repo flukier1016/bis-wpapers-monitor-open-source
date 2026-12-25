@@ -85,15 +85,18 @@ def trim(html: str) -> str:
 
 
 def report_listing(html: str) -> tuple[bool, list[bis.PaperStub]]:
-    stubs, total, last_page, appendices = bis.parse_publications_page(html)
+    unreadable: list[str] = []
+    stubs, total, last_page, appendices = bis.parse_publications_page(html, unreadable)
     print(f"listing: {total} items, last page index {last_page}, "
           f"{len(stubs)} papers and {appendices} appendices on this page")
-    ok = bool(stubs)
+    ok = bool(stubs) and not unreadable
+    for problem in unreadable:
+        print(f"  UNREADABLE: {problem}")
     # A renamed class would silently drop entries or pages; the numbers must agree.
     # The page also shows a few cards that are not search results.
     cards = sum("BIS Working Paper" in card.get_text(" ")
                 for card in BeautifulSoup(html, "html.parser").select(".card-wrapper"))
-    if len(stubs) + appendices != cards:
+    if len(stubs) + appendices + len(unreadable) != cards:
         ok = False
         print(f"  UNREAD ENTRIES: {cards} cards on the page")
     # The last page itself has no link to the last page; it is the one with fewer entries

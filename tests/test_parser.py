@@ -346,9 +346,52 @@ def test_fetch_list_fails_closed_on_incomplete_or_shifting_listing(monkeypatch, 
         with pytest.raises(ValueError, match=lang("changed while", "总数变了")):
             client.fetch_list()
 
-    conflict = [_listing(_card("2", title="One paper"), _card("2", title="Another", authors="B. Other"))]
-    with _client_for(conflict, monkeypatch) as session, bis.BisClient(session) as client:
-        with pytest.raises(ValueError, match=lang("two different papers", "两篇不同的论文")):
+
+# BIS 录入时的笔误：漏了刊号、刊号打重、标题空着、链到别处
+ODD_ENTRIES = {
+    "no number": ([_card(series=None, title="A real paper")], "no series number: A real paper"),
+    "no title": ([_card("7", title=" ")], "has no title"),
+    "elsewhere": ([_card("7", href="https://bis.example/x")], "links to another site: https://bis.example/x"),
+    "taken number": ([_card("2", title="One paper"), _card("2", title="Another", authors="B. Other")],
+                     "No 2 is listed for two different papers: One paper / Another"),
+    "same authors, another date": ([_card("2", title="One paper"), _card("2", title="Another", date="1 Oct 2026")],
+                                   "No 2 is listed for two different papers: One paper / Another"),
+}
+
+
+@pytest.mark.parametrize("odd, problem", ODD_ENTRIES.values(), ids=ODD_ENTRIES)
+def test_one_odd_entry_does_not_hide_the_other_papers(monkeypatch, caplog, odd, problem) -> None:
+    """为一条笔误停掉整期简报不值得；但要说出是哪一条。"""
+    page = _listing(*odd, _card("3", href="/publications/three"), _card(series=None, title="Appendix to three"))
+    with _client_for([page], monkeypatch) as session, bis.BisClient(session) as client:
+        assert [stub.series for stub in client.fetch_list()] == ["3"]
+        assert len(client.unreadable) == 1 and problem in client.unreadable[0]
+        assert problem in caplog.text
+
+
+@pytest.mark.parametrize("second", [
+    dict(title="Example", date="1 Jan 2025", authors=""),       # 标题一样
+    dict(title="Example: a second look"),                       # 作者和日期都一样
+])
+def test_a_paper_listed_twice_counts_once(monkeypatch, second) -> None:
+    page = _listing(_card("2", href="/publications/two"), _card("2", **{"href": "/publications/two-0", **second}))
+    with _client_for([page], monkeypatch) as session, bis.BisClient(session) as client:
+        assert [(stub.series, stub.title) for stub in client.fetch_list()] == [("2", "Example")]
+        assert client.unreadable == []
+
+
+def test_many_odd_entries_mean_a_new_layout(monkeypatch) -> None:
+    """放过几条的前提是绝大多数都读得出来。成片读不出来就是改版，要当失败报出来。"""
+    odd = [_card(series=None, title=f"Paper {n}") for n in range(bis.MAX_UNREADABLE + 1)]
+    for entries, fails in ((odd[1:], False), (odd, True)):
+        with _client_for([_listing(_card(), *entries)], monkeypatch) as session, bis.BisClient(session) as client:
+            if fails:
+                with pytest.raises(ValueError, match="4 entries of the BIS listing cannot be read.*Paper 0"):
+                    client.fetch_list()
+            else:
+                assert len(client.fetch_list()) == 1 and len(client.unreadable) == 3
+    with _client_for([_listing(*odd[:2])], monkeypatch) as session, bis.BisClient(session) as client:
+        with pytest.raises(ValueError, match="No papers could be parsed"):
             client.fetch_list()
 
 

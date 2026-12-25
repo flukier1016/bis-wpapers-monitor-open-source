@@ -331,11 +331,42 @@ def _same_host(url: str) -> bool:
         return False
 
 
-def parse_publications_page(page_html: str) -> tuple[list[PaperStub], int, int, int]:
+def _read_card(card: Any, badges: list[str]) -> PaperStub | None:
+    """列表上的一张卡片 -> 论文；附录返回 None。读不出来就报错，由调用方决定要不要紧。"""
+    # 标题里常混有连续空格和尾空格，不归一的话按原文搜索会漏
+    title = _plain_line(card.select_one(".card-heading").get_text(" ", strip=True))
+    if not title:
+        raise ValueError(_("A BIS listing entry has no title; the page layout may have changed"))
+    number = next((m.group(1) for b in badges if (m := _SERIES_BADGE_RE.fullmatch(b))), None)
+    if not number:
+        if _APPENDIX_RE.search(title):
+            return None
+        raise ValueError(_("A BIS listing entry has no series number: {title}").format(title=title[:80]))
+    url = urljoin(config.BIS_BASE, card.select_one("a.card-link[href]")["href"])
+    if not _same_host(url):
+        raise ValueError(_("A BIS listing entry links to another site: {url}").format(url=url))
+    date_node = card.select_one(".card-date")
+    return PaperStub(
+        path=f"/publ/work{number}",
+        series=number,
+        title=title,
+        authors=[
+            _WS_RE.sub(" ", a.get_text(" ", strip=True)).strip()
+            for a in card.select(".card-author__link")
+        ],
+        pub_date=_listing_date(date_node.get_text(" ", strip=True)) if date_node else "",
+        source_url=url,
+        teaser=_teaser(card),
+    )
+
+
+def parse_publications_page(
+    page_html: str, unreadable: list[str] | None = None
+) -> tuple[list[PaperStub], int, int, int]:
     """新站列表页 -> (本页论文, 页面声称的总条数, 最后一页的页码, 本页附录条数)。
 
     附录（online appendix）在列表里单独成卡、没有刊号，只计数不当论文。
-    其他缺刊号的卡片说明页面结构变了，直接报错，免得悄悄漏掉论文。
+    其他读不出来的卡片：给了 unreadable 就把原因记进去、接着读别的，没给就报错。
     """
     soup = BeautifulSoup(page_html, "html.parser")
     total_text = soup.find(string=_LISTING_TOTAL_RE)
@@ -349,43 +380,22 @@ def parse_publications_page(page_html: str) -> tuple[list[PaperStub], int, int, 
     stubs: list[PaperStub] = []
     supplements = 0
     for card in soup.select(".card-wrapper"):
-        heading = card.select_one(".card-heading")
-        link = card.select_one("a.card-link[href]")
-        if not heading or not link:
+        if not card.select_one(".card-heading") or not card.select_one("a.card-link[href]"):
             continue
         badges = [b.get_text(" ", strip=True) for b in card.select(".card-header .badge")]
         if "BIS Working Paper" not in badges:
             continue
-        # 标题里常混有连续空格和尾空格，不归一的话按原文搜索会漏
-        title = _plain_line(heading.get_text(" ", strip=True))
-        if not title:
-            raise ValueError(_("A BIS listing entry has no title; the page layout may have changed"))
-        number = next(
-            (m.group(1) for b in badges if (m := _SERIES_BADGE_RE.fullmatch(b))), None
-        )
-        if not number:
-            if _APPENDIX_RE.search(title):
-                supplements += 1
-                continue
-            raise ValueError(_("A BIS listing entry has no series number: {title}").format(title=title[:80]))
-        url = urljoin(config.BIS_BASE, link["href"])
-        if not _same_host(url):
-            raise ValueError(_("A BIS listing entry links to another site: {url}").format(url=url))
-        date_node = card.select_one(".card-date")
-        stubs.append(
-            PaperStub(
-                path=f"/publ/work{number}",
-                series=number,
-                title=title,
-                authors=[
-                    _WS_RE.sub(" ", a.get_text(" ", strip=True)).strip()
-                    for a in card.select(".card-author__link")
-                ],
-                pub_date=_listing_date(date_node.get_text(" ", strip=True)) if date_node else "",
-                source_url=url,
-                teaser=_teaser(card),
-            )
-        )
+        try:
+            stub = _read_card(card, badges)
+        except ValueError as exc:
+            if unreadable is None:
+                raise
+            unreadable.append(str(exc))
+            continue
+        if stub is None:
+            supplements += 1
+        else:
+            stubs.append(stub)
     if total and not stubs and not supplements:
         raise ValueError(_("No papers could be parsed from a BIS listing page; the page layout may have changed"))
     return stubs, total, last_page, supplements
@@ -529,6 +539,11 @@ def _retry_after(response: httpx.Response) -> float | None:
         return None
 
 
+# 整个列表最多放过几条读不出来的。一两条多半是 BIS 录入时的笔误（漏了刊号、刊号打重了），
+# 为它把整期简报停掉不值得，等 BIS 改好了那几篇自然会报；再多就是页面改版，要当失败处理
+MAX_UNREADABLE = 3
+
+
 class BisClient:
     """对 BIS 的 HTTP 访问，串行 + 固定间隔，保持礼貌。"""
 
@@ -550,6 +565,7 @@ class BisClient:
         self._failures = 0
         self._deadline = time.monotonic() + budget if budget > 0 else None
         self._stopped = ""       # 不再发请求的原因
+        self.unreadable: list[str] = []         # 最近一次读列表时没有收进来的条目，一条一句
 
     def __enter__(self) -> "BisClient":
         return self
@@ -630,12 +646,14 @@ class BisClient:
 
         任何一页对不上都整体失败、不动去重状态：放行一份残缺列表的后果，
         是漏掉的论文下次重新出现时被当成新论文重发（见 pipeline._guard_listing）。
+        个别条目自己有问题的不算：留在 unreadable 里，其他论文照常。
         """
         base = config.BIS_LISTING_URL
-        stubs, total, last_page, supplements = parse_publications_page(self._get(base).text)
+        self.unreadable = unreadable = []
+        stubs, total, last_page, supplements = parse_publications_page(self._get(base).text, unreadable)
         for page in range(1, last_page + 1):
             batch, page_total, _last, page_supplements = parse_publications_page(
-                self._get(f"{base}&page={page}").text
+                self._get(f"{base}&page={page}").text, unreadable
             )
             if page_total != total:
                 raise ListingChanged(
@@ -644,7 +662,7 @@ class BisClient:
                 )
             stubs.extend(batch)
             supplements += page_supplements
-        if len(stubs) + supplements != total:
+        if len(stubs) + supplements + len(unreadable) != total:
             raise ValueError(
                 _("Incomplete BIS listing: parsed {papers} papers and {appendices} appendices, but the page reports {total} items")
                 .format(papers=len(stubs), appendices=supplements, total=total)
@@ -660,9 +678,10 @@ class BisClient:
         if repeated:
             log.warning(_("The BIS listing still repeats %d entries; papers it left out will be reported once it lists them"), repeated)
 
-        # 同一刊号偶尔挂两个地址（另一个以 -0 结尾），合并成一条；
-        # 但日期不同、或标题和作者都对不上的，宁可报错也不乱合并。
+        # 同一刊号偶尔挂两个地址（另一个以 -0 结尾），标题一样，或者作者和日期都一样的，合并成一条。
+        # 其余的不知道刊号该归谁，两篇都先不收：库里已有的那篇原样留着，另一篇等 BIS 改对刊号后再报
         unique: dict[str, PaperStub] = {}
+        unclear: set[str] = set()
         for paper in stubs:
             previous = unique.get(paper.path)
             if previous is None:
@@ -670,12 +689,25 @@ class BisClient:
                 continue
             same_title = paper.title.casefold() == previous.title.casefold()
             same_authors = bool(paper.authors) and set(paper.authors) == set(previous.authors)
-            if paper.pub_date != previous.pub_date or not (same_title or same_authors):
-                raise ValueError(
-                    _("Ambiguous BIS paper number: {path} is listed for two different papers").format(path=paper.path)
-                )
-            if previous.source_url.endswith("-0") and not paper.source_url.endswith("-0"):
-                unique[paper.path] = paper
+            if same_title or (same_authors and paper.pub_date == previous.pub_date):
+                if previous.source_url.endswith("-0") and not paper.source_url.endswith("-0"):
+                    unique[paper.path] = paper
+                continue
+            unclear.add(paper.path)
+            unreadable.append(
+                _("No {number} is listed for two different papers: {first} / {second}")
+                .format(number=paper.series, first=previous.title[:80], second=paper.title[:80])
+            )
+        for path in unclear:
+            del unique[path]
+
+        if len(unreadable) > MAX_UNREADABLE:
+            raise ValueError(
+                _("{count} entries of the BIS listing cannot be read, so its layout may have changed. The first: {example}")
+                .format(count=len(unreadable), example=unreadable[0])
+            )
+        for problem in unreadable:
+            log.error(_("Left out of this check: %s"), problem)
 
         result = sorted(unique.values(), key=lambda s: (s.pub_date, int(s.series)), reverse=True)
         log.info(_("BIS listing returned %d working papers (and %d appendices)"), len(result), supplements)

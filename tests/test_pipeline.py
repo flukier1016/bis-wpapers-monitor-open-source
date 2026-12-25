@@ -14,6 +14,7 @@ class FakeClient:
     """按预设脚本返回列表与详情，并记录被抓过哪些 path。"""
 
     stopped = ""
+    unreadable: list[str] = []
 
     def __init__(self, stubs: list[PaperStub], details: dict[str, PaperDetail] | None = None):
         self.stubs = stubs
@@ -641,6 +642,49 @@ def test_fetching_by_hand_stops_when_the_weekly_check_starts(conn, monkeypatch, 
     assert client.fetched == ["/publ/work1369"] and db.get_paper(conn, "/publ/work1369")["abstract"] == "A."
     job(conn, 10)
     assert client.fetched == ["/publ/work1369", "/publ/work1368", "/publ/work1367"]
+
+
+def test_nothing_is_locked_while_waiting_for_bis(conn, monkeypatch) -> None:
+    """一个请求可能拖几十秒。这期间握着写事务的话，网页和另一个进程只会看到 database is locked；
+    进程被杀时，前面抓到的也全丢了。"""
+    class Watcher(FakeClient):
+        locked: list[bool] = []
+
+        def fetch_list(self) -> list[PaperStub]:
+            self.locked.append(conn.in_transaction)
+            return super().fetch_list()
+
+        def fetch_detail(self, path: str, source_url: str = "") -> PaperDetail:
+            self.locked.append(conn.in_transaction)
+            return super().fetch_detail(path, source_url)
+
+    stubs = [make_stub(str(number)) for number in range(1369, 1360, -1)]
+    # 页面上还没有正文的、BIS 跳到了别处的，走的是另外两条路
+    no_text = {f"/publ/work{number}": PaperDetail(jel_codes=["E52"]) for number in (1368, 1367)}
+    moved = {f"/publ/work{number}": PaperDetail(moved_to="1242") for number in (1366, 1365)}
+    use_client(monkeypatch, Watcher(stubs[3:]))
+    pipeline.run_check(conn)
+    use_client(monkeypatch, Watcher(stubs, no_text))
+    assert pipeline.run_check(conn).new_count == 3
+    use_client(monkeypatch, Watcher(stubs, moved))
+    assert pipeline.run_check(conn).new_count == 0
+    assert db.get_paper(conn, "/publ/work1367")["abstract"], "这次补上了那两篇的摘要"
+    assert pipeline.backfill_details(conn, 10) == 4, "六篇旧论文里有两篇拿不到"
+    conn.execute("UPDATE papers SET pdf_url = 'https://www.bis.org/publ/work' || series || '.pdf'")
+    conn.commit()
+    assert pipeline.refresh_pdf_links(conn, 10)["cleared"] == 2
+    assert len(Watcher.locked) > 20 and not any(Watcher.locked)
+
+
+@pytest.mark.parametrize("result, english, chinese", [
+    (pipeline.RunResult(status="busy"), "A check is already running.", "已有一次检查正在运行，本次跳过。"),
+    (pipeline.RunResult(new_count=2), "Found 2 new papers. (delivery unconfirmed; it will be retried at the next check)",
+     "发现 2 篇新论文。（尚未确认送达，下次运行会重试）"),
+    (pipeline.RunResult(new_count=1, delivered=True), "Found 1 new paper.", "发现 1 篇新论文。"),
+    (pipeline.RunResult(left_out=["One", "Two"]), "No new papers found. Left out: One; Two", "本次检查未发现新论文。没有收：One; Two"),
+])
+def test_what_a_check_says_about_itself(result, english, chinese, lang) -> None:
+    assert result.message == lang(english, chinese)
 
 
 def test_refresh_pdf_links_is_a_no_op_when_nothing_is_stale(conn, monkeypatch) -> None:

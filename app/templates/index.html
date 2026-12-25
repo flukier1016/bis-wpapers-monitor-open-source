@@ -31,6 +31,11 @@
   {{ _("The latest digest was not delivered. Its papers will be sent again after the next check.") }}
   <a href="/runs">{{ _("See the run history") }}</a>
 </div>
+{% elif last_run and last_run.left_out %}
+<div class="note note-warn">
+  {{ _("The last check could not read every entry of the BIS listing, so a new paper may be missing.") }}
+  <a href="/runs">{{ _("See the run history") }}</a>
+</div>
 {% endif %}
 
 {% if last_run %}

@@ -54,7 +54,8 @@
       <td data-label="{{ _("Email") }}" class="muted">{{ r.email_status or '—' }}</td>
       {# 没有备注时要是真正的空格子，手机上才会收起这一行 #}
       <td data-label="{{ _("Notes") }}" class="muted">
-        {%- if r.is_baseline %}{{ _("Baseline") }}{% endif %}
+        {%- if r.is_baseline %}{{ _("Baseline") }} {% endif %}
+        {%- if r.left_out %}<span class="bad">{{ _(" Left out: {entries}").format(entries=r.left_out) }}</span> {% endif %}
         {%- if r.error %}<span class="bad">{{ r.error }}</span>{% endif -%}
       </td>
     </tr>

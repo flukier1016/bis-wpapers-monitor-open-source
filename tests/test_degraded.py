@@ -43,6 +43,42 @@ def test_page_metadata_only_fills_gaps_in_the_listing(conn, monkeypatch) -> None
     assert (rows[1]["authors"], rows[1]["pub_date"]) == (["Page Author"], "2026-07-01")
 
 
+# ---------------------------------------------------------------- 列表上有读不出来的条目
+def test_an_odd_listing_entry_is_reported_once_bis_corrects_it(tmp_path, monkeypatch) -> None:
+    """BIS 把新论文 1405 的刊号错打成了 1404：别的论文照常报，1404 不受影响，改对之后 1405 补报一次。"""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from test_parser import _card, _client_for, _listing
+
+    known = _card("1404", title="The real 1404", href="/publications/real", authors="A. Known", date="1 Dec 2026")
+    typo = _card("1404", title="Mislabeled", href="/publications/new", authors="B. New", date="18 Dec 2026")
+    other = _card("1406", title="Another new one", href="/publications/other", authors="C. Other", date="18 Dec 2026")
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(config, "RUN_ON_STARTUP", False)
+    monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)
+    warning = "The last check could not read every entry of the BIS listing"
+
+    def check(*cards: str) -> pipeline.RunResult:
+        session = _client_for([_listing(*cards)], monkeypatch)
+        monkeypatch.setattr(pipeline, "BisClient", lambda *a, **k: client)
+        client = bis.BisClient(session)
+        monkeypatch.setattr(client, "fetch_detail", lambda path, url="": PaperDetail(abstract="Body."))
+        with db.session() as store:
+            return pipeline.run_check(store)
+
+    with TestClient(app) as web:
+        assert check(known).is_baseline and warning not in web.get("/").text
+        first = check(typo, other, known)
+        assert (first.status, first.new_paths, first.delivered) == ("ok", ["/publ/work1406"], True)
+        assert "No 1404 is listed for two different papers: Mislabeled / The real 1404" in first.message
+        assert warning in web.get("/").text and "Mislabeled / The real 1404" in web.get("/runs").text
+        assert "The real 1404" in web.get("/paper/1404").text, "库里那篇的标题不能被冲掉"
+
+        second = check(typo.replace("No 1404", "No 1405"), other, known)
+        assert second.new_paths == ["/publ/work1405"] and second.message == "Found 1 new paper."
+        assert warning not in web.get("/").text
+
+
 # ---------------------------------------------------------------- 摘要抓不到时的降级
 TEASER = "We study exchange rate pass-through to inflation and find that it rises with…"
 
@@ -104,12 +140,14 @@ def test_page_without_text_still_yields_its_links(conn, monkeypatch) -> None:  #
 def test_old_database_gains_the_new_columns(tmp_path) -> None:
     raw = sqlite3.connect(tmp_path / "old.db")
     raw.executescript(db.SCHEMA)
-    raw.executescript("ALTER TABLE papers DROP COLUMN teaser; ALTER TABLE papers DROP COLUMN topics;")
+    raw.executescript("ALTER TABLE papers DROP COLUMN teaser; ALTER TABLE papers DROP COLUMN topics;"
+                      "ALTER TABLE runs DROP COLUMN left_out; INSERT INTO runs (started_at, status) VALUES ('2026-01-01', 'ok');")
     raw.execute("INSERT INTO papers (path, series, title, first_seen_at) VALUES ('/publ/work1', '1', 'Old', '2026-01-01')")
     raw.commit()
     raw.close()
     with db.session(tmp_path / "old.db") as upgraded:
         paper = db.row_to_dict(db.get_paper(upgraded, "/publ/work1"))
+        assert db.last_run(upgraded)["left_out"] == ""
     assert paper["teaser"] == "" and paper["topics"] == []
 
 

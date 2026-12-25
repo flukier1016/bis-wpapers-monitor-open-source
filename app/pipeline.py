@@ -53,9 +53,15 @@ class RunResult:
     delivered: bool = False
     export_path: str = ""
     error: str = ""
+    left_out: list[str] = field(default_factory=list)       # 列表上读不出来、这次没收的条目
 
     @property
     def message(self) -> str:
+        if not self.left_out:
+            return self._message()
+        return self._message() + _(" Left out: {entries}").format(entries="; ".join(self.left_out))
+
+    def _message(self) -> str:
         if self.status == "busy":
             return _("A check is already running.")
         if self.status == "error":
@@ -66,7 +72,7 @@ class RunResult:
             return _("No new papers found.")
         message = _n("Found {count} new paper.", "Found {count} new papers.", self.new_count)
         if not self.delivered:
-            message += " " + _("(delivery unconfirmed; it will be retried at the next check)")
+            message += _(" (delivery unconfirmed; it will be retried at the next check)")
         return message
 
 
@@ -322,6 +328,8 @@ def _check(
 
         stubs: list[PaperStub] = client.fetch_list()
         result.listed_count = len(stubs)
+        result.left_out = client.unreadable
+        db.set_left_out(conn, run_id, client.unreadable)
         _guard_listing(conn, len(stubs), baseline)
 
         known = db.known_paths(conn)
