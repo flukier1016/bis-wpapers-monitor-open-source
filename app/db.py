@@ -50,7 +50,9 @@ CREATE TABLE IF NOT EXISTS papers (
     reported_at     TEXT,
     is_baseline     INTEGER NOT NULL DEFAULT 0,
     teaser          TEXT NOT NULL DEFAULT '',   -- 列表卡片上的截断摘要，抓不到论文页时顶上
-    topics          TEXT NOT NULL DEFAULT '[]'  -- 论文页侧栏的 Topics
+    topics          TEXT NOT NULL DEFAULT '[]', -- 论文页侧栏的 Topics
+    detail_at       TEXT NOT NULL DEFAULT '',   -- 摘要是什么时候补上的；空：升级之前就有，不知道
+    parser          TEXT NOT NULL DEFAULT ''    -- 摘要是第几版解析器存的；空：开始记版本之前的
 );
 CREATE INDEX IF NOT EXISTS idx_papers_pub_date  ON papers(pub_date DESC);
 CREATE INDEX IF NOT EXISTS idx_papers_reported  ON papers(reported_at);
@@ -97,12 +99,16 @@ PAPER_ADDED_COLUMNS = {
     "teaser": "TEXT NOT NULL DEFAULT ''",
     "topics": "TEXT NOT NULL DEFAULT '[]'",
     "relevance_parts": "TEXT NOT NULL DEFAULT '[]'",
-    "detail_at": "TEXT NOT NULL DEFAULT ''",       # 摘要是什么时候补上的；空：升级之前就有，不知道
+    "detail_at": "TEXT NOT NULL DEFAULT ''",
+    "parser": "TEXT NOT NULL DEFAULT ''",
 }
 
 
-# 解析器的版本。改进之后加一，旧解析器留下的残缺记录就会在下次打开库时重新排队
+# 解析器的版本，按论文记。改进之后加一，旧版本存下的论文就会分批重抓一遍。
+# 不能整库只记一个：退回旧版本用一阵子再升级时，中间入库的那些就认不出来了
 PARSER_VERSION = "2"
+# 有摘要，但是旧解析器存的：它只认 h3/h4 小标题，WP1380 这样用 h2 的只存下了一段；也不收 Topics
+_OUTDATED = f"(detail_fetched = 1 AND parser != '{PARSER_VERSION}')"
 
 
 def utcnow() -> str:
@@ -163,9 +169,6 @@ def init(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     ensure_columns(conn, "deliveries", DELIVERY_ADDED_COLUMNS)
     ensure_columns(conn, "papers", PAPER_ADDED_COLUMNS)
-    if get_meta(conn, "parser") != PARSER_VERSION:
-        _requeue_incomplete(conn)
-        set_meta(conn, "parser", PARSER_VERSION)
     conn.commit()
 
 
@@ -181,20 +184,17 @@ def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
     )
 
 
-def _requeue_incomplete(conn: sqlite3.Connection) -> None:
-    """旧解析器留下的残缺记录重新标成「没抓到摘要」，由之后的检查或回填补齐。已有的内容先留着。
+def drop_placeholders(conn: sqlite3.Connection) -> int:
+    """2013 年以前的论文，旧解析器存下来的「摘要」是「Abstract of BIS Working Papers No. 162」这样一句占位文字。
 
-    旧解析器只认 h3/h4 小标题，WP1380、WP1381 这样用 h2 的只存下了摘要一段；
-    2013 年以前的论文，存下来的是「Abstract of BIS Working Papers No. 162」这样一句占位文字。
+    按没抓到摘要处理。每次启动跑一遍，没有这样的记录就什么都不做。
     """
-    broken = conn.execute(
-        "UPDATE papers SET detail_fetched = 0 WHERE detail_fetched = 1 AND ("
-        " (is_baseline = 0 AND '' IN (focus, contribution, findings))"
-        " OR abstract LIKE 'Abstract of BIS Working Paper%')"
+    dropped = conn.execute(
+        "UPDATE papers SET abstract = '', detail_fetched = 0"
+        " WHERE abstract LIKE 'Abstract of BIS Working Paper%' AND length(abstract) < 60"
     ).rowcount
-    conn.execute("UPDATE papers SET abstract = '' WHERE abstract LIKE 'Abstract of BIS Working Paper%' AND length(abstract) < 60")
-    if broken > 0:
-        log.info(_("%d papers stored by an older parser are incomplete and will be fetched again"), broken)
+    conn.commit()
+    return max(dropped, 0)
 
 
 @contextmanager
@@ -280,7 +280,8 @@ def update_detail(
             pub_date = CASE WHEN pub_date = '' THEN ? ELSE pub_date END,
             pdf_url = CASE WHEN ? != '' THEN ? ELSE pdf_url END,
             relevance = ?, relevance_why = ?, relevance_parts = '[]',
-            detail_at = CASE WHEN detail_fetched = 0 THEN ? ELSE detail_at END, detail_fetched = 1
+            detail_at = CASE WHEN detail_fetched = 0 THEN ? ELSE detail_at END,
+            detail_fetched = 1, parser = ?
         WHERE path = ?
         """,
         (
@@ -301,9 +302,19 @@ def update_detail(
             relevance,
             relevance_why,
             utcnow(),
+            PARSER_VERSION,
             path,
         ),
     )
+
+
+def is_outdated(paper: sqlite3.Row) -> bool:
+    return bool(paper["detail_fetched"]) and paper["parser"] != PARSER_VERSION
+
+
+def mark_current(conn: sqlite3.Connection, path: str) -> None:
+    """旧解析器存的这篇，重抓也拿不到更好的内容：照原样留着，不再每次都试。"""
+    conn.execute("UPDATE papers SET parser = ? WHERE path = ?", (PARSER_VERSION, path))
 
 
 def update_partial(conn: sqlite3.Connection, path: str, detail: PaperDetail) -> None:
@@ -362,15 +373,18 @@ def unreported(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     )
 
 
-def reported_without_detail(conn: sqlite3.Connection, limit: int) -> list[str]:
-    """已经随简报发出、但当时没抓到摘要的论文。它们不会再进简报，只补仪表盘和归档。"""
+def reported_incomplete(conn: sqlite3.Connection, limit: int) -> list[str]:
+    """不会再进简报、但内容还缺着的论文，只补仪表盘和归档。
+
+    随简报发出时还没有摘要的在前；然后是旧解析器存下的，包括基线里的。
+    """
     return [
         row["path"]
         for row in conn.execute(
-            "SELECT path FROM papers"
-            " WHERE detail_fetched = 0 AND is_baseline = 0 AND reported_at IS NOT NULL"
-            " ORDER BY pub_date DESC, CAST(series AS INTEGER) DESC LIMIT ?",
-            (limit,),
+            "SELECT path FROM papers WHERE reported_at IS NOT NULL"
+            f" AND ((detail_fetched = 0 AND is_baseline = 0) OR {_OUTDATED})"
+            " ORDER BY detail_fetched, pub_date DESC, CAST(series AS INTEGER) DESC LIMIT ?",
+            (max(limit, 0),),
         )
     ]
 
@@ -451,14 +465,15 @@ def clear_links(conn: sqlite3.Connection, path: str) -> None:
 
 
 def needs_detail(conn: sqlite3.Connection, limit: int) -> list[str]:
+    """没有摘要的，和旧解析器存下的，新的在前。"""
     if limit <= 0:
         return []
     return [
         row["path"]
         for row in conn.execute(
-            """
+            f"""
             SELECT path FROM papers
-            WHERE detail_fetched = 0
+            WHERE detail_fetched = 0 OR {_OUTDATED}
             ORDER BY pub_date DESC, CAST(series AS INTEGER) DESC
             LIMIT ?
             """,

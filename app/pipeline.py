@@ -27,10 +27,10 @@ from __future__ import annotations
 import logging
 import sqlite3
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import config, db, exporter, i18n, mailer, ranking, scoring
+from . import config, db, exporter, i18n, mailer, ranking, scoring, search
 from .bis import BisClient, PaperDetail, PaperStub
 from .i18n import _, _n
 
@@ -82,16 +82,38 @@ def fetch_and_store_detail(
     row = db.get_paper(conn, path)
     detail = client.fetch_detail(path, row["abstract_url"] if row else "")
     if not detail.has_summary:
-        # 页面可能先挂出来、正文还没上；JEL 和 PDF 链接能拿到就先存下
-        db.update_partial(conn, path, detail)
+        if row is not None and db.is_outdated(row):
+            if detail.moved_to:         # BIS 把它的地址跳到了别的论文，再抓也没有
+                db.mark_current(conn, path)
+        else:
+            # 页面可能先挂出来、正文还没上；JEL 和 PDF 链接能拿到就先存下
+            db.update_partial(conn, path, detail)
+            log.warning(_("No abstract text for %s yet; it will be retried"), path)
         conn.commit()
-        log.warning(_("No abstract text for %s yet; it will be retried"), path)
         return detail
-    db.update_detail(conn, path, detail)
-    _rank(conn, path)
+    _store(conn, row, detail, path)
     if commit:
         conn.commit()
     return detail
+
+
+_SECTIONS = ("focus", "contribution", "findings", "abstract")
+
+
+def _store(conn: sqlite3.Connection, row: sqlite3.Row | None, detail: PaperDetail, path: str) -> None:
+    """存下摘要并打分。库里已有旧解析器存的内容时只补不减。
+
+    新页面的段数更少，就留着原来的正文；JEL 也留着原来的，因为旧站接口给的带释义。
+    """
+    if row is not None and db.is_outdated(row):
+        stored = db.row_to_dict(row)
+        if sum(bool(getattr(detail, name)) for name in _SECTIONS) < sum(bool(stored[name]) for name in _SECTIONS):
+            detail = replace(detail, **{name: stored[name] for name in _SECTIONS})
+        known = {search.jel_code(label) for label in stored["jel_codes"]}
+        detail = replace(detail, jel_codes=stored["jel_codes"] + [
+            label for label in detail.jel_codes if search.jel_code(label) not in known])
+    db.update_detail(conn, path, detail)
+    _rank(conn, path)
 
 
 def _rank(conn: sqlite3.Connection, path: str) -> None:
@@ -126,14 +148,16 @@ def rescore(conn: sqlite3.Connection) -> int:
 
 
 def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -> int:
-    """补上几期发出去时还没有的摘要。论文不会重发，只更新仪表盘和单篇归档。"""
+    """补上几期发出去时还没有的摘要，和旧版本存漏的内容。论文不会重发，只更新仪表盘和单篇归档。"""
     done = 0
-    for path in db.reported_without_detail(conn, limit):
+    for path in db.reported_incomplete(conn, limit):
         if client.stopped:
             break
         try:
             if fetch_and_store_detail(conn, client, path, commit=False).has_summary:
-                exporter.write_paper(db.row_to_dict(db.get_paper(conn, path)))
+                paper = db.row_to_dict(db.get_paper(conn, path))
+                if not paper["is_baseline"]:        # 基线论文没有发过简报，也就没有单篇归档
+                    exporter.write_paper(paper)
                 done += 1
             conn.commit()
         except Exception:  # 补旧论文失败不影响这次检查；归档没写成就整篇回滚，下次重来
@@ -141,7 +165,7 @@ def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -
             log.exception(_("Could not complete %s"), path)
     rescore(conn)
     if done:
-        log.info(_("Added abstracts to %d papers from earlier digests"), done)
+        log.info(_("Completed %d stored papers"), done)
     return done
 
 
@@ -176,8 +200,8 @@ def refresh_pdf_links(conn: sqlite3.Connection, limit: int) -> dict[str, int]:
     不是「论文页地址 + .pdf」），只能逐篇抓论文页取链接。新旧 PDF 是同一份文件
     （13 篇有总结的逐页比对过），所以页码锚点照样有效。
 
-    已抓过摘要的论文只换 PDF 地址（和缺失的页数），不重写正文、JEL 和评分：
-    旧站接口给的 JEL 带释义，比新站的全。还没抓过摘要的顺带把摘要补上。
+    已抓过摘要的论文只换 PDF 地址（和缺失的页数），不重写正文、JEL 和评分。
+    还没抓过摘要的、或者摘要是旧解析器存的，反正已经打开了论文页，顺带补上。
 
     BIS 新站自己的数据错误也在这里收拾（cleared）：
       * 新列表里没有、旧地址又被跳到别的论文的（WP1323 -> WP1242），两个链接都清掉；
@@ -212,9 +236,8 @@ def refresh_pdf_links(conn: sqlite3.Connection, limit: int) -> dict[str, int]:
                             failed += 1
                             log.warning(_("No usable PDF link on the paper page: %s"), path)
                         continue
-                    if not row["detail_fetched"] and detail.has_summary:
-                        db.update_detail(conn, path, detail)
-                        _rank(conn, path)
+                    if detail.has_summary and (not row["detail_fetched"] or db.is_outdated(row)):
+                        _store(conn, row, detail, path)
                     else:
                         db.update_pdf(conn, path, detail.pdf_url, detail.pdf_pages)
                     conn.commit()
@@ -314,7 +337,7 @@ def _check(
         # 为**所有**未报告的论文补详情，而不只是本次新插入的那批。
         # 上周抓详情失败、或上周发信失败留下来的论文，这次必须一并补齐，
         # 否则它们会带着空摘要被发出去。
-        pending = [r["path"] for r in db.unreported(conn) if not r["detail_fetched"]]
+        pending = [r["path"] for r in db.unreported(conn) if not r["detail_fetched"] or db.is_outdated(r)]
         for path in pending[: config.MAX_DETAIL_FETCH]:
             if client.stopped:
                 break

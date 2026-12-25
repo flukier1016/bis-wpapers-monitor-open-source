@@ -139,7 +139,8 @@ The digest is planned for Mondays at 01:07 UTC. To change that, edit `cron` in [
 
 - **Monitoring.** Point an uptime monitor at `/healthz?strict=1`. It answers 503 when no check has succeeded for `STALE_AFTER_DAYS` days or when the latest digest was not delivered. Plain `/healthz` only tells whether the process is running.
 - **Backups.** The database is the only record of what was already sent. If it is lost, the next start stores a new baseline, and papers that came out in between are never mailed. On your own server: `sqlite3 data/bis.db ".backup bis-backup.db"`.
-- **Updates.** Pull the new version, install the requirements again and restart. The database is upgraded at startup.
+- **Updates.** Pull the new version, install the requirements again and restart. The database is upgraded at startup. Papers that an earlier version stored less completely are read again over the next checks, `RETRY_REPORTED` of them each time.
+- **One process.** Run the app once per database, without `--workers`. Two copies would check at the same time and send the digest twice.
 - **PDF links of an old database.** BIS moved its files in August 2026. If you ran the monitor before that, repeat `curl -X POST -H "X-Admin-Token: YOUR_TOKEN" YOUR_SITE/admin/refresh-pdf-links` until it answers `"refreshed": 0`.
 - **Secrets.** Use HTTPS for remote access, and send the admin token as a header, never in an address, because addresses end up in logs. Do not commit `.env`, the database or recipient lists.
 
@@ -155,7 +156,7 @@ These decide how a check behaves:
 | `CHECK_BUDGET_SECONDS` | `3600`, or `600` with `EXTERNAL_MAILER=true` | Time limit for one check; `0` means no limit. Papers that were not reached wait for the next check |
 | `FETCH_RETRIES` | `3` | Extra attempts after a timeout, 429 or 5xx |
 | `FETCH_MAX_WAIT_SECONDS` | `60` | Longest wait before another attempt. If BIS asks for a longer pause, the check stops sending requests |
-| `RETRY_REPORTED` | `20` | How many older papers without an abstract to complete after each digest |
+| `RETRY_REPORTED` | `20` | How many older papers to complete after each check: those mailed without an abstract, then those stored by an earlier version |
 | `STALE_AFTER_DAYS` | `8` | Days without a successful check before the site warns |
 
 ### Change the ranking

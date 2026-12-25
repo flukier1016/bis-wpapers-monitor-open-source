@@ -4,6 +4,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from app import bis, config, db, pipeline, render
 from app.bis import PaperDetail, PaperStub
 
@@ -215,27 +217,91 @@ def test_a_page_without_a_sidebar_keeps_the_stored_metadata(conn) -> None:  # no
     assert (paper["jel_codes"], paper["pdf_pages"]) == (["E52"], 31)
 
 
-def test_records_left_incomplete_by_an_older_parser_are_fetched_again(tmp_path) -> None:
-    """旧解析器不认 h2 小标题（WP1380），也把占位句当成摘要（WP162）。升级后各重抓一次，只此一次。"""
-    path = tmp_path / "old.db"
-    whole = dict(focus="F.", contribution="C.", findings="N.", abstract="A.")
+WHOLE = dict(focus="F.", contribution="C.", findings="N.", abstract="A.")
+
+
+@pytest.fixture
+def older(conn, monkeypatch):  # noqa: F811
+    """旧版本留下的库。那时不认 h2 小标题（1380），把占位句当成摘要（0162、0411），也不收 Topics。"""
     records = {
+        "1407": (False, PaperDetail(abstract="Only the abstract survived.")),
         "1380": (False, PaperDetail(abstract="Only the abstract survived.")),
-        "1381": (False, PaperDetail(**whole)),
+        "1381": (False, PaperDetail(**WHOLE, jel_codes=["F34 - International Lending", "G15"])),
         "1300": (True, PaperDetail(abstract="A baseline paper with one section.")),
-        "0162": (True, PaperDetail(abstract="Abstract of BIS Working Papers No. 162")),
         "0411": (True, PaperDetail(abstract="Abstract of BIS Working Papers No 411 We examine how financial expansions end.")),
+        "0162": (True, PaperDetail(abstract="Abstract of BIS Working Papers No. 162")),
     }
-    with db.session(path) as store:
-        for series, (baseline, detail) in records.items():
-            db.insert_stub(store, PaperStub(f"/publ/work{series}", series, "T"), baseline=baseline)
-            db.update_detail(store, f"/publ/work{series}", detail)
-        store.execute("DELETE FROM meta")             # 升级之前的库没有这条记录
-    with db.session(path) as store:
-        rows = {r["series"]: r for r in store.execute("SELECT * FROM papers")}
-        assert {s for s, r in rows.items() if not r["detail_fetched"]} == {"1380", "0162", "0411"}
-        assert rows["1380"]["abstract"] and rows["0411"]["abstract"], "补齐之前先留着已有的内容"
-        assert rows["0162"]["abstract"] == ""
-        db.update_detail(store, "/publ/work1380", PaperDetail(abstract="BIS really has one section here."))
-    with db.session(path) as store:
-        assert db.get_paper(store, "/publ/work1380")["detail_fetched"] == 1, "不会每次启动都重抓"
+    for series, (baseline, detail) in records.items():
+        db.insert_stub(conn, make_stub(series, f"20{int(series) % 100:02d}-01-01"), baseline=baseline)
+        db.update_detail(conn, f"/publ/work{series}", detail)
+    db.mark_reported(conn, ["/publ/work1380", "/publ/work1381"])
+    conn.execute("UPDATE papers SET parser = ''")
+    conn.commit()
+    monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)
+    return conn
+
+
+def _page(series: str) -> PaperDetail:
+    return PaperDetail(**{name: f"New {name} of {series}." for name in WHOLE}, jel_codes=["F34", "F31"], topics=["Debt"])
+
+
+def _check(store, monkeypatch, **details) -> tuple[FakeClient, pipeline.RunResult]:
+    everything = {row["path"]: _page(row["series"]) for row in store.execute("SELECT * FROM papers")}
+    client = FakeClient([make_stub("1380")], {**everything, **{f"/publ/work{k[1:]}": v for k, v in details.items()}})
+    use_client(monkeypatch, client)
+    return client, pipeline.run_check(store, trigger="test")
+
+
+def _stored(store, series: str) -> dict:
+    return db.row_to_dict(db.get_paper(store, f"/publ/work{series}"))
+
+
+def test_papers_stored_by_an_older_version_are_completed_once(older, monkeypatch) -> None:
+    client, result = _check(older, monkeypatch)
+    assert client.fetched[0] == "/publ/work1407" and result.new_count == 1
+    assert "New findings of 1407." in Path(result.export_path).read_text(encoding="utf-8"), "要进简报的先补齐，再发"
+    assert set(client.fetched[1:]) == {f"/publ/work{n}" for n in ("1380", "1381", "1300", "0411", "0162")}
+    for series in ("1407", "1380", "1300", "0411"):
+        paper = _stored(older, series)
+        assert (paper["findings"], paper["topics"]) == (f"New findings of {series}.", ["Debt"])
+    assert _stored(older, "1381")["jel_codes"] == ["F34 - International Lending", "G15", "F31"], "旧站给的 JEL 带释义，留着"
+    archive = {p.name for p in (config.EXPORT_DIR / "papers").iterdir()}
+    assert archive == {"work1407.md", "work1380.md", "work1381.md"}, "基线论文没有单篇归档"
+
+    client, _ = _check(older, monkeypatch)
+    assert client.fetched == [], "只补一次"
+    # 退回旧版本用了一阵子：它不认识 parser 这一列，存下的论文又缺了一块
+    older.execute("UPDATE papers SET focus = '', findings = '', topics = '[]', parser = '' WHERE series = '1380'")
+    client, _ = _check(older, monkeypatch)
+    assert client.fetched == ["/publ/work1380"] and _stored(older, "1380")["topics"] == ["Debt"]
+
+
+def test_completing_an_older_record_never_loses_text(older, monkeypatch) -> None:
+    before = {series: _stored(older, series) for series in ("1381", "1380", "1300")}
+    client, _ = _check(older, monkeypatch, w1381=PaperDetail(abstract="A shorter page.", topics=["Debt"]),
+                       w1380=PaperDetail(jel_codes=["Z1"]), w1300=PaperDetail(moved_to="1242"))
+    after = {series: _stored(older, series) for series in before}
+    assert {name: after["1381"][name] for name in WHOLE} == WHOLE and after["1381"]["topics"] == ["Debt"]
+    for series in ("1380", "1300"):
+        assert (after[series]["abstract"], after[series]["jel_codes"]) == (before[series]["abstract"], before[series]["jel_codes"])
+        assert after[series]["detail_fetched"] == 1
+    client, _ = _check(older, monkeypatch)
+    assert client.fetched == ["/publ/work1380"], "1380 这次没读到，还要再试；1300 的地址已经是别的论文，不再试"
+
+
+def test_completing_is_spread_over_several_checks(older, monkeypatch) -> None:
+    monkeypatch.setattr(config, "RETRY_REPORTED", 2)
+    older.execute("UPDATE papers SET detail_fetched = 0 WHERE series = '1380'")
+    client, _ = _check(older, monkeypatch)
+    assert client.fetched == ["/publ/work1407", "/publ/work1380", "/publ/work1381"], "完全没有摘要的先补"
+    assert db.needs_detail(older, 10) == ["/publ/work0162", "/publ/work0411", "/publ/work1300"]
+    older.execute("UPDATE papers SET pdf_url = '', abstract_url = iif(series = '1300', 'https://www.bis.org/publ/work1300.htm', '')")
+    use_client(monkeypatch, FakeClient([], {"/publ/work1300": PaperDetail(**WHOLE, topics=["Debt"], pdf_url="https://www.bis.org/x.pdf")}))
+    assert pipeline.refresh_pdf_links(older, 5)["refreshed"] == 1
+    assert _stored(older, "1300")["topics"] == ["Debt"], "刷新 PDF 链接时已经打开了论文页，顺带补上"
+
+
+def test_placeholder_sentences_are_not_abstracts(older) -> None:
+    assert db.drop_placeholders(older) == 1 and db.drop_placeholders(older) == 0
+    assert (_stored(older, "0162")["abstract"], _stored(older, "0162")["detail_fetched"]) == ("", 0)
+    assert "financial expansions" in _stored(older, "0411")["abstract"], "后面还有正文的，补齐之前先留着"

@@ -466,7 +466,7 @@ CATALOG: dict[str, str] = {
     "The note has no series field": "总结缺少 series 字段",
     "No abstract text for %s yet; it will be retried": "未取到摘要正文，保持未抓取状态以便下次重试：%s",
     "Could not complete %s": "补抓摘要失败：%s",
-    "Added abstracts to %d papers from earlier digests": "已为往期简报里的 %d 篇论文补上摘要",
+    "Completed %d stored papers": "已补全库里的 %d 篇论文",
     "Backfill failed: %s": "回填失败：%s",
     "Backfilled %d of %d papers": "回填完成 %d/%d 篇",
     "%s: BIS redirects the old address to WP%s; cleared its links": "%s 的旧地址被 BIS 跳到了 WP%s，已清掉它的链接",
@@ -495,8 +495,6 @@ CATALOG: dict[str, str] = {
         "重走之后 BIS 列表仍有 %d 条重复；被漏掉的新论文等它列出来时再报告",
     "this check has used up its time": "这次检查的时间用完了",
     "BIS asked for a pause of {seconds:.0f} s": "BIS 要求停 {seconds:.0f} 秒",
-    "%d papers stored by an older parser are incomplete and will be fetched again":
-        "%d 篇论文是旧解析器存下的、内容不全，会重新抓取",
     "%s from %s; retry %d of %d in %.0f s": "%s，地址 %s；第 %d 次重试（共 %d 次），%.0f 秒后",
     "%s; reading it again from the first page": "%s；从第一页重新读",
     "BIS listing returned %d working papers (and %d appendices)": "BIS 列表返回 %d 篇工作论文（另有 %d 个附录）",

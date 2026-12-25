@@ -363,6 +363,7 @@ async def lifespan(app: FastAPI):
         # 先对账，再决定要不要补跑：上次若在发信窗口里被杀，这里把残局清干净，
         # 免得启动补跑读到过期的 last_run 又把同一封简报发第二遍。
         db.repair_html_entities(conn)
+        db.drop_placeholders(conn)
         pipeline.rescore(conn)
         fixed = db.reconcile_interrupted(conn)
         if fixed["runs"] or fixed["papers"]:
