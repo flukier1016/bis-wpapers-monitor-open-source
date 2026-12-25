@@ -99,7 +99,8 @@ jobs:
           bash .github/scripts/admin_api.sh "/admin/preview-digest?limit=3" 120 response.json \
             '(.subject|type) == "string" and (.html|type) == "string" and (.recipients|type) == "array" and (.recipients|length) > 0' \
             'subject, html, non-empty recipients'
-          while IFS= read -r address; do echo "::add-mask::$address"; done < <(jq -r '.recipients[]' response.json)
+          while IFS= read -r address; do echo "::add-mask::$address"; done \
+            < <(jq -r '.recipients[] | ., capture("<(?<only>[^<>]+)>").only' response.json)
           echo "subject=$(jq -r '.subject' response.json)" >> "$GITHUB_OUTPUT"
           echo "recipients=$(jq -r '.recipients | join(",")' response.json)" >> "$GITHUB_OUTPUT"
           jq -r '.html' response.json > digest.html
@@ -140,7 +141,8 @@ jobs:
 
           echo "### New papers: ${count}" >> "$GITHUB_STEP_SUMMARY"
           echo "delivery_id=$(jq -r '.delivery_id' response.json)" >> "$GITHUB_OUTPUT"
-          while IFS= read -r address; do echo "::add-mask::$address"; done < <(jq -r '.recipients[]' response.json)
+          while IFS= read -r address; do echo "::add-mask::$address"; done \
+            < <(jq -r '.recipients[] | ., capture("<(?<only>[^<>]+)>").only' response.json)
           echo "subject=$(jq -r '.subject' response.json)" >> "$GITHUB_OUTPUT"
           echo "recipients=$(jq -r '.recipients | join(",")' response.json)" >> "$GITHUB_OUTPUT"
           jq -r '.html' response.json > digest.html
@@ -168,6 +170,7 @@ jobs:
           html_body: file://digest.html
 
       - name: Confirm delivery (this marks the papers as reported)
+        id: confirm
         if: env.MODE == 'digest' && steps.prepare.outputs.count != '0' && steps.send.conclusion == 'success'
         env:
           DELIVERY_ID: ${{ steps.prepare.outputs.delivery_id }}
@@ -176,8 +179,13 @@ jobs:
           RETRIES: 7
         run: |
           set -euo pipefail
-          bash .github/scripts/admin_api.sh "/admin/confirm-delivery?delivery_id=${DELIVERY_ID}" 120 confirm.json \
-            '.ok == true' 'ok is true'
+          if ! bash .github/scripts/admin_api.sh "/admin/confirm-delivery?delivery_id=${DELIVERY_ID}" 120 confirm.json \
+            '.ok == true' 'ok is true'; then
+            help="Do not run this job again: it would send the mail again. When the service answers, confirm the delivery yourself, or the next digest will repeat these papers: curl -X POST -H 'X-Admin-Token: YOUR_TOKEN' 'YOUR_SITE/admin/confirm-delivery?delivery_id=${DELIVERY_ID}'"
+            echo "::error title=The mail is out, but the service does not know it::${help}"
+            printf '### The mail is out, but the service does not know it\n\n%s\n' "$help" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           jq . confirm.json
           echo "Delivery confirmed; the papers are marked as reported." >> "$GITHUB_STEP_SUMMARY"
 

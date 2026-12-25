@@ -141,7 +141,7 @@ The other commands on this page start in the folder of the app. To get there lat
 
 7. Open **Actions → Weekly digest → Run workflow**. `dry-run` runs a check without mail; `preview` mails the three newest papers as a sample.
 
-The digest is planned for Mondays at 01:07 UTC. To change that, edit `cron` in [`weekly-digest.yml`](.github/workflows/weekly-digest.yml). GitHub often starts scheduled runs late: in November and December 2026, those of this repository began 6 to 14 hours after the planned time. Nothing is lost by that, but if the hour matters, choose way A. If something is missing or fails, the run says what to fix.
+The digest is planned for Mondays at 01:07 UTC. To change that, edit `cron` in [`weekly-digest.yml`](.github/workflows/weekly-digest.yml). GitHub often starts scheduled runs late: in November and December 2026, those of this repository began 6 to 14 hours after the planned time. Nothing is lost by that, but if the hour matters, choose way A. If something is missing or fails, the run says what to fix. Read that before you run it again: when only the last call failed, the mail is already out.
 
 ### Keep it running
 
