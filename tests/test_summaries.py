@@ -11,6 +11,9 @@ from pathlib import Path
 import pytest
 
 from app import db, render, summaries
+from app.bis import PaperStub
+
+from test_pages import client  # noqa: F401
 
 REPO_SUMMARIES = Path(__file__).resolve().parent.parent / "summaries"
 
@@ -193,9 +196,60 @@ def test_upsert_is_idempotent(conn) -> None:
     assert summaries.get(conn, "1346")["title_zh"] == "改过的标题"
 
 
-def test_upsert_requires_series(conn) -> None:
-    with pytest.raises(ValueError):
-        summaries.upsert(conn, {"title_zh": "没有刊号"})
+# 写笔记时容易写错的形状 -> 报错里要点名的字段
+WRONG_SHAPES = [
+    ({"series": None}, "series must be the number"), ({"series": "WP1346"}, "series must be the number"),
+    ({"title_zh": ["x"]}, "title_zh must be text"), ({"core_findings": "只有一条"}, "core_findings must be a list"),
+    ({"core_findings": [{"x": 1}]}, "core_findings[0] must be text"), ({"key_evidence": ["Table 4: 0.35"]}, "key_evidence[0] must be an object"),
+    ({"key_evidence": [{"number": "1"}, {"number": [0.35]}]}, "key_evidence[1].number must be text"), ({"thesis": "x"}, "thesis must be an object"),
+    ({"thesis": {"related_series": "1352"}}, "thesis.related_series must be a list"), ({"review": "passed"}, "review must be an object"),
+    ({"review": {"caveats": "x"}}, "review.caveats must be a list"), ({"source_chars": "many"}, "source_chars must be a whole number"),
+    ({"pdf_page_offset": [3]}, "pdf_page_offset must be a whole number"),
+]
+
+
+@pytest.mark.parametrize("wrong, says", WRONG_SHAPES, ids=[str(wrong)[:50] for wrong, _says in WRONG_SHAPES])
+def test_one_broken_note_does_not_stop_the_service(conn, tmp_path: Path, caplog, wrong, says) -> None:
+    good = {**SAMPLE, "series": "1352"}
+    for name, note in (("1346", {**SAMPLE, **wrong}), ("1352", good)):
+        (tmp_path / f"work{name}.json").write_text(json.dumps(note), encoding="utf-8")
+    assert summaries.load_from_disk(conn, tmp_path) == 1
+    assert summaries.series_with_summary(conn) == {"1352"}
+    assert "work1346.json" in caplog.text and says in caplog.text
+
+
+@pytest.mark.parametrize("content", ["[]", '"x"', "7", "null"])
+def test_a_note_that_is_no_object_is_skipped(conn, tmp_path: Path, caplog, content) -> None:
+    (tmp_path / "work1346.json").write_text(content, encoding="utf-8")
+    assert summaries.load_from_disk(conn, tmp_path) == 0 and "The note must be an object" in caplog.text
+
+
+def test_numbers_in_a_note_are_shown_as_written(client) -> None:  # noqa: F811
+    """系数写成 0.35 而不是 "0.35" 很常见，页面和导出都要照样能打开。"""
+    note = {**SAMPLE, "series": 1346, "key_evidence": [{"anchor": "Table 4", "number": 0.35, "coef": 0.35, "se": 0.1, "detail": 7}],
+            "thesis": {"theme": 1, "related_series": [1352]}, "review": {"status": "passed", "rounds": 2, "caveats": [3]}}
+    with db.session() as store:
+        db.insert_stub(store, PaperStub("/publ/work1346", "1346", "T"), baseline=True)
+        summaries.upsert(store, note)
+    page = client.get("/paper/1346")
+    assert page.status_code == 200 and "0.35" in page.text and "/paper/1352" in page.text
+    for path in ("/thesis", "/thesis/1346.md", "/thesis.md"):
+        assert client.get(path).status_code == 200
+
+
+def test_a_deleted_file_takes_its_note_along(conn, tmp_path: Path, caplog) -> None:
+    for series in ("1346", "1352", "1353"):
+        (tmp_path / f"work{series}.json").write_text(json.dumps({**SAMPLE, "series": series}), encoding="utf-8")
+    assert summaries.load_from_disk(conn, tmp_path) == 3
+    (tmp_path / "work1352.json").unlink()
+    (tmp_path / "work1353.json").write_text("{ 改到一半", encoding="utf-8")
+    assert summaries.load_from_disk(conn, tmp_path) == 1
+    assert summaries.series_with_summary(conn) == {"1346", "1353"}, "写坏的那份先用之前的版本"
+    # 复制一份当模板、忘了改刊号
+    (tmp_path / "work1404.json").write_text(json.dumps({**SAMPLE, "title_zh": "新的一篇"}), encoding="utf-8")
+    summaries.load_from_disk(conn, tmp_path)
+    assert summaries.get(conn, "1346")["title_zh"] == SAMPLE["title_zh"] and "work1404.json" in caplog.text
+    assert summaries.load_from_disk(conn, tmp_path / "gone") == 0 and summaries.count(conn) == 0
 
 
 def test_load_from_disk(conn, tmp_path: Path) -> None:

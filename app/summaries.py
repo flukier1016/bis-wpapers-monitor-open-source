@@ -18,7 +18,7 @@ import json
 import logging
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import db
 from .i18n import _
@@ -107,25 +107,73 @@ def init(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def upsert(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
-    series = str(data.get("series", "")).strip()
-    if not series:
-        raise ValueError(_("The note has no series field"))
+# 笔记是手写的 JSON，最容易错的是形状。页面照着固定的形状渲染：该是列表的写成一段文字，会被拆成
+# 一个字一条；该是文字的写成数字，整页打不开。所以在载入时就核对，并说出是哪个字段
+_LIST_FIELDS = {"related_series", "research_gaps", "caveats"}
+
+
+def _single(value: Any, name: str) -> Any:
+    if isinstance(value, (dict, list)):
+        raise ValueError(_("{name} must be text").format(name=name))
+    return value
+
+
+def _text(value: Any, name: str) -> str:
+    return "" if _single(value, name) is None else str(value)
+
+
+def _number(value: Any, name: str) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        raise ValueError(_("{name} must be a whole number").format(name=name)) from None
+
+
+def _items(value: Any, name: str, read: Callable[[Any, str], Any] = _text) -> list[Any]:
+    if not isinstance(value or [], list):
+        raise ValueError(_("{name} must be a list").format(name=name))
+    return [read(item, f"{name}[{index}]") for index, item in enumerate(value or [])]
+
+
+def _object(value: Any, name: str, read: Callable[[Any, str], Any] = _text) -> dict[str, Any]:
+    if not isinstance(value or {}, dict):
+        raise ValueError(_("{name} must be an object").format(name=name))
+    return {key: (_items if key in _LIST_FIELDS else read)(item, f"{name}.{key}") for key, item in (value or {}).items()}
+
+
+def _columns(data: Any) -> dict[str, Any]:
+    """一份笔记 -> summaries 表的一行。形状不对就报错。"""
+    if not isinstance(data, dict):
+        raise ValueError(_("{name} must be an object").format(name=_("The note")))
+    series = _text(data.get("series"), "series").strip()
+    if not (series.isascii() and series.isdigit()):
+        raise ValueError(_("series must be the number of the paper"))
 
     values: dict[str, Any] = {"series": series}
     for field in _TEXT_FIELDS:
-        values[field] = str(data.get(field, "") or "")
-    for field in _JSON_FIELDS:
-        default: Any = {} if field in ("thesis", "review") else []
-        values[field] = json.dumps(data.get(field, default), ensure_ascii=False)
-    values["theme"] = str((data.get("thesis") or {}).get("theme", ""))
-    values["source_chars"] = int(data.get("source_chars") or 0)
-    values["pdf_page_offset"] = int(data.get("pdf_page_offset") or 0)
-    values["pdf_page_valid_until"] = int(data.get("pdf_page_valid_until") or 0)
+        values[field] = _text(data.get(field), field)
+    parts: dict[str, Any] = {
+        "core_findings": _items(data.get("core_findings"), "core_findings"),
+        "key_evidence": _items(data.get("key_evidence"), "key_evidence", _object),
+        "thesis": _object(data.get("thesis"), "thesis"),
+        "review": _object(data.get("review"), "review", _single),
+    }
+    for field, value in parts.items():
+        values[field] = json.dumps(value, ensure_ascii=False)
+    values["theme"] = parts["thesis"].get("theme", "")
+    for field in ("source_chars", "pdf_page_offset", "pdf_page_valid_until"):
+        values[field] = _number(data.get(field), field)
 
-    status = str((data.get("review") or {}).get("status", "") or "pending")
+    status = parts["review"].get("status")
     values["review_status"] = status if status in REVIEW_STATES else "pending"
+    return values
 
+
+def upsert(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
+    _write(conn, _columns(data))
+
+
+def _write(conn: sqlite3.Connection, values: dict[str, Any]) -> None:
     columns = ", ".join(values)
     placeholders = ", ".join("?" for _value in values)
     updates = ", ".join(f"{c}=excluded.{c}" for c in values if c != "series")
@@ -137,18 +185,25 @@ def upsert(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
 
 
 def load_from_disk(conn: sqlite3.Connection, directory: Path | None = None) -> int:
-    """把 summaries/*.json 全部载入数据库。启动时调用，幂等。"""
-    root = Path(directory or SUMMARY_DIR)
-    if not root.is_dir():
-        return 0
-    loaded = 0
-    for path in sorted(root.glob("work*.json")):
+    """让数据库里的笔记和 summaries/*.json 一致。启动时调用，幂等。
+
+    文件是唯一的来源：删掉文件，笔记也跟着消失。写坏的只跳过那一份，
+    之前载入过的版本留着，不能让一份笔记拦住整个服务启动。
+    """
+    loaded, found = 0, set()
+    for path in sorted(Path(directory or SUMMARY_DIR).glob("work*.json")):
+        name = path.stem.removeprefix("work")
+        found.add(name)
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            upsert(conn, data)
+            values = _columns(json.loads(path.read_text(encoding="utf-8")))
+            if values["series"] != name:        # 复制一份当模板、忘了改刊号，会盖掉原来那篇的笔记
+                raise ValueError(_("its series field says {series}").format(series=values["series"]))
+            _write(conn, values)
             loaded += 1
-        except (json.JSONDecodeError, ValueError, OSError) as exc:
+        except Exception as exc:
             log.error(_("Could not load the Chinese note %s: %s"), path.name, exc)
+    for series in series_with_summary(conn) - found:
+        conn.execute("DELETE FROM summaries WHERE series = ?", (series,))
     conn.commit()
     if loaded:
         log.info(_("Loaded %d Chinese research notes"), loaded)
