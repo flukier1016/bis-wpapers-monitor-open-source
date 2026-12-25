@@ -29,11 +29,11 @@ import logging
 import sqlite3
 import traceback
 from dataclasses import dataclass, field, replace
-from difflib import SequenceMatcher
+from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Iterable, Sequence
 
-from . import config, db, exporter, mailer, ranking, scoring, search
+from . import config, db, exporter, identity, mailer, ranking, scoring, search
 from .bis import BisClient, PaperDetail, PaperStub
 from .i18n import _, _n
 
@@ -118,7 +118,9 @@ def _store(conn: sqlite3.Connection, row: sqlite3.Row | None, detail: PaperDetai
 
     正文以段数多的那一份为准，它缺的段落用另一份的；JEL 留着原来的，因为旧站接口给的带释义。
     """
-    if row is not None and row["detail_fetched"]:
+    if row is not None and row["parser"] == db.DOUBTFUL:
+        db.clear_detail(conn, path)
+    elif row is not None and row["detail_fetched"]:
         stored = db.row_to_dict(row)
         texts = [{name: getattr(detail, name) for name in _SECTIONS}, {name: stored[name] for name in _SECTIONS}]
         texts.sort(key=lambda text: -sum(map(bool, text.values())))
@@ -136,12 +138,14 @@ def _rank(conn: sqlite3.Connection, path: str) -> None:
     db.update_score(conn, path, score.total, score.why, score.parts)
 
 
-def _update_archive(conn: sqlite3.Connection, path: str) -> None:
-    """论文的内容补全之后，单篇归档跟着重写。基线论文和还没进过简报的没有归档。"""
+def _update_archive(conn: sqlite3.Connection, path: str) -> bool:
+    """论文的内容变了之后，单篇归档跟着重写。基线论文和还没进过简报的没有归档，返回 False。"""
     paper = db.row_to_dict(db.get_paper(conn, path))
-    if paper["reported_at"] and not paper["is_baseline"]:
-        _rank(conn, path)
-        exporter.write_paper(db.row_to_dict(db.get_paper(conn, path)))
+    if not paper["reported_at"] or paper["is_baseline"]:
+        return False
+    _rank(conn, path)
+    exporter.write_paper(db.row_to_dict(db.get_paper(conn, path)))
+    return True
 
 
 def rescore(conn: sqlite3.Connection) -> int:
@@ -307,48 +311,70 @@ def _guard_listing(conn: sqlite3.Connection, count: int, baseline: bool) -> None
         )
 
 
-# 一次最多替几篇论文换刊号。再多就不像录入时的笔误，而是列表的版面变了、标题读错了
-MAX_RENUMBERED = 3
+# 一次检查里，已知论文最多有几篇换了刊号、几篇换成了另一篇或者另一个标题。同一天最多发过 7 篇，
+# 一整批都标错一位也还算更正；再多就是列表的版面变了，照存的话整个库都会张冠李戴
+MAX_MOVED = 10
+MAX_REPLACED = 3
 
 
-def _follow_renumbering(conn: sqlite3.Connection, stubs: Sequence[PaperStub]) -> None:
-    """BIS 有时先把刊号标错，过后再改：同一个刊号下换成了另一篇论文。
+def _take_listing(conn: sqlite3.Connection, stubs: Sequence[PaperStub], notes: list[str]) -> None:
+    """把列表存进库里：新论文入库，已知论文刷新标题、作者、日期和论文页地址。
 
-    这里认论文只认刊号，不处理的话，改了刊号的那篇会再报一遍，真正属于这个刊号的那篇永远不报，
-    页面上还是一篇的标题配另一篇的摘要。所以存下的内容跟着论文走，腾出来的刊号按新论文算。
+    BIS 有时先把刊号或标题标错，过后再改，所以先认清哪一条是哪一篇（规则见 identity.py）：
+    存下的内容跟着论文走，腾出来的刊号按新论文算。notes：要让使用者知道的问题，写进运行历史。
     """
-    stored = {row["path"]: row for row in conn.execute("SELECT path, title, authors, is_baseline FROM papers")}
-    listed = {stub.path: stub for stub in stubs}
-    settled = {path for path in stored.keys() & listed.keys()
-               if stored[path]["title"].casefold() == listed[path].title.casefold()}
-    # 标题 -> 它现在的条目。标题没变的刊号不算，免得和同名的旧论文弄混
-    now = {stub.title.casefold(): stub for stub in stubs if stub.path not in settled}
-    moves: dict[str, PaperStub] = {}
-    gone: list[PaperStub] = []
-    for path in stored.keys() - settled:
-        old, stub = stored[path], listed.get(path)
-        if home := now.pop(old["title"].casefold(), None):
-            moves[path] = home
-        elif stub and not set(json.loads(old["authors"])) & set(stub.authors) and (
-            SequenceMatcher(None, old["title"].casefold(), stub.title.casefold()).ratio() < 0.5
-        ):
-            gone.append(stub)
-    if not moves and not gone:
-        return
-    if len(moves) + len(gone) > MAX_RENUMBERED:
-        log.error(_("%d known papers now have another title and other authors; BIS may have changed its layout"), len(moves) + len(gone))
-        return
-    for path, stub in moves.items():
-        log.warning(_("BIS renumbered %r: %s is now %s"), stub.title, path, stub.path)
-    for stub in gone:
-        log.warning(_("%s is now another paper: %r instead of %r"), stub.path, stub.title, stored[stub.path]["title"])
-    # 搬过去的刊号下若还有别的论文，它已经不在列表上了
-    taken = {stub.path for stub in moves.values()} - set(moves)
-    db.renumber(conn, moves, {stub.path for stub in gone} | taken)
-    for stub in gone:                           # 基线里的只换内容，不当新论文报
-        db.insert_stub(conn, stub, baseline=bool(stored[stub.path]["is_baseline"]))
-    for stub in moves.values():
-        _update_archive(conn, stub.path)
+    rows = _all_papers(conn)
+    known = {key: identity.Known(row["title"], row["authors"], row["abstract_url"])
+             for key, row in (rows | {key: db.row_to_dict(row) for key, row in db.parked(conn).items()}).items()}
+    listed = {stub.path: _choose_twin(known.get(stub.path), stub, notes) for stub in stubs}
+
+    found = identity.match(known, listed)
+    replaced = found.dropped + found.retitled
+    if config.MIN_LIST_RATIO > 0 and (len(found.moves) > MAX_MOVED or len(replaced) > MAX_REPLACED):
+        raise IncompleteListing(
+            _("{count} known papers suddenly have another number or title. BIS may have changed its layout, so nothing was stored.")
+            .format(count=len(found.moves) + len(replaced)))
+    for key, stub in found.moves.items():
+        log.warning(_("BIS renumbered %r: %s is now %s"), stub.title, key, stub.path)
+    for path in found.dropped:
+        log.warning(_("%s is now another paper: %r instead of %r"), path, listed[path].title, known[path].title)
+    for path in found.retitled:
+        log.warning(_("%s has quite another title: %r instead of %r; its text will be read again"),
+                    path, listed[path].title, known[path].title)
+    if found.moves or found.dropped:
+        db.renumber(conn, found.moves, found.dropped)
+    db.reread(conn, found.retitled, parser=db.DOUBTFUL)
+
+    for path, stub in listed.items():
+        # 刊号给了另一篇、原来那篇在基线里：多半是旧档案的更正，只换内容，不当新论文报
+        old = rows[path] if path in found.dropped else None
+        db.insert_stub(conn, stub, baseline=bool(old and old["is_baseline"] and stub.pub_date <= old["first_seen_at"][:10]))
+
+    # 单篇归档跟着换，和库里的改动一起提交：写不成就整个回滚，下次重来
+    fields = ("title", "authors", "pub_date", "abstract_url")
+    changed = [path for path, row in _all_papers(conn).items()
+               if path in rows and any(row[name] != rows[path][name] for name in fields)]
+    written = {path for path in {*changed, *(stub.path for stub in found.moves.values())} if _update_archive(conn, path)}
+    stale = [path for path in (*found.moves, *found.dropped) if path not in written]
+    if written or stale:
+        exporter.remove_papers(stale)
+        exporter.write_index()
+
+
+def _all_papers(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    return {row["path"]: db.row_to_dict(row) for row in conn.execute("SELECT * FROM papers")}
+
+
+def _choose_twin(old: identity.Known | None, stub: PaperStub, notes: list[str]) -> PaperStub:
+    """同一刊号下有两条时，留着库里已有的那篇。另一条要是新的，可能是标错刊号的另一篇，要说出来。"""
+    entries = [stub, *stub.twins]
+    chosen = next((entry for entry in entries if old and identity.same_title(old, entry)), stub)
+    for other in entries:
+        if not identity.alike(chosen.title, other.title) and other.pub_date >= (date.today() - timedelta(days=60)).isoformat():
+            notes.append(_("No {number} is listed twice; {second} was left out in favor of {first}")
+                         .format(number=stub.series, first=chosen.title[:80], second=other.title[:80]))
+            log.error(_("Left out of this check: %s"), notes[-1])
+    return chosen
 
 
 def _archive_digest(conn: sqlite3.Connection, papers: Sequence[dict[str, Any]]) -> Path:
@@ -398,13 +424,16 @@ def _check(
         stubs: list[PaperStub] = client.fetch_list()
         result.listed_count = len(stubs)
         result.left_out = client.unreadable
-        db.set_left_out(conn, run_id, client.unreadable)
+        db.set_left_out(conn, run_id, result.left_out)
+        conn.commit()
         _guard_listing(conn, len(stubs), baseline)
 
-        _follow_renumbering(conn, stubs)
-        for stub in stubs:
-            # 对已知论文也走一遍：顺带刷新 BIS 事后更正过的标题/作者
-            db.insert_stub(conn, stub, baseline=baseline)
+        if baseline:
+            for stub in stubs:
+                db.insert_stub(conn, stub, baseline=True)
+        else:
+            _take_listing(conn, stubs, result.left_out)
+            db.set_left_out(conn, run_id, result.left_out)
         conn.commit()
 
         if baseline:
@@ -519,6 +548,8 @@ def _check(
         return result
 
     except Exception as exc:
+        # 做了一半的改动不能随这条失败记录一起存下。信已经交出去、还没记完的不怕丢：投递账本里有
+        conn.rollback()
         log.exception(_("The check failed"))
         result.status = "error"
         result.error = f"{type(exc).__name__}: {exc}"

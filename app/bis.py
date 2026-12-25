@@ -82,6 +82,7 @@ class PaperStub:
     pub_date: str = ""              # YYYY-MM-DD
     source_url: str = ""            # 新站论文页；旧站接口来的条目为空
     teaser: str = ""                # 列表卡片上的截断摘要，论文页抓不到时顶上
+    twins: list["PaperStub"] = field(default_factory=list)  # 同一刊号下没有采用的其他条目
 
     @property
     def abstract_url(self) -> str:
@@ -714,7 +715,8 @@ class BisClient:
         if repeated:
             log.warning(_("The BIS listing still repeats %d entries; papers it left out will be reported once it lists them"), repeated)
 
-        # 同一刊号偶尔挂两个地址（另一个以 -0 结尾），标题一样，或者作者和日期都一样的，合并成一条。
+        # 同一刊号偶尔挂两个地址：另一个以 -0 结尾（WP142、978、1105、1234），或者是同一篇的旧标题
+        # （WP944，作者和日期都一样）。合并成一条，没用上的记在 twins 里。
         # 其余的不知道刊号该归谁，两篇都先不收：库里已有的那篇原样留着，另一篇等 BIS 改对刊号后再报
         unique: dict[str, PaperStub] = {}
         unclear: set[str] = set()
@@ -727,7 +729,9 @@ class BisClient:
             same_authors = bool(paper.authors) and set(paper.authors) == set(previous.authors)
             if same_title or (same_authors and paper.pub_date == previous.pub_date):
                 if previous.source_url.endswith("-0") and not paper.source_url.endswith("-0"):
-                    unique[paper.path] = paper
+                    previous, paper = paper, previous
+                    unique[previous.path] = previous
+                previous.twins += [*paper.twins, paper]
                 continue
             unclear.add(paper.path)
             unreadable.append(

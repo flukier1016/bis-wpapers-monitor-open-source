@@ -255,7 +255,11 @@ The app walks the paginated BIS publications listing and queries paper pages, st
 
 **Delivery.** Papers count as reported only after a digest was sent; if that fails, they are part of the next one. Without a mail account, the archive and the website count as the delivery; with an incomplete one, such as a password but no `MAIL_TO`, new papers wait until it is complete. A check without email marks nothing as reported. If the process dies while a mail is being sent, nobody can tell whether it arrived, so exactly one delivery cannot be guaranteed.
 
-The BIS website can change without notice, which may break retrieval. A full check currently requests about 140 listing pages, using a configurable delay. If the total changes on the way, the app reads the list once more; if the count still does not match, the check fails and nothing is stored. BIS also lists supplemental appendices without a working-paper number; those are counted for completeness but are not treated as separate papers. One paper with two addresses counts once. An entry with an obvious mistake, such as no number or the number of another paper, is left out and named in the run history, and the paper is reported once BIS corrects it; more than three such entries stop the check, because then the layout has probably changed. Tests use saved page fixtures; they detect regressions against those snapshots but do **not** detect an upstream change by themselves. Review service logs and verify live behavior separately.
+The BIS website can change without notice, which may break retrieval. A full check currently requests about 140 listing pages, using a configurable delay. If the total changes on the way, the app reads the list once more; if the count still does not match, the check fails and nothing is stored. BIS also lists supplemental appendices without a working-paper number; those are counted for completeness but are not treated as separate papers. One paper with two addresses counts once. An entry with an obvious mistake, such as no number or the number of another paper, is left out and named in the run history, and the paper is reported once BIS corrects it; more than three such entries stop the check, because then the layout has probably changed.
+
+When BIS corrects the number of a paper, its record, its archive file and the latest digest follow; the paper is recognized by its page address, title and authors, and is not mailed again. If more than ten known papers have another number at once, or more than three another title, the layout has probably changed: the check fails and stores nothing. If BIS really changed that many, set `MIN_LIST_RATIO=0` for one check.
+
+Tests use saved page fixtures; they detect regressions against those snapshots but do **not** detect an upstream change by themselves. Review service logs and verify live behavior separately.
 
 The optional `/thesis` collection contains existing **Chinese-language research notes**. Their review statuses describe the project's checks, not a guarantee of accuracy. Verify figures and attribution against the original paper before citing. Notes are unofficial, not BIS translations, and the BIS does not guarantee their accuracy or completeness. Each note links to its original source when the corresponding paper is available.
 
@@ -266,6 +270,13 @@ The optional `/thesis` collection contains existing **Chinese-language research 
 ```
 
 No live email or production service is needed for the test suite.
+
+The digests, the feed and the exported notes are compared word for word with the samples in `tests/golden/`. After an intended change, record them again and read the difference:
+
+```bash
+RECORD=1 .venv/bin/python -m pytest tests/test_golden.py
+git diff tests/golden
+```
 
 ## License and third-party material
 

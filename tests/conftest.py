@@ -23,7 +23,7 @@ for _name in list(os.environ):
 os.environ["UI_LANG"] = "en"
 
 
-from app import i18n, ranking, site_defaults  # noqa: E402  要等上面的环境清理做完
+from app import config, i18n, ranking, site_defaults  # noqa: E402  要等上面的环境清理做完
 
 # 各份副本自己的措辞和开关不进共用测试；要测它们的副本另写测试文件
 site_defaults.TRANSLATIONS = {}
@@ -49,6 +49,15 @@ def lang(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Lan
 def built_in_ranking() -> None:
     """排序规则读进来就缓存着；每个测试都从内置规则开始。"""
     ranking._state = ranking._State(ranking.parse(ranking.BUILT_IN.read_text(encoding="utf-8")))
+
+
+@pytest.fixture(autouse=True)
+def own_data_folder(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """数据默认放在 ./data。漏了改道的测试会把编的论文写进本机真正的归档和库里。"""
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "unnamed.db")
+    monkeypatch.setattr(config, "EXPORT_DIR", tmp_path / "archive")
+    monkeypatch.setattr(config, "BASELINE_MARKER", tmp_path / config.BASELINE_MARKER.name)
 
 
 @pytest.fixture(autouse=True)

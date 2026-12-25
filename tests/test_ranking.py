@@ -280,8 +280,10 @@ def test_scores_follow_later_changes_to_a_paper(store, monkeypatch) -> None:
     db.mark_reported(store, ["/publ/work1400", "/publ/work1401"])
     renamed = PaperStub("/publ/work1400", "1400", "Money markets", teaser="On swaps.")
     rest = [PaperStub(f"/publ/work{n}", n, "Repo markets", teaser="On swaps.") for n in ("1401", "1402")]
-    # 摘要还没上、JEL 先有了：发过简报的论文走 complete_reported
-    fake = FakeClient([renamed, *rest], details={"/publ/work1401": PaperDetail(jel_codes=["F31"], pdf_pages=20)})
+    # 标题整个换了，正文要重抓一遍；另一篇摘要还没上、JEL 先有了，走 complete_reported
+    fake = FakeClient([renamed, *rest], details={
+        "/publ/work1400": PaperDetail(abstract="Bonds.", findings="F.", jel_codes=["E43"]),
+        "/publ/work1401": PaperDetail(jel_codes=["F31"], pdf_pages=20)})
     use_client(monkeypatch, fake)
     monkeypatch.setattr(config, "MIN_BASELINE_PAPERS", 1)
     assert pipeline.run_check(store, send_email=False).status == "ok"

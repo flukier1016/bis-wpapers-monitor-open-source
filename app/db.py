@@ -91,6 +91,9 @@ CREATE TABLE IF NOT EXISTS deliveries (
 );
 CREATE INDEX IF NOT EXISTS idx_deliveries_status ON deliveries(status);
 
+-- 刊号给了别的论文、自己又不在列表上的论文：整行存成 JSON，等它带着新刊号回来
+CREATE TABLE IF NOT EXISTS parked (id INTEGER PRIMARY KEY, paper TEXT NOT NULL);
+
 -- 这份库自己的状态，例如数据修补做到第几版
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
@@ -265,13 +268,59 @@ def insert_stub(conn: sqlite3.Connection, stub: PaperStub, *, baseline: bool) ->
     )
 
 
-def renumber(conn: sqlite3.Connection, moves: dict[str, PaperStub], dropped: Iterable[str]) -> None:
-    """moves：原来的 path -> 它现在在列表上的条目。dropped：列表上已经没有的论文，删掉。"""
-    conn.executemany("DELETE FROM papers WHERE path = ?", [(path,) for path in dropped])
+def parked(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    return {f"parked {row['id']}": json.loads(row["paper"]) for row in conn.execute("SELECT * FROM parked ORDER BY id")}
+
+
+def renumber(conn: sqlite3.Connection, moves: dict[str, PaperStub], dropped: Sequence[str]) -> None:
+    """moves：原来的 path（或者 parked 里的名字）-> 它现在在列表上的条目。
+
+    dropped：刊号给了别的论文、自己又不在列表上的，先收进 parked。
+    """
+    for path in dropped:
+        conn.execute("INSERT INTO parked (paper) VALUES (?)", (json.dumps(dict(get_paper(conn, path)), ensure_ascii=False),))
+        conn.execute("DELETE FROM papers WHERE path = ?", (path,))
     # 两篇可能互换刊号，直接改会撞上主键，所以先挪到临时名下
-    conn.executemany("UPDATE papers SET path = 'moving ' || path WHERE path = ?", [(path,) for path in moves])
+    waiting = parked(conn)
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(papers)")}
+    for path in moves:
+        if paper := waiting.get(path):
+            paper = {name: value for name, value in paper.items() if name in columns} | {"path": f"moving {path}"}
+            conn.execute(f"INSERT INTO papers ({', '.join(paper)}) VALUES ({', '.join('?' * len(paper))})", list(paper.values()))
+            conn.execute("DELETE FROM parked WHERE 'parked ' || id = ?", (path,))
+        else:
+            conn.execute("UPDATE papers SET path = 'moving ' || path WHERE path = ?", (path,))
     conn.executemany("UPDATE papers SET path = ?, series = ? WHERE path = 'moving ' || ?",
                      [(stub.path, stub.series, path) for path, stub in moves.items()])
+    reread(conn, [stub.path for stub in moves.values()])
+
+    # 记着这些论文的地方一起改：最近一期简报、还没确认的投递、没送出去的那份归档
+    now = {path: "" for path in dropped} | {path: stub.path for path, stub in moves.items()}
+    for table, column in (("runs", "new_paths"), ("deliveries", "paths")):
+        for row in conn.execute(f"SELECT id, {column} AS paths FROM {table} WHERE {column} != '[]'").fetchall():
+            paths = json.loads(row["paths"])
+            if not now.keys().isdisjoint(paths):
+                paths = [now.get(path, path) for path in paths if now.get(path, path)]
+                conn.execute(f"UPDATE {table} SET {column} = ? WHERE id = ?", (json.dumps(paths), row["id"]))
+    set_meta(conn, "digest", " ".join(filter(None, (now.get(word, word) for word in get_meta(conn, "digest").split()))))
+
+
+DOUBTFUL = "?"
+
+
+def reread(conn: sqlite3.Connection, paths: Iterable[str], *, parser: str = "") -> None:
+    """论文页换了，摘要和 PDF 地址要重抓一次。抓到之前留着现有的；基线里本来就没抓过的不用管。
+
+    parser=DOUBTFUL：连现有的内容是不是这一篇的都不敢说，抓到新的就整个换掉，不和旧的拼在一起。
+    """
+    conn.executemany("UPDATE papers SET parser = ?, tried_at = '' WHERE path = ? AND (detail_fetched = 1 OR is_baseline = 0)",
+                     [(parser, path) for path in paths])
+
+
+def clear_detail(conn: sqlite3.Connection, path: str) -> None:
+    conn.execute(
+        "UPDATE papers SET focus = '', contribution = '', findings = '', abstract = '', jel_codes = '[]', keywords = '[]',"
+        " topics = '[]', pdf_pages = NULL, pdf_size_kb = NULL, pdf_url = '' WHERE path = ?", (path,))
 
 
 def update_detail(
@@ -382,6 +431,8 @@ def mark_reported(conn: sqlite3.Connection, paths: Sequence[str]) -> None:
         "UPDATE papers SET reported_at = ? WHERE path = ? AND reported_at IS NULL",
         [(stamp, p) for p in paths],
     )
+    if not set(paths).isdisjoint(get_meta(conn, "digest").split()):
+        set_meta(conn, "digest", "")            # 这份归档送出去了，以后不能再被换掉
 
 
 # ---------------------------------------------------------------- 读取
@@ -833,7 +884,7 @@ def reconcile_interrupted(conn: sqlite3.Connection) -> dict[str, int]:
 
 
 # ---------------------------------------------------------------- 行 -> 字典
-def row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+def row_to_dict(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
     data = dict(row)
     for key in ("authors", "jel_codes", "keywords", "topics", "relevance_parts"):
         try:

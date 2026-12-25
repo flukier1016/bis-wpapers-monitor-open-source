@@ -488,10 +488,13 @@ CATALOG: dict[str, str] = {
     "No abstract text for %s yet; it will be retried": "未取到摘要正文，保持未抓取状态以便下次重试：%s",
     "Could not complete %s": "补抓摘要失败：%s",
     "Completed %d stored papers": "已补全库里的 %d 篇论文",
-    "%d known papers now have another title and other authors; BIS may have changed its layout":
-        "有 %d 篇已知论文的标题和作者都变了，BIS 可能改了版面",
     "BIS renumbered %r: %s is now %s": "BIS 改了刊号，%r：%s 现在是 %s",
     "%s is now another paper: %r instead of %r": "%s 现在是另一篇论文：%r，原来是 %r",
+    "%s has quite another title: %r instead of %r; its text will be read again":
+        "%s 的标题整个换了：现在是 %r，原来是 %r；正文会重新抓一遍",
+    "{count} known papers suddenly have another number or title. BIS may have changed its layout, so nothing was stored.":
+        "有 {count} 篇已知论文的刊号或标题突然变了，BIS 可能改了版面，这次什么都没有存。",
+    "No {number} is listed twice; {second} was left out in favor of {first}": "No {number} 在列表上有两条，用了 {first}，没有收 {second}",
     "Backfilled %d of %d papers": "回填完成 %d/%d 篇",
     "%s: BIS redirects the old address to WP%s; cleared its links": "%s 的旧地址被 BIS 跳到了 WP%s，已清掉它的链接",
     "%s: cleared a broken PDF link (0 pages)": "%s 只挂着“0 页”的坏 PDF，已清掉链接",

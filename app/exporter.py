@@ -12,7 +12,7 @@ import io
 import logging
 import zipfile
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterable, Sequence
 
 from . import config, render
 from .i18n import _
@@ -43,9 +43,15 @@ def write_digest(papers: Sequence[dict[str, Any]], replaces: str = "") -> Path:
     if replaces:
         (root / "digests" / replaces).unlink(missing_ok=True)
 
-    _write_index(root)
+    write_index()
     log.info(_("Archived %d papers in %s"), len(papers), target)
     return target
+
+
+def remove_papers(paths: Iterable[str]) -> None:
+    """刊号给了别的论文，或者改掉了。paths 形如 /publ/work1324。"""
+    for path in paths:
+        (_root() / "papers" / f"{path.rsplit('/', 1)[-1]}.md").unlink(missing_ok=True)
 
 
 def write_paper(paper: dict[str, Any]) -> Path:
@@ -55,7 +61,8 @@ def write_paper(paper: dict[str, Any]) -> Path:
     return target
 
 
-def _write_index(root: Path) -> None:
+def write_index() -> None:
+    root = _root()
     digests = sorted((root / "digests").glob("*.md"), reverse=True)
     # 按刊号的数值排：按文件名排的话 work999 会排在 work1404 前面
     papers = sorted((root / "papers").glob("*.md"),
