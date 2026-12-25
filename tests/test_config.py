@@ -6,6 +6,16 @@ import importlib
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def restore_config():
+    """这里会按改过的环境变量重载 config；用完还原，免得后面的测试跟着变。"""
+    from app import config
+
+    before = dict(vars(config))
+    yield
+    vars(config).update(before)
+
+
 def _reload(monkeypatch: pytest.MonkeyPatch, **env: str):
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -24,6 +34,12 @@ class TestSmtpPassword:
 
     def test_gmail_grouped_format_is_normalised(self, monkeypatch) -> None:
         cfg = _reload(monkeypatch, SMTP_PASSWORD="abcd efgh ijkl mnop")
+        assert cfg.SMTP_PASSWORD == "abcdefghijklmnop"
+
+    @pytest.mark.parametrize("blank", ["\u00a0", "\u202f", "\u3000", "\u200b"])
+    def test_invisible_separators_from_a_web_page_are_removed(self, monkeypatch, blank) -> None:
+        """看着是空格，其实是不换行空格：smtplib 登录时会抛 UnicodeEncodeError。"""
+        cfg = _reload(monkeypatch, SMTP_PASSWORD=blank.join(["abcd", "efgh", "ijkl", "mnop"]))
         assert cfg.SMTP_PASSWORD == "abcdefghijklmnop"
 
     def test_already_stripped_is_untouched(self, monkeypatch) -> None:

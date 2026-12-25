@@ -15,13 +15,25 @@ from .i18n import _
 load_dotenv()
 
 
+def _str(name: str, default: str = "") -> str:
+    """留空和没写是一回事：.env.example 照抄过来时，很多变量是「MAIL_FROM=」这样空着的。"""
+    return os.getenv(name, "").strip() or default
+
+
 def _bool(name: str, default: bool = False) -> bool:
-    return os.getenv(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+    return _str(name, str(default)).lower() in {"1", "true", "yes", "on"}
+
+
+def _float(name: str, default: float) -> float:
+    try:
+        return float(_str(name) or default)
+    except ValueError:
+        return default
 
 
 def _int(name: str, default: int) -> int:
     try:
-        return int(os.getenv(name, "").strip() or default)
+        return int(_str(name) or default)
     except ValueError:
         return default
 
@@ -34,9 +46,9 @@ def _list(name: str) -> list[str]:
 # ---------------------------------------------------------------- 存储
 # Railway Volume 挂载点；本地开发退回到仓库内 ./data
 _DATA_DIR_EXPLICIT = bool(os.getenv("DATA_DIR", "").strip())
-DATA_DIR = Path(os.getenv("DATA_DIR", "/data" if Path("/data").is_dir() else "./data"))
-DB_PATH = Path(os.getenv("DB_PATH", str(DATA_DIR / "bis.db")))
-EXPORT_DIR = Path(os.getenv("EXPORT_DIR", str(DATA_DIR / "archive")))
+DATA_DIR = Path(_str("DATA_DIR", "/data" if Path("/data").is_dir() else "./data"))
+DB_PATH = Path(_str("DB_PATH", str(DATA_DIR / "bis.db")))
+EXPORT_DIR = Path(_str("EXPORT_DIR", str(DATA_DIR / "archive")))
 
 # 显式配了 DATA_DIR（线上一定会配）却发现目录不存在，说明 Volume 没挂上。
 # 这时**必须直接崩掉**，而不是退回容器内的临时目录 —— 后者会让状态在每次
@@ -62,7 +74,7 @@ BIS_ABSTRACT_URL = f"{BIS_BASE}{{path}}.htm"
 BIS_PDF_URL = f"{BIS_BASE}{{path}}.pdf"
 BIS_MENU_ID = 161                                          # Working Papers
 
-USER_AGENT = os.getenv("USER_AGENT", site_defaults.USER_AGENT)
+USER_AGENT = _str("USER_AGENT", site_defaults.USER_AGENT)
 HTTP_TIMEOUT = _int("HTTP_TIMEOUT", 30)
 # 对 BIS 保持礼貌：串行抓取详情页，每次间隔
 FETCH_DELAY_MS = _int("FETCH_DELAY_MS", 400)
@@ -87,12 +99,12 @@ STALE_AFTER_DAYS = _int("STALE_AFTER_DAYS", 8)
 MIN_BASELINE_PAPERS = _int("MIN_BASELINE_PAPERS", 500)
 # 增量检查时，列表长度不得低于上次成功运行的这个比例，否则视为残缺响应。
 # 若不设防，一次部分响应会让大量已知论文"消失"，下次再被当成新论文重发一遍。
-MIN_LIST_RATIO = float(os.getenv("MIN_LIST_RATIO", "0.9"))
+MIN_LIST_RATIO = _float("MIN_LIST_RATIO", 0.9)
 
 # ---------------------------------------------------------------- 调度
 def _timezone(name: str, default: str = "Asia/Shanghai") -> str:
     """时区名拼错不应该让整个服务起不来 —— 退回默认值并留下日志。"""
-    raw = (os.getenv(name, "") or default).strip()
+    raw = _str(name, default)
     try:
         ZoneInfo(raw)
         return raw
@@ -104,7 +116,7 @@ def _timezone(name: str, default: str = "Asia/Shanghai") -> str:
 
 
 TIMEZONE = _timezone("TIMEZONE")
-CRON_DAY_OF_WEEK = os.getenv("CRON_DAY_OF_WEEK", "mon")
+CRON_DAY_OF_WEEK = _str("CRON_DAY_OF_WEEK", "mon")
 CRON_HOUR = _int("CRON_HOUR", 9)
 CRON_MINUTE = _int("CRON_MINUTE", 0)
 # 服务启动时是否立刻跑一次（首次部署用来播种基线）
@@ -121,9 +133,12 @@ GITHUB_REPO = os.getenv("GITHUB_REPO", site_defaults.GITHUB_REPO).strip("/ ")
 WORKFLOW_FILE = os.getenv("WORKFLOW_FILE", "weekly-digest.yml")
 
 # ---------------------------------------------------------------- 邮件
-SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
+SMTP_HOST = _str("SMTP_HOST", "smtp.gmail.com")
 SMTP_PORT = _int("SMTP_PORT", 587)
-SMTP_USER = os.getenv("SMTP_USER", "").strip()
+SMTP_USER = _str("SMTP_USER")
+
+
+_BLANKS = "[\\s\u200b\u2060\ufeff]"       # \s 已包含不换行空格和全角空格
 
 
 def _smtp_password() -> str:
@@ -132,16 +147,17 @@ def _smtp_password() -> str:
     Google 把 16 位应用专用密码按 `abcd efgh ijkl mnop` 分四组显示，
     照着复制就会带上 3 个空格，而 Gmail 的 SMTP 登录不接受这种形式，
     表现为 535 认证失败 —— 排查起来很费时间，因为变量"看上去"是对的。
+    从网页复制来的往往还是「不换行空格」，看着一样，smtplib 却会直接抛 UnicodeEncodeError。
 
     只在**恰好符合这个形状**（四组四位字母数字）时才去掉空格。
     其他邮件服务的密码可能合法地包含空格，不能一律剥离。
     """
     raw = os.getenv("SMTP_PASSWORD", "").strip()
-    if re.fullmatch(r"[A-Za-z0-9]{4}(?: [A-Za-z0-9]{4}){3}", raw):
+    if re.fullmatch(rf"[A-Za-z0-9]{{4}}(?:{_BLANKS}[A-Za-z0-9]{{4}}){{3}}", raw):
         # 这里不能直接打日志：config 是在 import 阶段求值的，那时 main.py 的
         # logging.basicConfig() 还没跑，INFO 记录会被根 logger 丢掉。
         # 改为置一个标志，由启动流程在日志系统就绪后再输出。
-        return raw.replace(" ", "")
+        return re.sub(_BLANKS, "", raw)
     return raw
 
 
@@ -151,19 +167,19 @@ SMTP_PASSWORD = _smtp_password()
 SMTP_PASSWORD_NORMALISED = bool(
     _RAW_SMTP_PASSWORD and _RAW_SMTP_PASSWORD != SMTP_PASSWORD
 )
-MAIL_FROM = os.getenv("MAIL_FROM", SMTP_USER)
+MAIL_FROM = _str("MAIL_FROM", SMTP_USER)
 MAIL_TO = _list("MAIL_TO")
-MAIL_SUBJECT_PREFIX = os.getenv("MAIL_SUBJECT_PREFIX", "[BIS Working Papers]")
+MAIL_SUBJECT_PREFIX = _str("MAIL_SUBJECT_PREFIX", "[BIS Working Papers]")
 # 没有发现新论文时是否也发一封"本次检查未发现新论文"
 MAIL_ON_EMPTY = _bool("MAIL_ON_EMPTY", False)
 
 EMAIL_ENABLED = bool(SMTP_USER and SMTP_PASSWORD and MAIL_TO)
 
 # ---------------------------------------------------------------- 站点
-SITE_TITLE = os.getenv("SITE_TITLE", site_defaults.SITE_TITLE)
-PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")
+SITE_TITLE = _str("SITE_TITLE", site_defaults.SITE_TITLE)
+PUBLIC_URL = _str("PUBLIC_URL").rstrip("/")
 # 只读仪表盘无需登录；/admin/* 要在 X-Admin-Token 请求头里带上这个值，不设就整个停用
-ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
+ADMIN_TOKEN = _str("ADMIN_TOKEN")
 
 # ---------------------------------------------------------------- 相关性评分
 # 面向固收 / 外汇 / 货币政策方向的读者做优先级排序。
