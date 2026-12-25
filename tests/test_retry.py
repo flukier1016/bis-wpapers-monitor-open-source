@@ -231,6 +231,14 @@ def test_a_page_without_any_sign_of_the_paper_is_not_its_abstract(naps, link, ac
         assert client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs").has_summary is accepted
 
 
+@pytest.mark.parametrize("heading, accepted", [("Focus", True), ("Contribution", True), ("Findings", True), ("Abstract", False)])
+def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> None:
+    text = f'<div class="text__component"><h4>{heading}</h4><p>' + "What this paper says. " * 5 + "</p></div>"
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=text)))
+    with session, bis.BisClient(session) as client:
+        assert (client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs") != bis.PaperDetail()) is accepted
+
+
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
     """跳转目标由对方的网站说了算：不跟到别处去，更不能替它去访问内网地址。"""
     asked = []

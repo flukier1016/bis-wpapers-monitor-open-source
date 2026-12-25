@@ -795,6 +795,28 @@ def test_a_corrected_number_moves_with_its_paper(conn, monkeypatch, listings, ex
     assert [sorted(week) for week in _checks(conn, monkeypatch, *listings)] == [sorted(week) for week in expected]
 
 
+def test_a_paper_with_a_new_number_is_read_again(conn) -> None:
+    """地址没变、只改了刊号时也一样：PDF 的文件名带着刊号。没抓过的旧论文不必因此去抓。"""
+    for number, baseline in (("11", True), ("12", False), ("13", True)):
+        db.insert_stub(conn, PaperStub(f"/publ/work{number}", number, f"Paper {number}"), baseline=baseline)
+    db.update_detail(conn, "/publ/work11", PaperDetail(abstract="An abstract."))
+    conn.execute("UPDATE papers SET parser = 'kept' WHERE detail_fetched = 0")
+    conn.execute("UPDATE papers SET tried_at = '2026-12-01'")
+    db.renumber(conn, {f"/publ/work{n}": PaperStub(f"/publ/work{n + 10}", str(n + 10), f"Paper {n}") for n in (11, 12, 13)}, [])
+    assert [(row["series"], row["parser"], row["tried_at"]) for row in conn.execute("SELECT * FROM papers ORDER BY series")] == [
+        ("21", "", ""), ("22", "", ""), ("23", "kept", "2026-12-01")]
+
+
+def test_an_unsent_digest_stays_replaceable_when_other_papers_are_confirmed(conn) -> None:
+    for number in ("11", "12"):
+        db.insert_stub(conn, PaperStub(f"/publ/work{number}", number, "Paper"), baseline=False)
+    db.set_meta(conn, "digest", "2026-12-21 /publ/work11")
+    db.mark_reported(conn, ["/publ/work12"])
+    assert db.get_meta(conn, "digest") == "2026-12-21 /publ/work11"
+    db.mark_reported(conn, ["/publ/work11"])
+    assert db.get_meta(conn, "digest") == ""
+
+
 def _archive() -> dict[str, str]:
     root = Path(config.EXPORT_DIR)
     return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8") for p in root.rglob("*.md")}

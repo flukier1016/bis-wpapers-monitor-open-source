@@ -15,13 +15,14 @@ PAGES = sorted(FIXTURES.glob("p*.htm"))
 
 
 @pytest.mark.parametrize("path", PAGES, ids=lambda p: p.stem)
-def test_all_four_sections_parsed(path: Path) -> None:
+def test_all_four_sections_parsed(path: Path, caplog) -> None:
     detail = bis.parse_abstract_page(path.read_text(encoding="utf-8", errors="replace"))
     assert detail.focus, f"{path.stem} 缺 Focus"
     assert detail.contribution, f"{path.stem} 缺 Contribution"
     assert detail.findings, f"{path.stem} 缺 Findings"
     assert detail.abstract, f"{path.stem} 缺 Abstract"
     assert detail.has_summary
+    assert "Summary" in path.read_text(encoding="utf-8", errors="replace") and not caplog.records, "平常的页面不留警告"
 
 
 @pytest.mark.parametrize("path", PAGES, ids=lambda p: p.stem)
@@ -230,6 +231,7 @@ def test_invisible_characters_do_not_reach_titles_and_names() -> None:
     card = _card(title="Decentralized Fi\x02nance\u200b  and\u00a0banks", authors='\ufeff</a><a class="card-author__link">N.\u200b New\x1b[31m')
     [paper], *_counts = bis.parse_publications_page(_listing(card))
     assert (paper.title, paper.authors) == ("Decentralized Finance and banks", ["N. New[31m"])
+    assert bis.plain_line(None) == "", "标签上没有这个属性时，不能存成 None 这个词"
 
 
 def test_live_listing_page_parses() -> None:
@@ -379,12 +381,14 @@ def test_one_odd_entry_does_not_hide_the_other_papers(monkeypatch, caplog, odd, 
         assert problem in caplog.text
 
 
-@pytest.mark.parametrize("second", [
-    dict(title="Example", date="1 Jan 2025", authors=""),       # 标题一样
-    dict(title="Example: a second look"),                       # 作者和日期都一样
+@pytest.mark.parametrize("first, second", [
+    ("two", dict(href="two-0", title="Example", date="1 Jan 2025", authors="")),       # 标题一样
+    ("two", dict(href="two-0", title="Example: a second look")),                       # 作者和日期都一样
+    ("two", dict(href="too", title="Example: a second look")),                         # 看不出哪一条是后加的，以先列出的为准
+    ("two-0", dict(href="too-0", title="Example: a second look")),
 ])
-def test_a_paper_listed_twice_counts_once(monkeypatch, second) -> None:
-    page = _listing(_card("2", href="/publications/two"), _card("2", **{"href": "/publications/two-0", **second}))
+def test_a_paper_listed_twice_counts_once(monkeypatch, first, second) -> None:
+    page = _listing(_card("2", href=f"/publications/{first}"), _card("2", **{**second, "href": f"/publications/{second['href']}"}))
     with _client_for([page], monkeypatch) as session, bis.BisClient(session) as client:
         assert [(stub.series, stub.title) for stub in client.fetch_list()] == [("2", "Example")]
         assert client.unreadable == []
@@ -761,7 +765,9 @@ def test_codes_in_the_abstract_survive_a_section_below_it() -> None:
 @pytest.mark.parametrize("link, sidebar, found", [
     ('<a href="/publications/costs-of-risk.pdf">PDF</a>', "BIS Working Paper 1404", ("costs-of-risk.pdf", None)),
     ('<a href="/publications/costs-of-risk.pdf" title="PDF (12 Pages)">PDF</a>', "", ("costs-of-risk.pdf", 12)),
+    ('<a href="/publications/costs-of-risk.pdf">\n  PDF (12 Pages)\n</a>', "BIS Working Paper 1404", ("costs-of-risk.pdf", 12)),
     ('<a href="/publications/working-paper-1404-costs.pdf">PDF (12 Pages)</a>', "", ("working-paper-1404-costs.pdf", 12)),
+    ('<a href="/publications/working-paper-1404-costs.pdf">Download the paper</a>', "", ("working-paper-1404-costs.pdf", None)),
     ('<a href="/publications/working-paper-1404-costs.PDF?v=2" title="PDF (12 Pages)"></a>', "", ("working-paper-1404-costs.PDF?v=2", 12)),
     ('<a href="/publications/terms-of-use.pdf">Terms</a><a href="/publications/annual-report-2026.pdf">Annual report</a>', "", ("", None)),
     ('<a href="/publications/costs.pdf">PDF (9 Pages)</a><a href="/publications/working-paper-1404-online-appendix.pdf">PDF (5 Pages)</a>'
@@ -773,6 +779,7 @@ def test_pdf_link_without_a_number_or_a_page_count(link, sidebar, found) -> None
             f'{link}<div class="text__component"><h4>Abstract</h4><p>Body.</p></div>')
     detail = bis.parse_publication_detail(page)
     assert (detail.pdf_url.rpartition("/")[2], detail.pdf_pages, detail.topics) == (*found, [])
+    assert detail.series == ("1404" if sidebar or "1404" in found[0] else "")
 
 
 PARTS = {"Focus": "What we ask.", "Contribution": "What is new.", "Findings": "What we find.", "Abstract": "In short."}
