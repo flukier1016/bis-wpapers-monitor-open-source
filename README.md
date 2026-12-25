@@ -166,7 +166,7 @@ The digest is planned for Mondays at 01:07 UTC. To change that, edit `cron` in [
   git push
   ```
 
-- **One process.** Run the app once per database, without `--workers`. Two copies would check at the same time and send the digest twice.
+- **One process.** Run the app once per data folder, without `--workers`. Two copies would check at the same time and send the digest twice, so a second one waits for 30 seconds and then refuses to start. On Windows and on network drives without file locks, nothing stops it.
 - **PDF links of an old database.** BIS moved its files in August 2026. If you ran the monitor before that, repeat `curl -X POST -H "X-Admin-Token: YOUR_TOKEN" YOUR_SITE/admin/refresh-pdf-links` until it answers `"refreshed": 0`.
 - **Secrets.** Use HTTPS for remote access, and send the admin token as a header, never in an address, because addresses end up in logs. Do not commit `.env`, the database or recipient lists.
 

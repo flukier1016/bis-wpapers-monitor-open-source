@@ -8,8 +8,9 @@ import math
 import re
 import secrets
 import tempfile
+import time
 import unicodedata
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from html import escape as html_escape, unescape as html_unescape
 from datetime import datetime, timedelta, timezone
@@ -30,6 +31,11 @@ from . import (
 )
 from .i18n import _, _n
 from .search import Filters
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None                            # type: ignore[assignment]
 
 logging.basicConfig(
     level=logging.INFO,
@@ -326,6 +332,46 @@ def _verify_data_dir() -> None:
     log.info(_("Data directory ready: %s"), path.resolve())
 
 
+# 数据目录正被另一个进程用着时，等它多少秒：换版本时，旧进程可能还在收尾
+_WAIT_FOR_OTHER_COPY = 30
+
+
+@contextmanager
+def _sole_use_of_data_dir() -> Iterator[None]:
+    """同一个数据目录只许一个进程用。
+
+    后来的那个一启动就要「对账」，会把头一个正在寄的信当成出了事；两个定时器还会把同一封简报各寄一遍。
+    连端口都没抢到的也一样：uvicorn 先做启动准备，再去占端口。
+    """
+    if fcntl is None:                       # Windows 上没有这种锁
+        yield
+        return
+    lock = (config.DATA_DIR / ".lock").open("a")
+    deadline = time.monotonic() + _WAIT_FOR_OTHER_COPY
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                lock.close()
+                raise RuntimeError(_(
+                    "Another copy of this service is using {path}. Two copies would send every digest twice, so this one does not start."
+                ).format(path=config.DATA_DIR)) from None
+            log.warning(_("Another copy of this service is using %s; waiting for it to stop"), config.DATA_DIR)
+            time.sleep(min(5, _WAIT_FOR_OTHER_COPY))
+        except OSError as exc:              # 有的网络盘不支持锁
+            log.warning(_("%s cannot be locked, so a second copy of this service would go unnoticed: %s"), config.DATA_DIR, exc)
+            break
+    try:
+        yield
+    finally:
+        if scheduler.is_running():
+            app.state.lock = lock           # 检查还在收尾：锁留到进程退出，那时系统会放开
+        else:
+            lock.close()
+
+
 def _startup_check() -> None:
     try:
         scheduler.catch_up()
@@ -333,9 +379,7 @@ def _startup_check() -> None:
         log.exception(_("The startup check failed"))
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    _verify_data_dir()
+def _prepare() -> None:
     with db.session() as conn:
         db.init(conn)
         # 中文深度总结存在仓库里，每次启动重新载入 —— 改了 JSON 推一次即生效
@@ -370,8 +414,15 @@ async def lifespan(app: FastAPI):
         log.error("%s", mailer.mask_addresses(odd))
     scheduler.start(on_startup=_startup_check if config.RUN_ON_STARTUP else None)
     log.info(_("Started; data directory %s, time zone %s"), config.DATA_DIR, config.TIMEZONE)
-    yield
-    scheduler.shutdown()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    _verify_data_dir()
+    with _sole_use_of_data_dir():
+        _prepare()
+        yield
+        scheduler.shutdown()
 
 
 app = FastAPI(title=config.SITE_TITLE, lifespan=lifespan, docs_url=None, redoc_url=None)

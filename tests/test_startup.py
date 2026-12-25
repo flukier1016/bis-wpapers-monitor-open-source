@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import sys
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import apscheduler.schedulers.base
@@ -414,6 +416,60 @@ def test_an_error_in_the_startup_check_does_not_stop_the_site(monkeypatch, caplo
     monkeypatch.setattr(scheduler, "catch_up", broken)
     main._startup_check()
     assert "disk I/O error" in caplog.text
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    """启动并关掉一次服务，返回启动时做的事。定时器和补查都不要。"""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(config, "STRICT_DATA_DIR", False)
+    monkeypatch.setattr(config, "RUN_ON_STARTUP", False)
+    monkeypatch.setattr(main, "_WAIT_FOR_OTHER_COPY", 0.2)
+    return lambda: TestClient(main.app)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no file locks")
+def test_a_second_copy_does_not_touch_the_running_one(service, tmp_path, caplog) -> None:
+    """头一个正在寄信。第二个一对账，就会把那几篇标成已送达；那封信要是没寄成，它们就再也不会寄了。"""
+    with db.session() as conn:
+        db.insert_stub(conn, PaperStub("/publ/work1370", "1370", "Paper"), baseline=False)
+        db.open_delivery(conn, 1, ["/publ/work1370"])
+    with (tmp_path / ".lock").open("a") as other:
+        main.fcntl.flock(other, main.fcntl.LOCK_EX)
+        with pytest.raises(RuntimeError, match="Another copy of this service"), service():
+            pass
+    assert "waiting for it to stop" in caplog.text
+    with db.session() as conn:
+        assert [row["series"] for row in db.unreported(conn)] == ["1370"] and len(db.stuck_deliveries(conn)) == 1
+    with service() as client:
+        assert client.get("/healthz").status_code == 200, "头一个退出之后就能启动"
+        with (tmp_path / ".lock").open("a") as third, pytest.raises(BlockingIOError):
+            main.fcntl.flock(third, main.fcntl.LOCK_EX | main.fcntl.LOCK_NB)
+    with service():
+        pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no file locks")
+def test_a_copy_that_is_still_checking_keeps_the_folder(service, tmp_path, monkeypatch) -> None:
+    """按了 Ctrl+C 之后，定时触发的检查会先做完。这期间新起的进程不能动它的库。"""
+    with monkeypatch.context() as patch, service():
+        patch.setattr(scheduler, "shutdown", lambda: None)
+        patch.setattr(scheduler, "is_running", lambda: True)
+    with (tmp_path / ".lock").open("a") as other, pytest.raises(BlockingIOError):
+        main.fcntl.flock(other, main.fcntl.LOCK_EX | main.fcntl.LOCK_NB)
+    main.app.state.lock.close()
+
+
+@pytest.mark.parametrize("without", ["fcntl", "locks"])
+def test_the_service_starts_where_folders_cannot_be_locked(service, monkeypatch, caplog, without) -> None:
+    def refuse(*_args):
+        raise OSError(45, "Operation not supported")
+
+    monkeypatch.setattr(main, "fcntl", None if without == "fcntl" else SimpleNamespace(flock=refuse, LOCK_EX=2, LOCK_NB=4))
+    with service() as client:
+        assert client.get("/healthz").status_code == 200
+    assert ("cannot be locked" in caplog.text) is (without == "locks")
 
 
 def test_a_data_folder_that_cannot_be_written_stops_the_start(tmp_path, monkeypatch) -> None:

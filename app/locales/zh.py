@@ -558,6 +558,11 @@ CATALOG: dict[str, str] = {
     "The baseline marker exists but the paper table is empty: earlier state was lost. A new baseline will be stored, and papers published in between will not be reported.": "检测到基线标记文件存在但论文表为空：历史状态已丢失，本次将重新播种基线，其间发布的论文不会被报告。",
     "DATA_DIR={path} does not exist. On Railway, check that a volume is mounted there. To use a temporary directory on purpose, set STRICT_DATA_DIR=false.": "DATA_DIR={path} 不存在。若部署在 Railway，请确认已挂载 Volume 到该路径；确实想用临时目录请显式设置 STRICT_DATA_DIR=false。",
     "DATA_DIR={path} is not writable: {error}": "DATA_DIR={path} 不可写：{error}",
+    "Another copy of this service is using {path}. Two copies would send every digest twice, so this one does not start.":
+        "本服务的另一个进程正在使用 {path}。两个一起跑的话，每期简报都会寄两遍，所以这一个不启动。",
+    "Another copy of this service is using %s; waiting for it to stop": "本服务的另一个进程正在使用 %s，等它退出",
+    "%s cannot be locked, so a second copy of this service would go unnoticed: %s":
+        "%s 加不了锁，所以误启动第二个进程时发现不了：%s",
     "Data directory ready: %s": "数据目录就绪：%s",
     "The database is empty; storing the baseline": "数据库为空，开始基线播种",
     "EXTERNAL_MAILER=true: checks are started by the external mailer; no catch-up at startup": "EXTERNAL_MAILER=true：检查由外部代发触发，启动时不补跑",
