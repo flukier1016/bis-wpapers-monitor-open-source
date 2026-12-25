@@ -28,8 +28,12 @@ def _root() -> Path:
 
 def write_digest(papers: Sequence[dict[str, Any]]) -> Path:
     root = _root()
-    name = render.now_local().strftime("%Y-%m-%d-%H%M") + ".md"
-    target = root / "digests" / name
+    stem = render.now_local().strftime("%Y-%m-%d-%H%M")
+    target = root / "digests" / f"{stem}.md"
+    extra = 2
+    while target.exists():               # 同一分钟跑了两次，别把前一份盖掉
+        target = root / "digests" / f"{stem}-{extra}.md"
+        extra += 1
     target.write_text(render.to_markdown(papers), encoding="utf-8")
 
     for paper in papers:
@@ -49,7 +53,9 @@ def write_paper(paper: dict[str, Any]) -> Path:
 
 def _write_index(root: Path) -> None:
     digests = sorted((root / "digests").glob("*.md"), reverse=True)
-    papers = sorted((root / "papers").glob("*.md"), reverse=True)
+    # 按刊号的数值排：按文件名排的话 work999 会排在 work1404 前面
+    papers = sorted((root / "papers").glob("*.md"),
+                    key=lambda p: int("0" + "".join(filter(str.isdigit, p.stem))), reverse=True)
     lines = [
         "# BIS Working Papers 归档",
         "",

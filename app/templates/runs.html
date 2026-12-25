@@ -30,7 +30,7 @@
 <table class="tbl">
   <thead>
     <tr>
-      <th scope="col">#</th><th scope="col">Started</th><th scope="col">Trigger</th>
+      <th scope="col">#</th><th scope="col">Started ({{ timezone }})</th><th scope="col">Trigger</th>
       <th scope="col">Status</th><th scope="col">listed</th><th scope="col">new</th>
       <th scope="col">Email</th><th scope="col">Notes</th>
     </tr>
@@ -39,7 +39,7 @@
   {% for r in runs %}
     <tr>
       <td data-label="#" class="num">{{ r.id }}</td>
-      <td data-label="Time" class="num">{{ r.started_at[:16] | replace('T', ' ') }}</td>
+      <td data-label="Time" class="num">{{ r.started_at | local_time }}</td>
       <td data-label="Trigger" class="muted">{{ r.trigger }}</td>
       <td data-label="Status">
         <b class="{{ 'ok' if r.status == 'ok' else 'bad' }}">{{ r.status }}</b>

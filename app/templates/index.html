@@ -15,11 +15,19 @@
 
 {% if running %}
 <div class="note">A check is running. Refresh later to see the results.</div>
+{% elif freshness.stale %}
+<div class="note note-warn">
+  {% if freshness.last_success %}
+  No successful check for {{ freshness.days_since_success }} days, so new papers may be missing. See the <a href="/runs">run history</a>.
+  {% else %}
+  No check has succeeded yet. See the <a href="/runs">run history</a>.
+  {% endif %}
+</div>
 {% endif %}
 
 {% if last_run %}
 <p class="muted">
-  Last check {{ last_run.started_at[:16] | replace('T', ' ') }} ·
+  Last check {{ last_run.started_at | local_time }} ({{ timezone }}) ·
   <b class="{{ 'ok' if last_run.status == 'ok' else 'bad' }}">{{ last_run.status }}</b> ·
   Listed {{ last_run.listed_count }} · New papers <b>{{ last_run.new_count }}</b>
   {%- if last_run.is_baseline %} (baseline, no digest sent){% endif %}

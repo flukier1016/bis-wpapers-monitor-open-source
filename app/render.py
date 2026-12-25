@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Sequence
 from zoneinfo import ZoneInfo
 
@@ -57,6 +57,19 @@ def stamp() -> str:
     return now_local().strftime("%Y-%m-%d %H:%M") + f" ({config.TIMEZONE})"
 
 
+def local_time(value: str | None) -> str:
+    """库里存的 UTC 时间 -> 配置时区的「YYYY-MM-DD HH:MM」。时区名由页面另行标出。"""
+    if not value:
+        return "—"
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return value
+    if moment.tzinfo is None:            # 早期写入的时间戳没带时区，都是 UTC
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(ZoneInfo(config.TIMEZONE)).strftime("%Y-%m-%d %H:%M")
+
+
 def _authors(paper: dict[str, Any]) -> str:
     names = paper.get("authors") or []
     return ", ".join(names) if names else "—"
@@ -91,13 +104,14 @@ def digest_title(count: int) -> str:
 
 
 # ---------------------------------------------------------------- Markdown
-def to_markdown(papers: Sequence[dict[str, Any]]) -> str:
+def to_markdown(papers: Sequence[dict[str, Any]], *, checked: str = "") -> str:
+    """checked：这期简报对应的检查时间；不给就是现在。"""
     lines: list[str] = []
     add = lines.append
 
     add(f"# {digest_title(len(papers))}")
     add("")
-    add(f"> Checked：{stamp()}  ")
+    add(f"> Checked: {checked or stamp()}  ")
     add(f"> Source: <{config.BIS_SOURCE_PAGE}>")
     add("")
 

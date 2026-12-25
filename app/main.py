@@ -286,6 +286,7 @@ _BIBTEX_MONTHS = {
     "7": "jul", "8": "aug", "9": "sep", "10": "oct", "11": "nov", "12": "dec",
 }
 
+templates.env.filters["local_time"] = render.local_time
 templates.env.filters["emphasis"] = _emphasis
 templates.env.filters["zh_text"] = _zh_text
 templates.env.filters["evidence_citation"] = _evidence_citation
@@ -509,6 +510,7 @@ def index(
             facets=db.facet_counts(conn),
             stats=db.stats(conn),
             last_run=db.last_run(conn),
+            freshness=_freshness(conn),
             next_run=scheduler.next_run_time(),
             running=scheduler.is_running(),
         ),
@@ -594,21 +596,13 @@ def thesis_all_markdown(conn=Depends(get_conn)) -> str:
     return "\n".join(parts)
 
 
-def _mask_email(address: str) -> str:
-    """Mask an email address for display."""
-    name, _, domain = address.partition("@")
-    if not domain:
-        return "***"
-    head = name[:1]
-    tail = name[-1:] if len(name) > 2 else ""
-    return f"{head}***{tail}@{domain}"
-
-
 @app.get("/runs", response_class=HTMLResponse)
 def runs(request: Request, conn=Depends(get_conn)) -> Response:
     rows = []
     for row in db.recent_runs(conn, 50):
         item = dict(row)
+        # 早期的记录里存着完整的收件地址
+        item["email_status"] = mailer.mask_addresses(item["email_status"])
         # 原始 traceback 可能带着配置细节，公开页面只保留一句话
         if item.get("error"):
             item["error"] = "An error occurred; check private server logs."
@@ -623,7 +617,6 @@ def runs(request: Request, conn=Depends(get_conn)) -> Response:
             next_run=scheduler.next_run_time(),
             email_enabled=config.EMAIL_ENABLED,
             external_mailer=config.EXTERNAL_MAILER,
-            mail_to=[_mask_email(a) for a in config.MAIL_TO],
             cron=f"{config.CRON_DAY_OF_WEEK} {config.CRON_HOUR:02d}:"
                  f"{config.CRON_MINUTE:02d} {config.TIMEZONE}",
         ),
@@ -644,14 +637,37 @@ def favicon() -> Response:
     return Response(content=_FAVICON, media_type="image/svg+xml")
 
 
-@app.api_route("/healthz", methods=["GET", "HEAD"], response_class=JSONResponse)
-def healthz(conn=Depends(get_conn)) -> dict[str, Any]:
+def _freshness(conn: Any) -> dict[str, Any]:
+    """多久没有一次成功的检查了。
+
+    2026-08 BIS 换站后，检查连续失败了 11 周都没人发现：服务活着，首页也照常显示旧论文。
+    """
+    last = db.last_success(conn)
+    if not last:
+        return {"last_success": None, "days_since_success": None, "stale": True}
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(last)
     return {
-        "status": "ok",
-        "papers": db.stats(conn)["total"],
-        "next_run": scheduler.next_run_time(),
-        "email_enabled": config.EMAIL_ENABLED,
+        "last_success": last,
+        "days_since_success": age.days,
+        "stale": age > timedelta(days=config.STALE_AFTER_DAYS),
     }
+
+
+@app.api_route("/healthz", methods=["GET", "HEAD"], response_class=JSONResponse)
+def healthz(strict: bool = Query(False), conn=Depends(get_conn)) -> Response:
+    """默认只看进程是否活着（部署平台用）。?strict=1 时，太久没有成功检查会返回 503，给外部监控用。"""
+    fresh = _freshness(conn)
+    failing = strict and fresh["stale"]
+    return JSONResponse(
+        {
+            "status": "stale" if failing else "ok",
+            "papers": db.stats(conn)["total"],
+            "next_run": scheduler.next_run_time(),
+            "email_enabled": config.EMAIL_ENABLED,
+            **fresh,
+        },
+        status_code=503 if failing else 200,
+    )
 
 
 @app.get("/api/papers.json", response_class=JSONResponse)
@@ -673,16 +689,17 @@ def api_papers(
 
 @app.get("/digest/latest.md", response_class=PlainTextResponse)
 def latest_digest_md(conn=Depends(get_conn)) -> str:
-    """最近一期简报的 Markdown（可直接 curl 下来 commit 进仓库）。"""
-    last = db.last_run(conn)
+    """最近一期有新论文的简报，Markdown 格式（可直接 curl 下来 commit 进仓库）。"""
+    last = db.last_digest_run(conn)
     if not last:
-        return "No checks have run yet."
+        return "No digest yet: no check has found new papers.\n"
     import json as _json
 
     paths = _json.loads(last["new_paths"] or "[]")
     papers = [db.row_to_dict(r) for p in paths if (r := db.get_paper(conn, p))]
     papers.sort(key=lambda x: -int(x.get("relevance") or 0))
-    return render.to_markdown(papers)
+    checked = f"{render.local_time(last['finished_at'])} ({config.TIMEZONE})"
+    return render.to_markdown(papers, checked=checked)
 
 
 # ---------------------------------------------------------------- 管理端点

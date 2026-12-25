@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import errno
 import logging
+import re
 import smtplib
 import socket
 import ssl
@@ -21,6 +22,23 @@ from typing import Any, Sequence
 from . import config, render
 
 log = logging.getLogger(__name__)
+
+
+_ADDRESS_RE = re.compile(r"""[^\s@<>,;:'"(){}\[\]]+@[^\s@<>,;:'"(){}\[\]]+""")
+
+
+def mask_email(address: str) -> str:
+    """alice@example.org -> a***e@example.org"""
+    name, _, domain = address.partition("@")
+    if not domain:
+        return "***"
+    tail = name[-1:] if len(name) > 2 else ""
+    return f"{name[:1]}***{tail}@{domain}"
+
+
+def mask_addresses(text: str) -> str:
+    """遮住一段文字里的所有邮箱。发信状态会显示在公开的 /runs 页面上，SMTP 报错里也常带着收件人。"""
+    return _ADDRESS_RE.sub(lambda m: mask_email(m.group()), text or "")
 
 
 def _ipv4_for(host: str) -> str | None:
@@ -99,12 +117,15 @@ def _send(msg: EmailMessage) -> tuple[bool, str]:
                 pass
     except (smtplib.SMTPException, OSError, ssl.SSLError) as exc:
         # 不打印 exc 的完整堆栈到 runs.error，避免把凭据相关内容落库
-        log.error("发信失败：%s: %s", type(exc).__name__, exc)
-        return False, f"failed: {type(exc).__name__}: {exc}"
+        reason = mask_addresses(f"{type(exc).__name__}: {exc}")
+        log.error("发信失败：%s", reason)
+        return False, f"failed: {reason}"
 
-    recipients = ", ".join(config.MAIL_TO)
-    log.info("已发送简报至 %s", recipients)
-    return True, f"sent -> {recipients}"
+    # 这句状态会存进 runs 表、显示在公开页面上，所以只写人数，不写地址
+    count = len(config.MAIL_TO)
+    status = f"sent to {count} recipient{'' if count == 1 else 's'}"
+    log.info("Email %s", status)
+    return True, status
 
 
 def send_digest(papers: Sequence[dict[str, Any]]) -> tuple[bool, str]:

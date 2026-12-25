@@ -253,9 +253,9 @@
 
 
 <p class="muted">
-  First seen {{ paper.first_seen_at }}
+  First seen {{ paper.first_seen_at | local_time }}
   {% if paper.is_baseline %}· baseline (excluded from new-paper digests)
-  {% elif paper.reported_at %}· reported at {{ paper.reported_at }}
+  {% elif paper.reported_at %}· reported {{ paper.reported_at | local_time }}
   {% else %}· not yet reported{% endif %}
   · <a href="/" data-back>Back to papers</a>
 </p>
