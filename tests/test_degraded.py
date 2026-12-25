@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -215,6 +216,23 @@ def test_archive_failure_leaves_the_paper_for_the_next_check(conn, monkeypatch) 
     assert db.get_paper(conn, "/publ/work1370")["detail_fetched"] == 1
 
 
+def test_links_that_come_before_the_abstract_reach_the_archive(conn, monkeypatch) -> None:  # noqa: F811
+    listing, _ = _new_paper_without_abstract(conn, monkeypatch, PaperDetail())
+    links = PaperDetail(jel_codes=["F31"], pdf_url="https://www.bis.org/publications/working-paper-1370-x.pdf")
+    use_client(monkeypatch, FakeClient(listing, {"/publ/work1370": links}))
+    file = Path(config.EXPORT_DIR) / "papers" / "work1370.md"
+
+    def full_disk(paper):
+        raise OSError("no space left")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline.exporter, "write_paper", full_disk)
+        pipeline.run_check(conn, trigger="test")
+    assert "F31" not in file.read_text(encoding="utf-8")
+    pipeline.run_check(conn, trigger="test")
+    assert "F31" in (text := file.read_text(encoding="utf-8")) and links.pdf_url in text
+
+
 def test_no_more_requests_once_the_client_has_stopped(conn, monkeypatch) -> None:  # noqa: F811
     use_client(monkeypatch, FakeClient([make_stub("1369")]))
     pipeline.run_check(conn, trigger="baseline")
@@ -276,7 +294,7 @@ def older(conn, monkeypatch):  # noqa: F811
         db.insert_stub(conn, make_stub(series, f"20{int(series) % 100:02d}-01-01"), baseline=baseline)
         db.update_detail(conn, f"/publ/work{series}", detail)
     db.mark_reported(conn, ["/publ/work1380", "/publ/work1381"])
-    conn.execute("UPDATE papers SET parser = ''")
+    conn.execute("UPDATE papers SET parser = '', first_seen_at = '2026-01-05T01:00:00+00:00'")
     conn.commit()
     monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)
     return conn
@@ -417,3 +435,66 @@ def test_stored_texts_are_tidied_up(conn) -> None:  # noqa: F811
     assert {series: _stored(conn, series)["teaser"] for series in wrong} == {series: expected for series, (_teaser, expected) in wrong.items()}
     paper = _stored(conn, "1268")
     assert (paper["title"], paper["authors"], paper["abstract"], paper["focus"]) == ("Decentralized Finance", ["N. New", "J. Doe"], "Finance without banks.", "F.")
+
+
+@pytest.mark.parametrize("later", ["pdf_url", "jel_codes", "contribution", "abstract"])
+@pytest.mark.parametrize("mailed", [True, False])
+def test_what_bis_adds_later_is_fetched(conn, monkeypatch, caplog, later, mailed) -> None:  # noqa: F811
+    """正文先挂出来，PDF、JEL 或者别的段落过一周才有。寄出去的和还没寄出去的都一样要补。"""
+    caplog.set_level("INFO")
+    whole = PaperDetail(**WHOLE, jel_codes=["E52"], pdf_url="https://www.bis.org/publications/working-paper-1370-x.pdf")
+    listing = [replace(make_stub(n, "2026-12-15"), source_url=f"https://www.bis.org/publications/{n}") for n in ("1369", "1370")]
+    clock = iter(f"2026-12-25T00:{n // 60:02d}:{n % 60:02d}+00:00" for n in range(3000))
+    monkeypatch.setattr(db, "utcnow", lambda: next(clock))
+    monkeypatch.setattr(db, "_partial_since", lambda: "2026-10-26")
+
+    def check(page: PaperDetail, papers=listing) -> list[str]:
+        use_client(monkeypatch, client := FakeClient(papers, {"/publ/work1370": page}))
+        assert pipeline.run_check(conn, trigger="test", send_email=mailed).status == "ok"
+        return client.fetched
+
+    check(whole, listing[:1])
+    without = replace(whole, **{later: type(getattr(whole, later))()})
+    assert check(without) == ["/publ/work1370"]
+    file = Path(config.EXPORT_DIR) / "papers" / "work1370.md"
+    first, updated = file.stat().st_mtime_ns, _stored(conn, "1370")["detail_at"]
+    assert check(without) == ["/publ/work1370"] and _stored(conn, "1370")["detail_at"] == updated, "没有新东西"
+    assert not mailed or file.stat().st_mtime_ns == first, "内容没变，归档不重写"
+    assert "Completed" not in caplog.text, "没有补到东西"
+    assert check(whole) == ["/publ/work1370"]
+    assert ("Completed 1 stored papers" in caplog.text) is mailed
+    assert {name: _stored(conn, "1370")[name] for name in (*WHOLE, "jel_codes", "pdf_url")} == {
+        **WHOLE, "jel_codes": ["E52"], "pdf_url": whole.pdf_url}
+    assert (_stored(conn, "1370")["detail_at"] > updated) is (later == "abstract"), "摘要到了，订阅源里要算更新"
+    shown = {"pdf_url": whole.pdf_url, "jel_codes": "E52", "contribution": "C.", "abstract": "A."}[later]
+    assert shown in file.read_text(encoding="utf-8")
+    assert check(whole) == [], "齐了就不再问"
+
+
+def test_papers_of_this_digest_do_not_take_the_place_of_older_ones(conn, monkeypatch) -> None:  # noqa: F811
+    """每次只补几篇。这一期的几篇刚刚读过，不该又排到等了一周的前面，把名额占掉。"""
+    monkeypatch.setattr(config, "RETRY_REPORTED", 1)
+    listing = [make_stub("1369", "2026-12-01"), make_stub("1370", "2026-12-08"), make_stub("1371", "2026-12-15"), make_stub("1372", "2026-12-15")]
+    for shown, fetched in ((1, []), (2, ["1370"]), (4, ["1372", "1371", "1370"])):
+        use_client(monkeypatch, client := FakeClient(listing[:shown], {stub.path: PaperDetail(abstract="A.") for stub in listing}))
+        pipeline.run_check(conn, trigger="test")
+        assert [path[-4:] for path in client.fetched] == fetched
+
+
+def test_papers_read_again_for_a_new_parser_count_as_done(older, monkeypatch) -> None:
+    """手动补抓时按「还剩几篇」反复调用：读过一遍、内容没变的也算做完了。"""
+    pipeline.rescore(older)
+    same = {row["path"]: PaperDetail(abstract=row["abstract"]) for row in older.execute("SELECT * FROM papers")}
+    use_client(monkeypatch, FakeClient([], same))
+    waiting = len(db.needs_detail(older, 50))
+    assert pipeline.backfill_details(older, 50) == waiting > 3 and db.needs_detail(older, 50) == []
+
+
+def test_missing_parts_are_not_awaited_forever(conn) -> None:  # noqa: F811
+    db.insert_stub(conn, make_stub("1370"), baseline=False)
+    db.update_detail(conn, "/publ/work1370", PaperDetail(abstract="A."))
+    db.mark_reported(conn, ["/publ/work1370"])
+    for age, waiting in ((59, True), (61, False)):
+        conn.execute("UPDATE papers SET first_seen_at = ?", ((datetime.now(timezone.utc) - timedelta(days=age)).isoformat(),))
+        assert db.is_partial(db.get_paper(conn, "/publ/work1370")) is waiting
+        assert db.reported_incomplete(conn, 5) == (["/publ/work1370"] if waiting else [])

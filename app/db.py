@@ -116,6 +116,9 @@ PAPER_ADDED_COLUMNS = {
 PARSER_VERSION = "2"
 # 有摘要，但是旧解析器存的：它只认 h3/h4 小标题，WP1380 这样用 h2 的只存下了一段；也不收 Topics
 _OUTDATED = f"(detail_fetched = 1 AND parser != '{PARSER_VERSION}')"
+# 论文页常常分几次才挂全：有时先有一段正文，过几天才有别的段落、PDF 或 JEL。缺着哪样，两个月内每次检查都再看看
+_PARTS = ("abstract", "focus", "contribution", "findings", "pdf_url", "jel_codes")
+_PARTIAL_DAYS = 60
 
 
 def utcnow() -> str:
@@ -369,7 +372,7 @@ def update_detail(
             pub_date = CASE WHEN pub_date = '' THEN ? ELSE pub_date END,
             pdf_url = CASE WHEN ? != '' THEN ? ELSE pdf_url END,
             relevance = ?, relevance_why = ?, relevance_parts = '[]',
-            detail_at = CASE WHEN detail_fetched = 0 THEN ? ELSE detail_at END,
+            detail_at = CASE WHEN detail_fetched = 0 OR (abstract = '' AND ? != '') THEN ? ELSE detail_at END,
             detail_fetched = 1, parser = ?, tried_at = ''
         WHERE path = ?
         """,
@@ -390,6 +393,7 @@ def update_detail(
             detail.pdf_url,
             relevance,
             relevance_why,
+            detail.abstract,
             utcnow(),
             PARSER_VERSION,
             path,
@@ -408,6 +412,15 @@ def mark_tried(conn: sqlite3.Connection, path: str) -> None:
 
 def is_outdated(paper: sqlite3.Row) -> bool:
     return bool(paper["detail_fetched"]) and paper["parser"] != PARSER_VERSION
+
+
+def is_partial(paper: sqlite3.Row) -> bool:
+    """有正文了，但还缺着别的部分，而且是最近两个月才见到的。"""
+    return paper["first_seen_at"] > _partial_since() and any(paper[name] in ("", "[]") for name in _PARTS)
+
+
+def _partial_since() -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=_PARTIAL_DAYS)).isoformat()
 
 
 def mark_current(conn: sqlite3.Connection, path: str) -> None:
@@ -476,7 +489,7 @@ def unreported(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 def reported_incomplete(conn: sqlite3.Connection, limit: int) -> list[str]:
     """不会再进简报、但内容还缺着的论文，只补仪表盘和归档。
 
-    一类是随简报发出时没有摘要的，包括只挂出 Focus 的：BIS 有时先挂一段，过几天才挂全，等它两个月。
+    一类是随简报发出时没有摘要，或者还缺别的部分的（见 _PARTS）。
     另一类是旧解析器存漏的，包括基线里的。两类轮流排，哪一类抓不动都不耽误另一类。
     """
     return [
@@ -485,13 +498,13 @@ def reported_incomplete(conn: sqlite3.Connection, limit: int) -> list[str]:
             f"""
             SELECT path, sent, ROW_NUMBER() OVER (
                 PARTITION BY sent ORDER BY tried_at, pub_date DESC, CAST(series AS INTEGER) DESC) AS turn
-            FROM (SELECT *, is_baseline = 0 AND (detail_fetched = 0
-                                                 OR (abstract = '' AND first_seen_at > ?)) AS sent
+            FROM (SELECT *, is_baseline = 0 AND (detail_fetched = 0 OR (first_seen_at > ?
+                                AND ({" OR ".join(f"{name} IN ('', '[]')" for name in _PARTS)}))) AS sent
                   FROM papers WHERE reported_at IS NOT NULL)
             WHERE sent OR {_OUTDATED} OR (detail_fetched = 0 AND parser != '')
             ORDER BY turn, sent DESC LIMIT ?
             """,
-            ((datetime.now(timezone.utc) - timedelta(days=60)).isoformat(), max(limit, 0)),
+            (_partial_since(), max(limit, 0)),
         )
     ]
 

@@ -866,6 +866,7 @@ def test_a_correction_that_cannot_be_archived_is_not_stored(conn, monkeypatch) -
 
 def test_corrected_titles_and_authors_reach_the_archive(conn, monkeypatch) -> None:
     _checks(conn, monkeypatch, {"1": GOLD}, {"1": GOLD, "1324": TARIFFS})
+    conn.execute("UPDATE papers SET focus = 'F.', contribution = 'C.', findings = 'N.', pdf_url = 'https://www.bis.org/x.pdf'")
     use_client(monkeypatch, client := FakeClient([_paper("1", "Gold again", *GOLD[1:]),
                                                   replace(_paper("1324", TARIFFS[0] + " revisited", "X. Example", "N. Ew"), pub_date="2026-07-17")]))
     pipeline.run_check(conn)

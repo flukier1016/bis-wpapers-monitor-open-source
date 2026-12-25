@@ -101,7 +101,8 @@ def fetch_and_store_detail(
             log.warning(_("No abstract text for %s yet; it will be retried"), path)
         # 页面可能先挂出来、正文还没上；JEL 和 PDF 链接能拿到就先存下
         db.update_partial(conn, path, found)
-        conn.commit()
+        if commit:
+            conn.commit()
         return detail
     _store(conn, row, detail, path)
     if commit:
@@ -110,6 +111,7 @@ def fetch_and_store_detail(
 
 
 _SECTIONS = ("focus", "contribution", "findings", "abstract")
+_CONTENT = (*_SECTIONS, "authors", "pub_date", "jel_codes", "keywords", "topics", "pdf_url", "pdf_pages", "relevance")
 
 
 def _store(conn: sqlite3.Connection, row: sqlite3.Row | None, detail: PaperDetail, path: str) -> None:
@@ -172,10 +174,16 @@ def rescore(conn: sqlite3.Connection) -> int:
     return changed
 
 
-def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -> int:
-    """补上几期发出去时还没有的摘要，和旧版本存漏的内容。论文不会重发，只更新仪表盘和单篇归档。"""
+def complete_reported(
+    conn: sqlite3.Connection, client: BisClient, limit: int, just_read: Sequence[str] = ()
+) -> int:
+    """补上几期发出去时还没有的内容，和旧版本存漏的。论文不会重发，只更新仪表盘和单篇归档。
+
+    just_read：这次检查里刚抓过的，不必马上再问一遍。
+    """
     done = 0
-    for path in db.reported_incomplete(conn, limit):
+    waiting = [path for path in db.reported_incomplete(conn, limit + len(just_read)) if path not in just_read]
+    for path in waiting[:max(limit, 0)]:
         if client.stopped:
             break
         done += _complete(conn, client, path)
@@ -186,14 +194,17 @@ def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -
 
 
 def _complete(conn: sqlite3.Connection, client: BisClient, path: str) -> bool:
-    """补一篇旧论文的摘要。一篇出错不影响别的；归档没写成就整篇回滚，下次重来。"""
+    """补一篇旧论文的内容，返回有没有补到。一篇出错不影响别的；归档没写成就整篇回滚，下次重来。"""
+    before = db.get_paper(conn, path)
     db.mark_tried(conn, path)
     try:
         found = fetch_and_store_detail(conn, client, path, commit=False).has_summary
-        if found:
+        # 等 PDF、等 JEL 的那些，多半每次读到的都和上次一样：不重写归档，也不算补到了
+        changed = any(before[name] != db.get_paper(conn, path)[name] for name in _CONTENT)
+        if changed:
             _update_archive(conn, path)
         conn.commit()
-        return found
+        return found and (changed or db.is_outdated(before))
     except Exception:
         conn.rollback()
         log.exception(_("Could not complete %s"), path)
@@ -396,7 +407,7 @@ def run_check(
         result = _check(conn, client, trigger=trigger, send_email=send_email)
         if result.status == "ok" and not result.is_baseline:
             # 放在简报之后：补旧论文再慢，也不能耽误这期简报
-            complete_reported(conn, client, config.RETRY_REPORTED)
+            complete_reported(conn, client, config.RETRY_REPORTED, result.new_paths)
         return result
 
 
@@ -449,7 +460,8 @@ def _check(
         # 为**所有**未报告的论文补详情，而不只是本次新插入的那批。
         # 上周抓详情失败、或上周发信失败留下来的论文，这次必须一并补齐，
         # 否则它们会带着空摘要被发出去。
-        pending = [r["path"] for r in db.unreported(conn) if not r["detail_fetched"] or db.is_outdated(r)]
+        pending = [r["path"] for r in db.unreported(conn)
+                   if not r["detail_fetched"] or db.is_outdated(r) or db.is_partial(r)]
         for path in pending[: config.MAX_DETAIL_FETCH]:
             if client.stopped:
                 break
