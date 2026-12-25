@@ -908,6 +908,7 @@ def _outside(body: str, code: str) -> str:
 @pytest.mark.parametrize("path", ["/", "/paper/1366", "/thesis"])
 def test_each_text_names_its_language(client, monkeypatch, path) -> None:
     """读屏软件按 lang 选嗓音：中文笔记标成英文，念出来是一串乱码。"""
+    monkeypatch.setattr(config, "SITE_TITLE", "BIS")            # 站名用什么语言由部署的人定，两版的默认值不同
     monkeypatch.setattr(i18n, "LANG", "en")
     # 除外的是英文句子里的主题名，和测试数据里的打分说明
     left = _outside(re.sub('<span class="dir">.*?</span>', "", client.get(path).text), "zh-CN")
