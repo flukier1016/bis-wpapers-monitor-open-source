@@ -196,58 +196,273 @@ def test_merge_doc_json() -> None:
     assert merged.pdf_size_kb == 687
 
 
-def test_current_listing_and_publication_details():
-    from app.bis import parse_publications_page, parse_publication_detail
-    listing = '''<h6>Displaying 1-1 of 1</h6><div class="card-wrapper">
-      <a class="card-link" href="/publications/example"><div class="card-header">
-      <span class="badge">BIS Working Paper</span><span class="badge">No 42</span>
-      <span class="card-date">23 Oct 2026</span></div><h5 class="card-heading">Example</h5>
-      <a class="card-author__link">A. Researcher</a></a></div>'''
-    papers, total, last, supplements = parse_publications_page(listing)
-    assert (total, last, len(papers), supplements) == (1, 0, 1, 0)
-    assert papers[0].path == '/publ/work42'
-    assert papers[0].source_url == 'https://www.bis.org/publications/example'
-    assert papers[0].pub_date == '2026-10-23'
-    detail = parse_publication_detail('''<div class="text__component"><h3>Focus</h3>
-      <p>Question</p><h3>Findings</h3><p>Result</p></div>
-      <a href="/publications/example.pdf" title="PDF (20 Pages)">PDF</a>
-      <a href="/publications?field_jel%5B0%5D=E52">E52</a>''')
-    assert detail.focus == 'Question' and detail.findings == 'Result'
-    assert detail.pdf_url == 'https://www.bis.org/publications/example.pdf'
-    assert detail.pdf_pages == 20 and detail.jel_codes == ['E52']
+# ---------------------------------------------------------------- 新站（2026-08 起）
+# 旧的 JSON 列表接口 2026-08 下旬起 404。下面两个夹具裁自 2026-11-16 的真实页面。
+LISTING_PAGE = FIXTURES / "listing_page0.html"
+PAPER_PAGE = FIXTURES / "paper_wp1300.html"
+
+CARD = """<div class="card-wrapper"><a class="card-link" href="{href}">
+  <div class="card-header"><span class="badge">BIS Working Paper</span>{number}
+  <span class="card-date">{date}</span></div>
+  <h5 class="card-heading">{title}</h5>{authors}</a></div>"""
 
 
-def test_current_listing_fails_closed_on_incomplete_pagination():
+def _card(series: str | None = "42", title: str = "Example", date: str = "23 Oct 2026",
+          href: str = "/publications/example", authors: str = "A. Researcher") -> str:
+    return CARD.format(
+        href=href,
+        number=f'<span class="badge">No {series}</span>' if series else "",
+        date=date,
+        title=title,
+        authors=f'<a class="card-author__link">{authors}</a>' if authors else "",
+    )
+
+
+def _listing(*cards: str, total: int | None = None, last_page: int = 0) -> str:
+    total = len(cards) if total is None else total
+    pager = (f'<ul class="pager"><li class="pager__item--last">'
+             f'<a href="?page={last_page}">Last</a></li></ul>') if last_page else ""
+    return f"<h6>Displaying 1 - {len(cards)} of {total}</h6>{''.join(cards)}{pager}"
+
+
+def test_live_listing_page_parses() -> None:
+    stubs, total, last_page, supplements = bis.parse_publications_page(
+        LISTING_PAGE.read_text(encoding="utf-8")
+    )
+    assert (total, last_page, supplements) == (1403, 140, 0)
+    # 页面上 13 张卡片，只有 10 张是 Working Paper
+    assert [s.series for s in stubs] == [
+        "1396", "1395", "1394", "1393", "1392", "1391", "1390", "1389", "1388", "1384",
+    ]
+    top = stubs[0]
+    assert top.path == "/publ/work1396"
+    assert top.pub_date == "2026-11-13"
+    assert top.authors == ["Giovanni Lombardo"]
+    assert top.source_url == (
+        "https://www.bis.org/publications/"
+        "working-paper-1396-eppur-si-muove-convergence-within-and-between-countries"
+    )
+    assert top.abstract_url == top.source_url
+    assert top.pdf_url == "", "新站的 PDF 地址推不出来，要从论文页上拿"
+    # 网址里不带刊号的论文，刊号来自卡片上的「No 1391」徽章
+    no_number_in_url = {s.series: s.source_url for s in stubs}["1391"]
+    assert no_number_in_url.endswith(
+        "/scenarios-future-banking-implications-profitability-liquidity-and-solvency"
+    )
+
+
+def test_live_paper_page_parses() -> None:
+    detail = bis.parse_publication_detail(PAPER_PAGE.read_text(encoding="utf-8"))
+    assert detail.focus.startswith("We investigate the macroeconomic costs")
+    assert detail.contribution and detail.findings
+    assert detail.abstract.startswith("We use firm-level data")
+    assert "JEL" not in detail.abstract and "Keywords" not in detail.abstract
+    assert detail.jel_codes == ["E44", "G32", "E2"]
+    assert detail.keywords == ["entrepreneurship", "risk", "credit constraints", "misallocation"]
+    assert detail.pdf_url == (
+        "https://www.bis.org/publications/"
+        "working-paper-1300-aggregate-costs-uninsurable-business-risk.pdf"
+    )
+    assert detail.pdf_pages == 64
+    assert detail.series == "1300", "侧栏的「BIS Working Paper 1300」用来核对抓到的是不是这一篇"
+    assert detail.has_summary
+
+
+def test_paper_page_keeps_body_jel_without_sidebar() -> None:
+    page = """<div class="text__component"><h4>Abstract</h4><p>Body.</p>
+      <p>JEL classification: E52, F31</p></div>"""
+    detail = bis.parse_publication_detail(page)
+    assert detail.abstract == "Body."
+    assert detail.jel_codes == ["E52", "F31"], "没有侧栏 JEL 链接时不能把正文里的 JEL 清空"
+    assert detail.pdf_url == ""
+
+
+def test_listing_counts_appendices_and_rejects_unnumbered_papers() -> None:
+    stubs, total, _, supplements = bis.parse_publications_page(
+        _listing(_card(), _card(series=None, title="Online appendix to Example"))
+    )
+    assert (len(stubs), total, supplements) == (1, 2, 1)
+    with pytest.raises(ValueError, match="no series number"):
+        bis.parse_publications_page(_listing(_card(series=None, title="A real paper")))
+
+
+def test_listing_without_total_fails() -> None:
+    with pytest.raises(ValueError, match="Displaying"):
+        bis.parse_publications_page(_card())
+
+
+def test_listing_date_tolerates_odd_formats(caplog) -> None:
+    assert bis._listing_date("3 Sept 2026") == "2026-09-03"
+    assert bis._listing_date("3 September 2026") == "2026-09-03"
+    assert bis._listing_date("someday") == ""
+    assert "Unrecognized date" in caplog.text
+
+
+class _Pages:
+    """按 ?page=N 返回预设的列表页。"""
+
+    def __init__(self, pages: list[str]):
+        self.pages = pages
+
+    def __call__(self, request):
+        import httpx
+
+        page = int(request.url.params.get("page", "0"))
+        return httpx.Response(200, text=self.pages[page])
+
+
+def _client_for(pages: list[str], monkeypatch):
     import httpx
-    import pytest
-    from app.bis import BisClient
 
-    listing = '''<h6>Displaying 1-1 of 2</h6><div class="card-wrapper">
-      <a class="card-link" href="/publications/example"><div class="card-header">
-      <span class="badge">BIS Working Paper</span><span class="badge">No 42</span>
-      <span class="card-date">23 Oct 2026</span></div><h5 class="card-heading">Example</h5></a></div>'''
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=listing))
-    with httpx.Client(transport=transport) as session:
-        with BisClient(session) as client:
-            with pytest.raises(ValueError, match='Incomplete'):
-                client.fetch_list()
+    monkeypatch.setattr(bis.config, "FETCH_DELAY_MS", 0)
+    return httpx.Client(transport=httpx.MockTransport(_Pages(pages)))
 
 
-def test_current_listing_deduplicates_matching_papers_and_rejects_conflicts(monkeypatch):
-    import httpx
-    import pytest
-    from app import bis
-    from app.bis import BisClient, PaperStub
-    monkeypatch.setattr(bis.config, 'FETCH_DELAY_MS', 0)
-    one = PaperStub('/publ/work42', '42', 'Title', ['A'], '2026-01-01',
-                    'https://www.bis.org/publications/paper-0')
-    two = PaperStub('/publ/work42', '42', 'Title', ['A'], '2026-01-01',
-                    'https://www.bis.org/publications/paper')
-    monkeypatch.setattr(bis, 'parse_publications_page', lambda _: ([one, two], 2, 0, 0))
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, text='fixture'))
-    with httpx.Client(transport=transport) as session, BisClient(session) as client:
-        papers = client.fetch_list()
-        assert len(papers) == 1 and papers[0].source_url.endswith('/paper')
-        two.title, two.authors = 'Unrelated', ['Different']
-        with pytest.raises(ValueError, match='Ambiguous'):
+def test_fetch_list_walks_all_pages_and_dedupes(monkeypatch) -> None:
+    pages = [
+        _listing(_card("2", href="/publications/two-0"), _card("2", href="/publications/two"),
+                 total=4, last_page=1),
+        _listing(_card("1", href="/publications/one", date="1 Jan 2026"),
+                 _card(series=None, title="Appendix to one"), total=4, last_page=1),
+    ]
+    with _client_for(pages, monkeypatch) as session, bis.BisClient(session) as client:
+        stubs = client.fetch_list()
+    assert [s.series for s in stubs] == ["2", "1"]
+    assert stubs[0].source_url.endswith("/two"), "同一刊号挂两个地址时用不带 -0 的那个"
+
+
+def test_fetch_list_fails_closed_on_incomplete_or_shifting_listing(monkeypatch) -> None:
+    short = [_listing(_card(), total=2)]
+    with _client_for(short, monkeypatch) as session, bis.BisClient(session) as client:
+        with pytest.raises(ValueError, match="Incomplete"):
             client.fetch_list()
+
+    shifting = [_listing(_card("2"), total=2, last_page=1), _listing(_card("1"), total=3, last_page=1)]
+    with _client_for(shifting, monkeypatch) as session, bis.BisClient(session) as client:
+        with pytest.raises(ValueError, match="changed while"):
+            client.fetch_list()
+
+    conflict = [_listing(_card("2", title="One paper"), _card("2", title="Another", authors="B. Other"))]
+    with _client_for(conflict, monkeypatch) as session, bis.BisClient(session) as client:
+        with pytest.raises(ValueError, match="two different papers"):
+            client.fetch_list()
+
+
+def test_fetch_detail_prefers_new_paper_page(monkeypatch) -> None:
+    import httpx
+
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        return httpx.Response(200, text=PAPER_PAGE.read_text(encoding="utf-8"))
+
+    monkeypatch.setattr(bis.config, "FETCH_DELAY_MS", 0)
+    url = "https://www.bis.org/publications/working-paper-1300-aggregate-costs-uninsurable-business-risk"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as session, bis.BisClient(session) as client:
+        detail = client.fetch_detail("/publ/work1300", url)
+    assert seen == [url], "有新站地址时只抓论文页，不再碰已停用的旧接口"
+    assert detail.pdf_pages == 64 and detail.has_summary
+
+
+def test_fetch_detail_follows_legacy_redirect_to_new_page(monkeypatch) -> None:
+    """旧站摘要页地址现在 301 到新站论文页；跟过去后按新站解析，不再碰已停用的 JSON 接口。"""
+    import httpx
+
+    new_url = "https://www.bis.org/publications/working-paper-1300-aggregate-costs-uninsurable-business-risk"
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(request.url.path)
+        if request.url.path == "/publ/work1300.htm":
+            return httpx.Response(301, headers={"Location": new_url})
+        return httpx.Response(200, text=PAPER_PAGE.read_text(encoding="utf-8"))
+
+    monkeypatch.setattr(bis.config, "FETCH_DELAY_MS", 0)
+    transport = httpx.MockTransport(handler)
+    with httpx.Client(transport=transport, follow_redirects=True) as session, \
+            bis.BisClient(session) as client:
+        detail = client.fetch_detail("/publ/work1300")
+    assert seen == ["/publ/work1300.htm", urlparse_path(new_url)]
+    assert detail.findings and detail.pdf_pages == 64
+
+
+def urlparse_path(url: str) -> str:
+    from urllib.parse import urlparse
+
+    return urlparse(url).path
+
+
+
+def _wrong_paper_page() -> str:
+    """WP1242 的论文页（只换了侧栏刊号，结构和真实页面一样）。"""
+    return PAPER_PAGE.read_text(encoding="utf-8").replace("BIS Working Paper 1300", "BIS Working Paper 1242")
+
+
+def test_legacy_redirect_to_another_paper_is_rejected(monkeypatch, caplog) -> None:
+    """2026-11-16 实测：/publ/work1323.htm 被 BIS 301 到了 WP1242 的页面。不能照单全收。"""
+    import httpx
+
+    wrong = "https://www.bis.org/publications/working-paper-1242-privacy-enhancing-technologies"
+
+    def handler(request):
+        if request.url.path == "/publ/work1323.htm":
+            return httpx.Response(301, headers={"Location": wrong})
+        return httpx.Response(200, text=_wrong_paper_page())
+
+    monkeypatch.setattr(bis.config, "FETCH_DELAY_MS", 0)
+    transport = httpx.MockTransport(handler)
+    with httpx.Client(transport=transport, follow_redirects=True) as session, \
+            bis.BisClient(session) as client:
+        detail = client.fetch_detail("/publ/work1323")
+    assert detail == bis.PaperDetail(moved_to="1242"), "别的论文的摘要和 PDF 不能记到 WP1323 名下"
+    assert "WP1242" in caplog.text
+
+
+def test_legacy_redirect_without_a_readable_number_is_not_called_moved(monkeypatch) -> None:
+    """页面上认不出刊号时只是不采用，不能断定「跳错了」（那会清掉这篇的链接）。"""
+    import httpx
+
+    page = PAPER_PAGE.read_text(encoding="utf-8").replace("BIS Working Paper 1300", "Publication")
+
+    def handler(request):
+        if request.url.path == "/publ/work1300.htm":
+            return httpx.Response(301, headers={"Location": "https://www.bis.org/publications/x"})
+        return httpx.Response(200, text=page)
+
+    monkeypatch.setattr(bis.config, "FETCH_DELAY_MS", 0)
+    transport = httpx.MockTransport(handler)
+    with httpx.Client(transport=transport, follow_redirects=True) as session, \
+            bis.BisClient(session) as client:
+        assert client.fetch_detail("/publ/work1300") == bis.PaperDetail()
+
+
+def test_new_page_declaring_another_number_is_rejected(monkeypatch) -> None:
+    import httpx
+
+    monkeypatch.setattr(bis.config, "FETCH_DELAY_MS", 0)
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=_wrong_paper_page()))
+    with httpx.Client(transport=transport) as session, bis.BisClient(session) as client:
+        detail = client.fetch_detail("/publ/work1300", "https://www.bis.org/publications/some-paper")
+    assert detail == bis.PaperDetail()
+
+
+def test_broken_test_pdf_link_is_not_stored() -> None:
+    """2026-11-16 实测：WP1287 的页面只挂着 working-paper-4444-test-cloned.pdf，标「PDF (0 Pages)」，404。"""
+    import re
+
+    page = PAPER_PAGE.read_text(encoding="utf-8").replace("BIS Working Paper 1300", "BIS Working Paper 1287")
+    page = re.sub(r'href="[^"]+\.pdf"', 'href="https://www.bis.org/publications/working-paper-4444-test-cloned.pdf"', page)
+    page = page.replace("PDF (64 Pages)", "PDF (0 Pages)")
+    detail = bis.parse_publication_detail(page)
+    assert detail.series == "1287"
+    assert detail.pdf_url == "" and detail.pdf_pages is None, "死链不存，网页会退回显示论文页"
+    assert detail.has_summary, "正文照常解析"
+
+
+def test_pdf_link_named_for_another_paper_is_skipped() -> None:
+    page = PAPER_PAGE.read_text(encoding="utf-8").replace(
+        "working-paper-1300-aggregate-costs-uninsurable-business-risk.pdf",
+        "working-paper-1299-something-else.pdf",
+    )
+    assert bis.parse_publication_detail(page).pdf_url == ""

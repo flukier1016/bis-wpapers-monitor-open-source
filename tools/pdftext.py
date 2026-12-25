@@ -18,13 +18,37 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 import httpx
 from pypdf import PdfReader
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app import config  # noqa: E402
+from app.bis import parse_publication_detail  # noqa: E402
+
 CACHE = Path(__file__).resolve().parent.parent / ".pdfcache"
-UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
+
+
+def find_pdf_url(series: str) -> str:
+    """从新站论文页上取 PDF 链接。
+
+    2026-08 BIS 换新站后，旧的 /publ/workNNNN.pdf 会 301 到论文网页而不是 PDF；
+    新地址又推不出来（抽查 43 篇有 4 篇不是「论文页地址 + .pdf」）。
+    旧的 /publ/workNNNN.htm 会跳到新论文页，从那里取链接最稳。
+    """
+    page = httpx.get(f"{config.BIS_BASE}/publ/work{series}.htm", timeout=60,
+                     follow_redirects=True, headers={"User-Agent": config.USER_AGENT})
+    page.raise_for_status()
+    detail = parse_publication_detail(page.text)
+    # BIS 的跳转表有错（/publ/work1323.htm 会跳到 WP1242），核对页面上的刊号
+    if detail.series != series:
+        raise SystemExit(
+            f"work{series}: BIS redirects to {page.url}, which names WP{detail.series or '?'}; "
+            "pass the right file with --pdf-url"
+        )
+    if not detail.pdf_url:
+        raise SystemExit(f"work{series}: no PDF link on {page.url}; pass one with --pdf-url")
+    return detail.pdf_url
 
 
 def fetch_text(series: str, pdf_url: str = "") -> str:
@@ -34,21 +58,13 @@ def fetch_text(series: str, pdf_url: str = "") -> str:
     if cached.exists():
         return cached.read_text(encoding="utf-8")
 
-    url = pdf_url
-    if not url:
-        from app import config, db
-        if config.DB_PATH.exists():
-            conn = db.connect()
-            try:
-                row = db.get_paper(conn, f"/publ/work{series}")
-                url = row["pdf_url"] if row else ""
-            finally:
-                conn.close()
-    if not url:
-        raise ValueError("PDF URL unavailable. Fetch the paper's details first or pass --pdf-url.")
+    url = pdf_url or find_pdf_url(series)
     response = httpx.get(url, timeout=120, follow_redirects=True,
-                         headers={"User-Agent": UA})
+                         headers={"User-Agent": config.USER_AGENT})
     response.raise_for_status()
+    if not response.content.startswith(b"%PDF-"):
+        # 拿到网页而不是 PDF 时别缓存一份空文本，免得之后的核验全部「找不到」
+        raise SystemExit(f"work{series}: the download is not a PDF ({response.url})")
     reader = PdfReader(io.BytesIO(response.content))
     pages = []
     for index, page in enumerate(reader.pages, 1):
@@ -92,7 +108,7 @@ def verify(text: str, needles: list[str]) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("series")
-    parser.add_argument("--pdf-url", default="", help="BIS PDF URL if not yet stored in the database")
+    parser.add_argument("--pdf-url", default="", help="Use this PDF instead of the link on the BIS paper page")
     parser.add_argument("--pages", default="")
     parser.add_argument("--grep", default="")
     parser.add_argument("--context", type=int, default=300)

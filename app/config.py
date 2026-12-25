@@ -44,6 +44,15 @@ BASELINE_MARKER = DATA_DIR / ".baselined"
 
 # ---------------------------------------------------------------- BIS 源
 BIS_BASE = "https://www.bis.org"
+# 2026-08 下旬 BIS 换了新站：列表改为服务端渲染的分页页面（每页 10 条，约 140 页），
+# 论文页搬到 /publications/<slug>（slug 里不一定带刊号）。PDF 地址只能从论文页上的
+# 链接取：抽查 43 篇，有 4 篇不是「论文页地址 + .pdf」。
+BIS_LISTING_URL = (
+    f"{BIS_BASE}/publications?series%5BBIS%20Working%20Paper%5D=BIS%20Working%20Paper"
+)
+BIS_SOURCE_PAGE = f"{BIS_BASE}/publications/working-paper"   # 给人看的系列首页
+# 以下是旧站接口，已于 2026-08 停用（404）。只为兼容老记录和旧测试保留：
+# 新站的论文页拿不到时，fetch_detail 才会退回到这里。
 BIS_LIST_URL = f"{BIS_BASE}/api/document_lists/wppubls.json"
 BIS_DOC_JSON = f"{BIS_BASE}/api/documents{{path}}.json"   # path 形如 /publ/work1369
 BIS_ABSTRACT_URL = f"{BIS_BASE}{{path}}.htm"

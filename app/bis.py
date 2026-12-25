@@ -1,16 +1,18 @@
 """BIS Working Papers 抓取层。
 
-BIS 官网列表页是 JS 渲染的，但底层有一组稳定的 JSON 接口：
+2026-08 下旬 BIS 换了新站（Drupal），旧的 JSON 接口全部 404。现在的来源：
 
-  列表   GET /api/document_lists/wppubls.json
-         -> {"list": {"/publ/work1369": {short_title, authors, publication_start_date, ...}, ...}}
-  元数据 GET /api/documents/publ/work1369.json
-         -> {authors, jel_codes, pdf_pages, pdf_file_size, series_name, ...}
-  摘要页 GET /publ/work1369.htm
-         -> HTML 中嵌有 data-react-props JSON，其 content 字段是结构化正文：
-            <h4>Focus</h4> ... <h4>Contribution</h4> ... <h4>Findings</h4> ... <h4>Abstract</h4>
+  列表   GET /publications?series[BIS Working Paper]=BIS Working Paper&page=N
+         服务端渲染的分页页面，每页 10 张卡片（约 140 页）。卡片上有
+         「BIS Working Paper」「No 1396」两个徽章、标题、作者、日期和论文页链接；
+         页面写着「Displaying 1 - 10 of 1403」，用来核对有没有抓全。
+  论文页 GET /publications/<slug>（slug 里不一定带刊号）
+         .text__component 里是 <h4>Focus</h4> ... <h4>Abstract</h4> 四段正文，
+         末尾是 JEL / Keywords 两行；侧栏有 JEL 链接，PDF 链接的 title 写着页数。
 
-因此无需无头浏览器，纯 HTTP 即可拿全部字段。
+去重键仍然是 /publ/workNNNN（由卡片上的刊号拼出），和旧站时期入库的记录对得上。
+旧接口（下面的 parse_list_payload、parse_abstract_page、merge_doc_json）保留，
+只在论文页地址拿不到时兜底，以及给旧测试用。纯 HTTP，无需无头浏览器。
 """
 from __future__ import annotations
 
@@ -21,12 +23,11 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any, Iterable
 from urllib.parse import urljoin, urlparse
 
-from bs4 import BeautifulSoup
-from typing import Any, Iterable
-
 import httpx
+from bs4 import BeautifulSoup
 
 from . import config
 
@@ -70,7 +71,7 @@ class PaperStub:
     title: str
     authors: list[str] = field(default_factory=list)
     pub_date: str = ""              # YYYY-MM-DD
-    source_url: str = ""
+    source_url: str = ""            # 新站论文页；旧站接口来的条目为空
 
     @property
     def abstract_url(self) -> str:
@@ -78,6 +79,7 @@ class PaperStub:
 
     @property
     def pdf_url(self) -> str:
+        # 新站的 PDF 地址推不出来，要等抓论文页时从链接里拿（PaperDetail.pdf_url）
         return "" if self.source_url else config.BIS_PDF_URL.format(path=self.path)
 
 
@@ -93,7 +95,9 @@ class PaperDetail:
     keywords: list[str] = field(default_factory=list)
     pdf_pages: int | None = None
     pdf_size_kb: int | None = None
-    pdf_url: str = ""
+    pdf_url: str = ""               # 新站论文页上的 PDF 链接
+    series: str = ""                # 新站论文页侧栏标明的刊号，用来核对抓到的是不是这篇
+    moved_to: str = ""              # 旧地址被 BIS 跳到了别的论文时，那篇的刊号（此时其余字段为空）
     authors: list[str] = field(default_factory=list)
 
     @property
@@ -218,7 +222,7 @@ def parse_sections(content_html: str) -> PaperDetail:
     if len(parts) < 3:
         detail.abstract = _absorb_trailer(detail, content_html)
         if detail.abstract:
-            log.info("正文没有小标题，已整体作为 Abstract 处理")
+            log.info("Body has no section headings; stored as the abstract")
         return detail
 
     # parts = [前言, 标题1, 正文1, 标题2, 正文2, ...]
@@ -229,7 +233,7 @@ def parse_sections(content_html: str) -> PaperDetail:
         if key is None:
             # BIS 改版新增/改名板块时要有声音，不能静默丢弃
             if raw_name and raw_name != "summary":
-                log.warning("遇到未知板块「%s」，已跳过（BIS 可能改版了）", raw_name)
+                log.warning("Skipped unknown section %r (BIS may have changed its layout)", raw_name)
             continue
 
         if key == "abstract":
@@ -246,71 +250,127 @@ def parse_sections(content_html: str) -> PaperDetail:
 def parse_abstract_page(page_html: str) -> PaperDetail:
     content = extract_react_content(page_html)
     if not content:
-        log.warning("摘要页中未找到 react content 字段")
+        log.warning("No react content field on the legacy abstract page")
         return PaperDetail()
     return parse_sections(content)
 
 
+_LISTING_TOTAL_RE = re.compile(r"Displaying\s+\d+\s*[-–]\s*\d+\s+of\s+(\d+)", re.I)
+_SERIES_BADGE_RE = re.compile(r"No\.?\s*(\d+)", re.I)
+_APPENDIX_RE = re.compile(r"\b(?:online\s+)?appendix\b", re.I)
+_PDF_PAGES_RE = re.compile(r"PDF\s*\((\d+)\s+Pages?\)", re.I)
+_PAGE_SERIES_RE = re.compile(r"BIS\s+Working\s+Paper\s+(\d+)", re.I)
+_PDF_SERIES_RE = re.compile(r"/working-paper-(\d+)-")
+
+
+def _listing_date(text: str) -> str:
+    """卡片日期 "13 Nov 2026" -> "2026-11-13"。认不出就留空，不为一个日期拖垮整次检查。"""
+    text = _WS_RE.sub(" ", text).strip().replace("Sept ", "Sep ")
+    for fmt in ("%d %b %Y", "%d %B %Y"):
+        try:
+            return datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            continue
+    log.warning("Unrecognized date on a listing card: %r", text)
+    return ""
+
+
+def _same_host(url: str) -> bool:
+    return urlparse(url).hostname == urlparse(config.BIS_BASE).hostname
+
+
 def parse_publications_page(page_html: str) -> tuple[list[PaperStub], int, int, int]:
-    """Parse a BIS publications page, its advertised total and last page index."""
+    """新站列表页 -> (本页论文, 页面声称的总条数, 最后一页的页码, 本页附录条数)。
+
+    附录（online appendix）在列表里单独成卡、没有刊号，只计数不当论文。
+    其他缺刊号的卡片说明页面结构变了，直接报错，免得悄悄漏掉论文。
+    """
     soup = BeautifulSoup(page_html, "html.parser")
-    total_text = soup.find(string=re.compile(r"Displaying\s+\d+\s*[-–]\s*\d+\s+of\s+\d+", re.I))
+    total_text = soup.find(string=_LISTING_TOTAL_RE)
     if not total_text:
-        raise ValueError("BIS listing does not contain a recognizable total")
-    match = re.search(r"of\s+(\d+)", str(total_text), re.I)
-    total = int(match.group(1))
-    last = soup.select_one(".pager__item--last a")
-    last_page = int(re.search(r"[?&]page=(\d+)", last.get("href", "")).group(1)) if last else 0
-    stubs = []
+        raise ValueError("BIS listing has no recognizable 'Displaying ... of N' total; the page layout may have changed")
+    total = int(_LISTING_TOTAL_RE.search(str(total_text)).group(1))
+    last = soup.select_one(".pager__item--last a[href]")
+    last_match = re.search(r"[?&]page=(\d+)", last["href"]) if last else None
+    last_page = int(last_match.group(1)) if last_match else 0
+
+    stubs: list[PaperStub] = []
     supplements = 0
     for card in soup.select(".card-wrapper"):
         heading = card.select_one(".card-heading")
         link = card.select_one("a.card-link[href]")
         if not heading or not link:
             continue
-        badges = [x.get_text(" ", strip=True) for x in card.select(".card-header .badge")]
+        badges = [b.get_text(" ", strip=True) for b in card.select(".card-header .badge")]
         if "BIS Working Paper" not in badges:
             continue
-        number = next((re.fullmatch(r"No\s+(\d+)", x) for x in badges if re.fullmatch(r"No\s+(\d+)", x)), None)
+        title = heading.get_text(" ", strip=True)
+        number = next(
+            (m.group(1) for b in badges if (m := _SERIES_BADGE_RE.fullmatch(b))), None
+        )
         if not number:
-            if re.search(r"\b(?:online )?appendix\b", heading.get_text(" ", strip=True), re.I):
+            if _APPENDIX_RE.search(title):
                 supplements += 1
                 continue
-            raise ValueError("Working paper listing is missing its series number")
+            raise ValueError(f"A BIS listing entry has no series number: {title[:80]}")
         url = urljoin(config.BIS_BASE, link["href"])
-        if urlparse(url).hostname != urlparse(config.BIS_BASE).hostname:
-            raise ValueError("Unexpected listing host")
+        if not _same_host(url):
+            raise ValueError(f"A BIS listing entry links to another site: {url}")
         date_node = card.select_one(".card-date")
-        date = datetime.strptime(date_node.get_text(" ", strip=True), "%d %b %Y").date().isoformat() if date_node else ""
-        authors = [a.get_text(" ", strip=True) for a in card.select(".card-author__link")]
-        series = number.group(1)
-        stubs.append(PaperStub(path=f"/publ/work{series}", series=series,
-                               title=heading.get_text(" ", strip=True), authors=authors,
-                               pub_date=date, source_url=url))
-    if not stubs and total:
-        raise ValueError("No working papers parsed from BIS listing page")
+        stubs.append(
+            PaperStub(
+                path=f"/publ/work{number}",
+                series=number,
+                title=title,
+                authors=[a.get_text(" ", strip=True) for a in card.select(".card-author__link")],
+                pub_date=_listing_date(date_node.get_text(" ", strip=True)) if date_node else "",
+                source_url=url,
+            )
+        )
+    if total and not stubs and not supplements:
+        raise ValueError("No papers could be parsed from a BIS listing page; the page layout may have changed")
     return stubs, total, last_page, supplements
 
 
 def parse_publication_detail(page_html: str) -> PaperDetail:
+    """新站论文页 -> PaperDetail（四段正文、JEL、关键词、PDF 地址与页数）。"""
     soup = BeautifulSoup(page_html, "html.parser")
+    detail = PaperDetail()
     for node in soup.select(".text__component"):
-        if any(h.get_text(" ", strip=True).lower() in _SECTION_ALIASES for h in node.select("h3,h4")):
+        headings = [h.get_text(" ", strip=True).lower() for h in node.select("h3, h4")]
+        if any(h in _SECTION_ALIASES for h in headings):
             detail = parse_sections(str(node))
             break
     else:
-        detail = PaperDetail()
         meta = soup.select_one('meta[name="abstract"]')
         if meta:
             detail.abstract = meta.get("content", "").strip()
-    detail.jel_codes = [a.get_text(" ", strip=True) for a in soup.select('a[href*="field_jel"]')]
+    # 侧栏的 JEL 链接最规整；没有侧栏时保留正文末尾那行解析出来的
+    sidebar_jel = [a.get_text(" ", strip=True) for a in soup.select('a[href*="field_jel"]')]
+    if sidebar_jel:
+        detail.jel_codes = sidebar_jel
+    # 侧栏写着「BIS Working Paper 1300」
+    for tag in soup.select(".publication-sidebar__tags"):
+        match = _PAGE_SERIES_RE.search(tag.get_text(" ", strip=True))
+        if match:
+            detail.series = match.group(1)
+            break
     for a in soup.select('a[href$=".pdf"]'):
         url = urljoin(config.BIS_BASE, a["href"])
-        if urlparse(url).hostname == urlparse(config.BIS_BASE).hostname:
-            detail.pdf_url = url
-            pages = re.search(r"PDF\s*\((\d+)\s+Pages?\)", a.get("title", ""), re.I)
-            if pages: detail.pdf_pages = int(pages.group(1))
-            break
+        if not _same_host(url):
+            continue
+        pages = _PDF_PAGES_RE.search(a.get("title", "") or a.get_text(" ", strip=True))
+        # 新站有后台残留的坏链接：WP1287 的页面上挂的是 working-paper-4444-test-cloned.pdf，
+        # 标着「PDF (0 Pages)」，实际 404。宁可不要 PDF 地址，也不存一个死链
+        if pages and int(pages.group(1)) == 0:
+            continue
+        named = _PDF_SERIES_RE.search(urlparse(url).path)
+        if named and detail.series and named.group(1) != detail.series:
+            continue
+        detail.pdf_url = url
+        if pages:
+            detail.pdf_pages = int(pages.group(1))
+        break
     return detail
 
 
@@ -366,8 +426,8 @@ class BisClient:
             follow_redirects=True,
             headers={
                 "User-Agent": config.USER_AGENT,
-                "Accept": "application/json, text/html;q=0.9,*/*;q=0.8",
-                "Referer": f"{config.BIS_BASE}/wpapers/index.htm",
+                "Accept": "text/html, application/json;q=0.9, */*;q=0.8",
+                "Referer": config.BIS_SOURCE_PAGE,
             },
         )
         self._last_call = 0.0
@@ -396,49 +456,88 @@ class BisClient:
         return response
 
     def fetch_list(self) -> list[PaperStub]:
-        # The legacy JSON endpoint has been retired; walk the current BIS listing.
-        base = config.BIS_BASE + "/publications?series%5BBIS%20Working%20Paper%5D=BIS%20Working%20Paper"
-        first, total, last_page, supplements = parse_publications_page(self._get(base).text)
-        stubs = first
+        """逐页走完新站列表（约 140 页），核对总数后按刊号去重。
+
+        任何一页对不上都整体失败、不动去重状态：放行一份残缺列表的后果，
+        是漏掉的论文下次重新出现时被当成新论文重发（见 pipeline._guard_listing）。
+        """
+        base = config.BIS_LISTING_URL
+        stubs, total, last_page, supplements = parse_publications_page(self._get(base).text)
         for page in range(1, last_page + 1):
-            batch, page_total, _, page_supplements = parse_publications_page(self._get(f"{base}&page={page}").text)
-            supplements += page_supplements
+            batch, page_total, _, page_supplements = parse_publications_page(
+                self._get(f"{base}&page={page}").text
+            )
             if page_total != total:
-                raise ValueError("BIS listing changed during pagination; retry later")
+                raise ValueError("The BIS listing changed while it was being read; retry later")
             stubs.extend(batch)
+            supplements += page_supplements
         if len(stubs) + supplements != total:
-            raise ValueError(f"Incomplete BIS listing: {len(stubs)} papers and {supplements} appendices of {total} items")
+            raise ValueError(
+                f"Incomplete BIS listing: parsed {len(stubs)} papers and {supplements} appendices, "
+                f"but the page reports {total} items"
+            )
+
+        # 同一刊号偶尔挂两个地址（另一个以 -0 结尾），合并成一条；
+        # 但日期不同、或标题和作者都对不上的，宁可报错也不乱合并。
         unique: dict[str, PaperStub] = {}
         for paper in stubs:
             previous = unique.get(paper.path)
-            if previous:
-                same_title = paper.title.casefold() == previous.title.casefold()
-                same_authors = bool(paper.authors) and set(paper.authors) == set(previous.authors)
-                if paper.pub_date != previous.pub_date or not (same_title or same_authors):
-                    raise ValueError(f"Ambiguous BIS paper number: {paper.path}")
-                # BIS sometimes lists two URLs for the same paper. Prefer the
-                # unsuffixed URL; keep the first result for other variants.
-                if previous.source_url.endswith("-0") and not paper.source_url.endswith("-0"):
-                    unique[paper.path] = paper
-            else:
+            if previous is None:
                 unique[paper.path] = paper
-        log.info("BIS listing returned %d unique working papers (%d supplemental appendices)", len(unique), supplements)
-        return list(unique.values())
+                continue
+            same_title = paper.title.casefold() == previous.title.casefold()
+            same_authors = bool(paper.authors) and set(paper.authors) == set(previous.authors)
+            if paper.pub_date != previous.pub_date or not (same_title or same_authors):
+                raise ValueError(f"Ambiguous BIS paper number: {paper.path} is listed for two different papers")
+            if previous.source_url.endswith("-0") and not paper.source_url.endswith("-0"):
+                unique[paper.path] = paper
+
+        result = sorted(unique.values(), key=lambda s: (s.pub_date, int(s.series)), reverse=True)
+        log.info("BIS listing returned %d working papers (and %d appendices)", len(result), supplements)
+        return result
 
     def fetch_detail(self, path: str, source_url: str = "") -> PaperDetail:
-        if source_url and urlparse(source_url).hostname == urlparse(config.BIS_BASE).hostname and "/publications/" in urlparse(source_url).path:
+        """优先抓新站论文页；没有新站地址时退回旧站地址。失败都降级返回已拿到的部分。
+
+        抓到的论文页要核对侧栏上的刊号：BIS 的跳转表有错，比如 /publ/work1323.htm
+        会 301 到 WP1242 的页面，照单全收就会把别的论文的摘要和 PDF 记到这一篇名下。
+        """
+        match = _PATH_RE.match(path)
+        expected = match.group(1) if match else ""
+        parsed = urlparse(source_url) if source_url else None
+        if parsed and _same_host(source_url) and parsed.path.startswith("/publications/"):
             try:
-                return parse_publication_detail(self._get(source_url).text)
+                detail = parse_publication_detail(self._get(source_url).text)
             except (httpx.HTTPError, ValueError) as exc:
-                log.warning("Could not fetch BIS paper %s: %s", path, exc)
+                log.warning("Could not fetch paper page %s: %s", path, exc)
                 return PaperDetail()
+            # 地址来自列表卡片上的刊号，页面没写刊号时照样采用；写了却对不上就不要
+            if detail.series and expected and detail.series != expected:
+                log.warning("Rejected paper page %s: it names WP%s, not %s", source_url, detail.series, path)
+                return PaperDetail()
+            return detail
+
         detail = PaperDetail()
         try:
-            detail = parse_abstract_page(self._get(config.BIS_ABSTRACT_URL.format(path=path)).text)
+            response = self._get(config.BIS_ABSTRACT_URL.format(path=path))
+            # 旧站摘要页 /publ/workNNNN.htm 现在 301 到新站论文页。跳转不可全信，
+            # 只有页面上的刊号和这一篇一致才采用
+            if response.url.path.startswith("/publications/"):
+                moved = parse_publication_detail(response.text)
+                if expected and moved.series == expected:
+                    return moved
+                log.warning(
+                    "Rejected redirect of %s to %s: the page names WP%s",
+                    path, response.url, moved.series or "?",
+                )
+                # 只有页面明确标着另一个刊号，才算确认「跳错了」；认不出刊号时不下结论
+                return PaperDetail(moved_to=moved.series if moved.series and expected else "")
+            detail = parse_abstract_page(response.text)
         except (httpx.HTTPError, ValueError) as exc:
-            log.warning("Could not fetch abstract %s: %s", path, exc)
+            log.warning("Could not fetch abstract page %s: %s", path, exc)
         try:
-            detail = merge_doc_json(detail, self._get(config.BIS_DOC_JSON.format(path=path)).json())
+            doc = self._get(config.BIS_DOC_JSON.format(path=path)).json()
+            detail = merge_doc_json(detail, doc)
         except (httpx.HTTPError, ValueError) as exc:
             log.warning("Could not fetch metadata %s: %s", path, exc)
         return detail
