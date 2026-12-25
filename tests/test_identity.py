@@ -1,0 +1,46 @@
+"""Which stored paper is which entry of the listing? One row for each piece of evidence, with invented papers."""
+from __future__ import annotations
+
+import pytest
+
+from app import identity
+from app.bis import PaperStub
+
+LEE, KIM = "Anna Lee", "Bo Kim"
+GONE, OTHER_TITLE = "dropped", "retitled"
+
+
+@pytest.mark.parametrize("stored, listed, expected", [
+    # The address of the page changed, nothing else
+    ({7: ("Credit cycles", LEE, "old")}, {7: ("Credit cycles", LEE, "new")}, {}),
+    # Another number. The authors of one of the two may be unknown
+    ({7: ("Credit cycles", LEE, "a")}, {8: ("Credit cycles", LEE, "b")}, {7: 8}),
+    ({7: ("Credit cycles", "", "a")}, {8: ("Credit cycles", LEE, "b")}, {7: 8}),
+    ({7: ("Credit cycles", LEE, "a")}, {8: ("Credit cycles", "", "b")}, {7: 8}),
+    # Names with initials or without accents are the same people, two people called Lee are not
+    ({7: ("Credit cycles", "P Hördahl", "a")}, {8: ("Credit cycles", "Peter Hordahl", "b")}, {7: 8}),
+    ({7: ("Credit cycles", LEE, "a")}, {8: ("Credit cycles", "Bo Lee", "b")}, {}),
+    # Number, a slip in the title and the authors were all corrected, but the address stayed
+    ({7: ("Credit cycels", KIM, "a")}, {8: ("Credit cycles", LEE, "a")}, {7: 8}),
+    # The same address with quite another title: a new title if the authors are the same, otherwise another paper
+    ({7: ("Working title", LEE, "a")}, {7: ("Credit cycles and banks", LEE, "a")}, {7: OTHER_TITLE}),
+    ({7: ("Credit cycles", LEE, "a")}, {7: ("Inflation in small economies", KIM, "a")}, {7: GONE}),
+    # All parts of a series move up by one, and the title of the first is changed a little
+    ({10: ("Money and credit I", LEE, "a"), 11: ("Money and credit II", LEE, "b")},
+     {11: ("Money and credit, part I", LEE, "c"), 12: ("Money and credit II", LEE, "d")}, {10: 11, 11: 12}),
+    # The number of a paper that vanished goes to one whose title was corrected in the same week
+    ({10: ("Tariffs and trade diverzion", LEE, "a"), 11: ("Savings in small economies", KIM, "b")},
+     {11: ("Tariffs and trade diversion", LEE, "c")}, {10: 11, 11: GONE}),
+    # Two entries had the same title by mistake: the one that is right keeps its number
+    ({10: ("Credit cycles", LEE, "a"), 11: ("Credit cycles", LEE, "b")},
+     {10: ("Credit cycles", LEE, "a"), 11: ("Bank runs and panics", LEE, "c")}, {11: OTHER_TITLE}),
+])
+def test_each_paper_is_recognized(stored, listed, expected) -> None:
+    known = {f"/publ/work{n}": identity.Known(title, [authors] if authors else [], f"https://www.bis.org/publications/{page}")
+             for n, (title, authors, page) in stored.items()}
+    entries = {f"/publ/work{n}": PaperStub(f"/publ/work{n}", str(n), title, [authors] if authors else [], source_url=f"https://www.bis.org/publications/{page}")
+               for n, (title, authors, page) in listed.items()}
+    found = identity.match(known, entries)
+    seen = {int(old[10:]): int(stub.series) for old, stub in found.moves.items()}
+    seen |= {int(path[10:]): GONE for path in found.dropped} | {int(path[10:]): OTHER_TITLE for path in found.retitled}
+    assert seen == expected

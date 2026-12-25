@@ -400,10 +400,12 @@ def test_a_start_repairs_old_records_and_names_a_recipient_that_is_no_address(tm
 
 def test_a_missing_data_folder_stops_the_start_only_where_a_volume_is_expected(tmp_path, monkeypatch) -> None:
     """卷没挂上时若悄悄用临时目录，每次重启都从头建基线，这中间的论文谁也不会知道。"""
+    from fastapi.testclient import TestClient
+
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "volume")
     monkeypatch.setattr(config, "STRICT_DATA_DIR", True)
-    with pytest.raises(RuntimeError, match="does not exist"):
-        main._verify_data_dir()
+    with pytest.raises(RuntimeError, match="does not exist"), TestClient(main.app):
+        pass
     monkeypatch.setattr(config, "STRICT_DATA_DIR", False)
     main._verify_data_dir()
     assert (tmp_path / "volume").is_dir() and not list((tmp_path / "volume").iterdir()), "试写的文件不留下"
@@ -490,6 +492,7 @@ def test_a_missing_sender_is_named_at_the_start(service, monkeypatch, caplog, en
     with service():
         pass
     assert ("MAIL_FROM needs an address" in caplog.text) is reported
+    assert reported or not [record for record in caplog.records if record.levelname == "ERROR"], "一切正常时不报错"
 
 
 def test_a_data_folder_that_cannot_be_written_stops_the_start(tmp_path, monkeypatch) -> None:

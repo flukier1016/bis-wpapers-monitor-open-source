@@ -27,6 +27,7 @@ class Server:
         self.refuse: list[str] = []
         self.no_ipv6 = False
         self.greeting = "220 ready"
+        self.verdict = "250 taken"              # 收下全文之后的回话
         self.leaves = ""                        # DATA：收到这个命令就断开；body：收下全文之后断开
         self.patience: dict[str, float | None] = {}     # 每一步最多等对方几秒
 
@@ -73,7 +74,7 @@ class Server:
                     self.mails.append(email.message_from_bytes(body, policy=policy.default))
                     if self.leaves == "body":
                         return
-                    say("250 taken")
+                    say(self.verdict)
                 else:
                     if word == "QUIT":
                         self.patience["QUIT"] = self.near.gettimeout()
@@ -102,7 +103,7 @@ def test_a_digest_reaches_the_server(smtp, monkeypatch, port, no_ipv6) -> None:
     smtp.no_ipv6 = no_ipv6
     assert mailer.send_empty_notice() == Outcome(True, "sent to 2 recipients")
     assert smtp.dialled == [("smtp.example.org", port)] + [("192.0.2.7", port)] * no_ipv6
-    assert smtp.names == ["smtp.example.org"]
+    assert smtp.names == ["smtp.example.org"] and ("STARTTLS" in smtp.heard) is (port == 587), "465 从一开始就加密"
     envelope = [line.lower().split("<")[1].split(">")[0] for line in smtp.heard if line[:4].upper() in ("MAIL", "RCPT")]
     assert envelope == ["digest@example.org", "ann@example.org", "bob@example.org"]
     [mail] = smtp.mails
@@ -130,6 +131,13 @@ def test_a_server_that_takes_the_mail_but_does_not_answer(smtp, monkeypatch) -> 
     probably = mailer.send_digest([], lambda: None)
     assert probably == Outcome(True, "probably sent (the mail server did not confirm it)", confirmed=False)
     assert probably.state == "assumed_sent" and len(smtp.mails) == 1
+
+
+def test_a_mail_that_is_turned_down_after_its_text_was_not_sent(smtp) -> None:
+    """看过正文才拒收（多半当成垃圾邮件）的，谁也没收到：论文要留到下一期。"""
+    smtp.verdict = "554 5.7.1 looks like spam"
+    turned_down = mailer.send_digest([], lambda: None)
+    assert turned_down == Outcome(False, "failed: SMTPDataError 554") and len(smtp.mails) == 1
 
 
 def test_a_delivery_is_registered_right_before_the_body_goes_out(smtp, monkeypatch) -> None:
