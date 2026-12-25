@@ -32,6 +32,29 @@ Email is optional. With SMTP configured, a failed send leaves papers unreported 
 
 For hosts without SMTP access, `EXTERNAL_MAILER=true` disables the in-process schedule and delegates delivery to the included GitHub Actions workflow. Set `GITHUB_REPO`, repository variable `BIS_MONITOR_URL`, and secrets `BIS_ADMIN_TOKEN`, `SMTP_USER`, and `SMTP_PASSWORD`. While none of them is set, the workflow skips the digest instead of failing; a partial configuration fails and lists what is missing. The workflow schedule uses UTC; adjust its cron to match your intended local time. Workflow logs and run summaries may contain operational information; review repository visibility and retention before enabling it. Never share tokens, recipient lists, or personal archives in a public repository.
 
+Settings that decide how a check behaves:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `UI_LANG` | `en` | Language of the interface and the digest: `en` or `zh` |
+| `CHECK_BUDGET_SECONDS` | `3600`, or `600` with `EXTERNAL_MAILER=true` | Time limit for one check; `0` means no limit. Papers that were not reached wait for the next check |
+| `FETCH_RETRIES` | `3` | Extra attempts after a timeout, 429 or 5xx |
+| `FETCH_MAX_WAIT_SECONDS` | `60` | Longest wait before another attempt. If BIS asks for a longer pause, the check stops sending requests |
+| `RETRY_REPORTED` | `20` | How many older papers without an abstract to complete after each digest |
+| `STALE_AFTER_DAYS` | `8` | Days without a successful check before the site warns |
+
+Point an uptime monitor at `/healthz?strict=1`. It answers 503 when no check has succeeded for `STALE_AFTER_DAYS` days or when the latest digest was not delivered. Plain `/healthz` only tells whether the process is running.
+
+### Change the ranking
+
+The weights are `JEL_WEIGHTS` and `KEYWORD_WEIGHTS` in [`app/config.py`](app/config.py). The built-in ones favor fixed income, FX and monetary policy. Edit them and restart.
+
+- JEL codes: `E43` and `E44` belong to one group, and only the best code of a group counts. At most three groups and 30 points are added.
+- Topics: a match in the title counts twice, in the keywords one and a half times. Terms are searched as plain text, so `repo` also matches "reported".
+- Labels: 45 points or more is High, 22 or more is Medium. The limits are in `tier()` in [`app/scoring.py`](app/scoring.py).
+
+New weights apply to papers fetched from then on; stored papers keep their score.
+
 ## How it works
 
 The app walks the paginated BIS publications listing and queries paper pages, stores identifiers in SQLite, and compares each list with the existing baseline. Minimum-list-size checks help detect incomplete responses. Priorities combine JEL classifications, topic keywords, abstract completeness and page count; see [`app/config.py`](app/config.py) for weights. Rankings express system rules, not the authors' views.
