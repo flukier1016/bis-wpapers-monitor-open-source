@@ -466,3 +466,75 @@ def test_pdf_link_named_for_another_paper_is_skipped() -> None:
         "working-paper-1299-something-else.pdf",
     )
     assert bis.parse_publication_detail(page).pdf_url == ""
+
+
+# ---------------------------------------------------------------- 2026-12-25 的真实页面
+# 由 tools/check_live.py --save 存下：标签结构原样保留，段落截短（测试只需要结构）。
+@pytest.mark.parametrize("series, headings", [
+    ("1380", "三个 h2 加一个 h3"),
+    ("1381", "四个 h2"),
+    ("1404", "四个 h3，没有关键词"),
+])
+def test_all_sections_survive_whatever_heading_level_bis_uses(series, headings, caplog) -> None:
+    """只认 h3/h4 时，WP1381 四段会丢掉三段，而且没有任何报错。"""
+    page = (FIXTURES / f"paper_wp{series}.html").read_text(encoding="utf-8")
+    with caplog.at_level("WARNING"):
+        detail = bis.parse_publication_detail(page)
+    for name in ("focus", "contribution", "findings", "abstract"):
+        text = getattr(detail, name)
+        assert len(text) > 100, f"WP{series}（{headings}）缺 {name}"
+        assert not text.lower().startswith(("focus", "contribution", "findings", "abstract"))
+    assert detail.series == series
+    assert detail.jel_codes and detail.pdf_pages and detail.pdf_url.endswith(".pdf")
+    assert not caplog.records, "四段齐全时不该有告警"
+
+
+def test_bold_paragraphs_used_as_headings_also_split() -> None:
+    page = ('<div class="text__component"><p><strong>Focus</strong></p><p>What it asks.</p>'
+            '<p><b>Findings:</b></p><p>A <strong>focus</strong> on results.</p>'
+            '<p class="x"><strong>Abstract</strong>:</p><p>The body.</p></div>')
+    detail = bis.parse_publication_detail(page)
+    assert detail.focus == "What it asks."
+    assert detail.findings == "A focus on results.", "正文里的加粗词不能当成小标题"
+    assert detail.abstract == "The body."
+
+
+def test_missing_sections_are_reported_and_abstract_falls_back_to_metadata(caplog) -> None:
+    page = ('<html><head><meta name="abstract" content="From the &amp; metadata."></head><body>'
+            '<div class="text__component"><h4>Focus</h4><p>Only this.</p></div></body></html>')
+    with caplog.at_level("WARNING"):
+        detail = bis.parse_publication_detail(page)
+    assert detail.focus == "Only this."
+    assert detail.abstract == "From the & metadata."
+    assert "missing sections: contribution, findings" in caplog.text
+
+
+def test_body_before_the_first_known_heading_is_reported(caplog) -> None:
+    with caplog.at_level("WARNING"):
+        bis.parse_sections(f"<p>{'Lost text. ' * 20}</p><h4>Abstract</h4><p>Body.</p>")
+    assert "before the first recognized heading was dropped" in caplog.text
+
+
+def test_december_listing_parses_with_clean_titles() -> None:
+    page = (FIXTURES / "listing_2026-12-25.html").read_text(encoding="utf-8")
+    stubs, total, last_page, supplements = bis.parse_publications_page(page)
+    assert (total, last_page, supplements) == (1414, 141, 0), "总数写法变成了 1-10（没有空格）"
+    assert len(stubs) == 10
+    assert all(s.title == " ".join(s.title.split()) and s.authors and s.pub_date for s in stubs)
+
+
+def test_listing_titles_and_names_lose_stray_whitespace() -> None:
+    """列表里约五分之一的标题带连续空格或尾空格，不归一的话按原文搜索会漏。"""
+    stubs, *_ = bis.parse_publications_page(
+        _listing(_card(title="Inflation  and\n   exchange rates ", authors=" Ana  Researcher "))
+    )
+    assert stubs[0].title == "Inflation and exchange rates"
+    assert stubs[0].authors == ["Ana Researcher"]
+
+
+def test_last_listing_page_reaches_the_first_paper() -> None:
+    page = (FIXTURES / "listing_last_page.html").read_text(encoding="utf-8")
+    stubs, total, last_page, _ = bis.parse_publications_page(page)
+    assert (total, last_page) == (1414, 0), "最后一页没有 Last 链接，页数只能看第一页"
+    assert [s.series for s in stubs] == ["4", "3", "2", "1"]
+    assert stubs[-1].pub_date == "1980-04-01"

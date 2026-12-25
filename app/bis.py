@@ -36,9 +36,16 @@ log = logging.getLogger(__name__)
 _PATH_RE = re.compile(r"^/publ/work(\d+)$")
 _REACT_PROPS_RE = re.compile(r'data-react-props="([^"]*)"')
 # 允许标题标签带属性/多余空白（<h4 class="x">），否则 BIS 一加 class 就会解析出 0 段。
-# 同时接受 h3/h4：BIS 各期层级不完全一致。
-_H4_SPLIT_RE = re.compile(r"<h[34](?:\s[^>]*)?>\s*(.*?)\s*</h[34]>", re.S | re.I)
-_HAS_HEADING_RE = re.compile(r"<h[34](?:\s[^>]*)?>", re.I)
+# 同时接受 h2 到 h6：BIS 各期层级不一致，同一页里也会混用。2026-12 实测 WP1381 四个
+# 小标题全是 h2，WP1380 是三个 h2 加一个 h3；只认 h3/h4 时四段会静默丢掉三段。
+_HEADING_SPLIT_RE = re.compile(r"<h[2-6](?:\s[^>]*)?>\s*(.*?)\s*</h[2-6]>", re.S | re.I)
+_HAS_HEADING_RE = re.compile(r"<h[2-6](?:\s[^>]*)?>", re.I)
+# 小标题也可能只是加粗的单独一段（<p><strong>Focus</strong></p>），先归一成标题标签。
+# 只认已知的板块名，正文里的加粗词不受影响。
+_BOLD_HEADING_RE = re.compile(
+    r"<p[^>]*>\s*<(strong|b)(?:\s[^>]*)?>\s*(focus|contributions?|findings?|abstract)\s*:?\s*</\1>\s*:?\s*</p>",
+    re.I,
+)
 # JEL/Keywords 两行有时用 <br> 连在同一个 <p> 里，切段前先把 <br> 归一成段落分隔
 _BR_RE = re.compile(r"<br\s*/?>", re.I)
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -216,7 +223,8 @@ def _absorb_trailer(detail: PaperDetail, body: str) -> str:
 def parse_sections(content_html: str) -> PaperDetail:
     """把 content HTML 切成 Focus / Contribution / Findings / Abstract。"""
     detail = PaperDetail()
-    parts = _H4_SPLIT_RE.split(content_html)
+    content_html = _BOLD_HEADING_RE.sub(r"<h4>\2</h4>", content_html)
+    parts = _HEADING_SPLIT_RE.split(content_html)
 
     # 完全没有小标题：整段当 Abstract 处理，至少把摘要和 JEL/关键词救回来
     if len(parts) < 3:
@@ -224,6 +232,10 @@ def parse_sections(content_html: str) -> PaperDetail:
         if detail.abstract:
             log.info("Body has no section headings; stored as the abstract")
         return detail
+
+    # 第一个小标题之前不该有正文；有就说明有标题没认出来，内容会丢
+    if len(_clean(parts[0])) > 80:
+        log.warning("Text before the first recognized heading was dropped: %.80s", _clean(parts[0]))
 
     # parts = [前言, 标题1, 正文1, 标题2, 正文2, ...]
     for i in range(1, len(parts) - 1, 2):
@@ -304,7 +316,8 @@ def parse_publications_page(page_html: str) -> tuple[list[PaperStub], int, int, 
         badges = [b.get_text(" ", strip=True) for b in card.select(".card-header .badge")]
         if "BIS Working Paper" not in badges:
             continue
-        title = heading.get_text(" ", strip=True)
+        # 标题里常混有连续空格和尾空格，不归一的话按原文搜索会漏
+        title = _WS_RE.sub(" ", heading.get_text(" ", strip=True)).strip()
         number = next(
             (m.group(1) for b in badges if (m := _SERIES_BADGE_RE.fullmatch(b))), None
         )
@@ -322,7 +335,10 @@ def parse_publications_page(page_html: str) -> tuple[list[PaperStub], int, int, 
                 path=f"/publ/work{number}",
                 series=number,
                 title=title,
-                authors=[a.get_text(" ", strip=True) for a in card.select(".card-author__link")],
+                authors=[
+                    _WS_RE.sub(" ", a.get_text(" ", strip=True)).strip()
+                    for a in card.select(".card-author__link")
+                ],
                 pub_date=_listing_date(date_node.get_text(" ", strip=True)) if date_node else "",
                 source_url=url,
             )
@@ -337,14 +353,19 @@ def parse_publication_detail(page_html: str) -> PaperDetail:
     soup = BeautifulSoup(page_html, "html.parser")
     detail = PaperDetail()
     for node in soup.select(".text__component"):
-        headings = [h.get_text(" ", strip=True).lower() for h in node.select("h3, h4")]
+        body = _BOLD_HEADING_RE.sub(r"<h4>\2</h4>", str(node))
+        headings = [_clean(h).lower().rstrip(":").strip() for h in _HEADING_SPLIT_RE.findall(body)]
         if any(h in _SECTION_ALIASES for h in headings):
-            detail = parse_sections(str(node))
+            detail = parse_sections(body)
             break
-    else:
+    if not detail.abstract:
+        # <head> 里的 abstract 元数据比版式稳定，正文认不出来时靠它兜底
         meta = soup.select_one('meta[name="abstract"]')
         if meta:
-            detail.abstract = meta.get("content", "").strip()
+            detail.abstract = _clean(meta.get("content", ""))
+    missing = [name for name in ("focus", "contribution", "findings", "abstract") if not getattr(detail, name)]
+    if missing:
+        log.warning("Paper page is missing sections: %s", ", ".join(missing))
     # 侧栏的 JEL 链接最规整；没有侧栏时保留正文末尾那行解析出来的
     sidebar_jel = [a.get_text(" ", strip=True) for a in soup.select('a[href*="field_jel"]')]
     if sidebar_jel:
