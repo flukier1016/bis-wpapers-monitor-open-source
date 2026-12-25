@@ -65,6 +65,50 @@ def test_any_error_while_sending_counts_as_not_sent(tmp_path, monkeypatch, error
         assert [r["series"] for r in db.unreported(store)] == ["1370"], "改好密码重启之后还要能发出去"
 
 
+@pytest.mark.parametrize("error, says", [
+    (None, "Login works: smtp.example.org:587. No email was sent."),
+    (mailer.smtplib.SMTPAuthenticationError(535, b"5.7.8 no"), "Login failed: 535. Error 535 usually means"),
+    (mailer.smtplib.SMTPAuthenticationError(454, b"4.7.0 later"), "Login failed: 454"),
+    (TimeoutError("timed out"), "Connection failed: TimeoutError: timed out"),
+    (UnicodeEncodeError("ascii", "ab\uff10cd", 2, 3, "ordinal not in range(128)"), "Connection failed: UnicodeEncodeError"),
+])
+def test_checking_the_login_explains_what_is_wrong(client, monkeypatch, error, says) -> None:  # noqa: F811
+    """只登录、不发信。哪种错误都要说得出原因，不能变成一个 500。"""
+    for name, value in (("SMTP_HOST", "smtp.example.org"), ("SMTP_PORT", 587), ("SMTP_USER", "me@example.org"),
+                        ("SMTP_PASSWORD", "x"), ("MAIL_TO", ["alice@example.org"])):
+        monkeypatch.setattr(config, name, value)
+    monkeypatch.setattr(mailer, "probe_egress", lambda: {})
+
+    def connect(force_ipv4: bool = False):
+        if error:
+            raise error
+        return type("Server", (), {"quit": lambda self: None})()
+
+    monkeypatch.setattr(mailer, "_connect", connect)
+    answer = client.post("/admin/check-smtp", headers=ADMIN)
+    assert answer.status_code == 200 and answer.json()["ok"] is (error is None)
+    assert answer.json()["result"].startswith(says)
+
+
+def test_mail_falls_back_to_ipv4_only_without_a_route(monkeypatch) -> None:
+    """容器没有 IPv6 出口时换 IPv4 再连一次；密码错之类的不重试，免得账号被锁。"""
+    tried: list[bool] = []
+
+    def connect(force_ipv4: bool = False):
+        tried.append(force_ipv4)
+        if not force_ipv4:
+            raise OSError(code, "no route")
+        return "server"
+
+    monkeypatch.setattr(mailer, "_connect", connect)
+    code = mailer.errno.ENETUNREACH
+    assert mailer._connect_with_fallback() == ("server", True) and tried == [False, True]
+    code = mailer.errno.ECONNREFUSED
+    with pytest.raises(OSError):
+        mailer._connect_with_fallback()
+    assert tried == [False, True, False]
+
+
 @pytest.mark.parametrize("stored, shown", [
     ("sent -> alice@example.org, 'bob'@example.org, \"a b\"@example.org", "sent to 3 recipients"),
     ("sent -> alice@[192.0.2.5]", "sent to 1 recipient"),

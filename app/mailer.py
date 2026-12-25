@@ -238,7 +238,7 @@ def check_login() -> tuple[bool, str]:
                 "that the app password still contains spaces, or that it was revoked."
             )
         return False, message
-    except (smtplib.SMTPException, OSError, ssl.SSLError) as exc:
+    except Exception as exc:            # 密码里混进全角字符时，smtplib 抛的是 UnicodeEncodeError
         return False, _("Connection failed: {error}").format(error=f"{type(exc).__name__}: {exc}")
 
     message = (

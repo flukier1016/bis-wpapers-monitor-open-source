@@ -213,13 +213,27 @@ def test_network_error_marks_run_failed(conn, monkeypatch) -> None:
         def fetch_list(self):
             raise RuntimeError("BIS unreachable")
 
-    use_client(monkeypatch, Boom([]))
+    db.insert_stub(conn, make_stub("1370"), baseline=False)
+    db.mark_reported(conn, ["/publ/work1370"])              # 报过、还缺摘要的一篇
+    use_client(monkeypatch, client := Boom([]))
     result = pipeline.run_check(conn, trigger="test")
 
     assert result.status == "error"
     assert "BIS unreachable" in result.error
     run = db.recent_runs(conn, 1)[0]
     assert run["status"] == "error"
+    assert client.fetched == [], "列表都打不开，就别再为旧论文去敲门"
+
+
+def test_an_emptied_database_is_noticed(conn, monkeypatch, caplog, lang) -> None:
+    """数据库被换掉之后只能重新播种，这中间发布的论文不会再报，所以要留下醒目的记录。"""
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn)
+    assert config.BASELINE_MARKER.exists() and "CRITICAL" not in {record.levelname for record in caplog.records}
+    conn.execute("DELETE FROM papers")
+    assert pipeline.run_check(conn).is_baseline
+    lost = [record.getMessage() for record in caplog.records if record.levelname == "CRITICAL"]
+    assert len(lost) == 1 and lang("earlier state was lost", "历史状态已丢失") in lost[0]
 
 
 def test_run_history_recorded(conn, monkeypatch) -> None:
@@ -259,10 +273,11 @@ def test_smtp_failure_does_not_mark_reported(conn, monkeypatch) -> None:
     assert "failed" in result.email_status
     assert db.get_paper(conn, "/publ/work1370")["reported_at"] is None
     # 下次运行必须重新报告它
-    use_client(monkeypatch, FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")]))
+    use_client(monkeypatch, client := FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")]))
     monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers: (True, "sent"))
     retry = pipeline.run_check(conn, trigger="retry")
     assert retry.new_count == 1 and retry.delivered is True
+    assert client.fetched == [], "摘要上次就有了，不用再抓"
     assert db.get_paper(conn, "/publ/work1370")["reported_at"] is not None
 
 
@@ -642,6 +657,26 @@ def test_fetching_by_hand_stops_when_the_weekly_check_starts(conn, monkeypatch, 
     assert client.fetched == ["/publ/work1369"] and db.get_paper(conn, "/publ/work1369")["abstract"] == "A."
     job(conn, 10)
     assert client.fetched == ["/publ/work1369", "/publ/work1368", "/publ/work1367"]
+
+
+@pytest.mark.parametrize("job", [pipeline.backfill_details, pipeline.refresh_pdf_links])
+def test_fetching_by_hand_stops_when_bis_asks_for_a_pause(conn, monkeypatch, job) -> None:
+    _legacy_then_new_site(conn, "1369", "2026-07-01")
+    use_client(monkeypatch, client := FakeClient([]))
+    client.stopped = "BIS asked for a pause of 3600 s"
+    job(conn, 10)
+    assert client.fetched == []
+
+
+def test_a_page_with_only_a_pdf_link_does_not_count_as_an_abstract(conn, monkeypatch) -> None:
+    """换 PDF 链接时碰到还没有正文的页面：链接照收，摘要仍然算没抓到，以后接着补。"""
+    link = "https://www.bis.org/publications/working-paper-1369-example.pdf"
+    _legacy_then_new_site(conn, "1369", "2026-07-01")
+    use_client(monkeypatch, FakeClient([], {"/publ/work1369": PaperDetail(pdf_url=link, pdf_pages=12)}))
+    assert pipeline.refresh_pdf_links(conn, 10)["refreshed"] == 1
+    paper = db.get_paper(conn, "/publ/work1369")
+    assert (paper["pdf_url"], paper["pdf_pages"], paper["detail_fetched"]) == (link, 12, 0)
+    assert db.needs_detail(conn, 10) == ["/publ/work1369"] and db.needs_detail(conn, -1) == [], "SQLite 把负数当成不限"
 
 
 def test_nothing_is_locked_while_waiting_for_bis(conn, monkeypatch) -> None:

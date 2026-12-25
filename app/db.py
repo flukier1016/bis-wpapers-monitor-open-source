@@ -139,7 +139,6 @@ def connect_read_only(path: Path) -> sqlite3.Connection:
     """给只看不改的命令行工具用。文件不存在时抛 sqlite3.OperationalError，不会新建一个空库。"""
     conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
-    search.register(conn)
     return conn
 
 
@@ -418,8 +417,6 @@ def stale_pdf_paths(conn: sqlite3.Connection, limit: int) -> list[str]:
     有中文深度总结的排最前：总结里「跳到 PDF 第 N 页」的链接全靠它。
     其次是已抓过摘要的（仪表盘上点得最多），再按发布日期倒序。
     """
-    if limit <= 0:
-        return []
     where, params = _stale_pdf_filter()
     has_summaries = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'summaries'"
@@ -435,7 +432,7 @@ def stale_pdf_paths(conn: sqlite3.Connection, limit: int) -> list[str]:
                      p.pub_date DESC, CAST(p.series AS INTEGER) DESC
             LIMIT ?
             """,
-            (*params, limit),
+            (*params, max(limit, 0)),
         )
     ]
 
@@ -474,8 +471,6 @@ def clear_links(conn: sqlite3.Connection, path: str) -> None:
 
 def needs_detail(conn: sqlite3.Connection, limit: int) -> list[str]:
     """没有摘要的，和旧解析器存下的，新的在前。"""
-    if limit <= 0:
-        return []
     return [
         row["path"]
         for row in conn.execute(
@@ -485,7 +480,7 @@ def needs_detail(conn: sqlite3.Connection, limit: int) -> list[str]:
             ORDER BY pub_date DESC, CAST(series AS INTEGER) DESC
             LIMIT ?
             """,
-            (limit,),
+            (max(limit, 0),),
         )
     ]
 
