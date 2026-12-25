@@ -129,7 +129,7 @@ h1 { font-size: var(--t-2xl); letter-spacing: -.01em; }
 h2 { font-size: var(--t-xl); }
 h3 { font-size: var(--t-lg); }
 p { margin: 0 0 var(--s-4); }
-code, .mono {
+code {
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
   font-size: .92em;
 }
@@ -202,8 +202,8 @@ main.inner { padding-top: var(--s-5); padding-bottom: var(--s-7); }
   background: var(--surface); border: 1px solid var(--line);
   border-radius: var(--r-md); padding: var(--s-3) var(--s-4);
 }
-.stat b { display: block; font-size: var(--t-xl); line-height: 1.25;
-          font-variant-numeric: tabular-nums; }
+.stat b { display: block; font-size: clamp(16px, 2.1vw, var(--t-xl)); line-height: 1.25;
+          font-variant-numeric: tabular-nums; }   /* 五格并排时日期也要放得进一行 */
 .stat .stat-text { font-size: var(--t-sm); line-height: 1.5; }
 .stat span { color: var(--muted); font-size: var(--t-xs); }
 .stat a { color: inherit; }
@@ -249,7 +249,9 @@ input::placeholder { color: var(--muted); }
 .tbl th {
   background: var(--surface-2); font-weight: 600; font-size: var(--t-xs);
   color: var(--ink-2); letter-spacing: .02em;
+  word-break: keep-all;                         /* 中文表头不在词中间断开 */
 }
+.nowrap { white-space: nowrap; }
 .tbl tr:last-child td { border-bottom: 0; }
 .tbl tbody tr:hover { background: var(--surface-2); }
 .tbl td.num { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -552,7 +554,7 @@ pre.bibtex {
 /* 长串负系数（-0.033*、-0.036**、-0.052***）用「、」连起来时，
    浏览器不认为其中有断行机会，375px 下会把整页撑到 409px。
    中文正文本来就该允许任意位置断行。 */
-.prose, .card p, .card li, .evidence-detail, .note {
+.prose, .card p, .card li, .note {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -572,8 +574,7 @@ pre.bibtex {
 /* 触摸目标：正文里的行内链接不强求，但独立的可点元素要够大。
    44px 是 WCAG 2.5.5 与 iOS HIG 的共识值。 */
 @media (pointer: coarse) {
-  .topbar nav a, .toc a, .icon-btn, .evidence-cite,
-  .sum-links a, .pager a {
+  .topbar nav a, .toc a, .icon-btn, .evidence-cite, .pager a {
     min-height: 44px;
     display: inline-flex;
     align-items: center;

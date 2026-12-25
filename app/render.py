@@ -445,10 +445,10 @@ p{margin:0 0 10px;}
 p,li{overflow-wrap:anywhere;}
 table{border-collapse:collapse;width:100%;font-size:13px;}
 th,td{border:1px solid #e3e5e8;padding:7px 9px;text-align:left;vertical-align:top;}
-th{background:#f7f8fa;font-weight:600;}
+th{background:#f7f8fa;font-weight:600;word-break:keep-all;}
 .note{background:#fff8e6;border-left:3px solid #f0b429;padding:10px 12px;
  font-size:13px;color:#5c4813;border-radius:4px;margin:12px 0;}
-.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;}
+.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap;}
 .b-hi{background:#fde8e8;color:#9b1c1c;}
 .b-mid{background:#fef3c7;color:#92400e;}
 .b-lo{background:#eef2f6;color:#4b5563;}
@@ -529,7 +529,7 @@ def to_html(papers: Sequence[dict[str, Any]], *, title: str = "", checked: str =
                 f"<tr><td>{i}</td>"
                 f"<td><span class='badge {_TIER_CLASS[tier]}'>{_h(mark)}</span></td>"
                 f"<td class='no'>No {_h(p['series'])}</td><td>{title}</td>"
-                f"<td class='more'>{_h(_authors(p))}</td><td class='more'>{_h(p.get('pub_date') or '—')}</td>"
+                f"<td class='more'>{_h(_authors(p))}</td><td class='more no'>{_h(p.get('pub_date') or '—')}</td>"
                 f"<td class='more'>{_h(p.get('relevance_why') or '—')}</td></tr>"
             )
         add("</table></div>")
