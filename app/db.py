@@ -14,7 +14,7 @@ import logging
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS papers (
     teaser          TEXT NOT NULL DEFAULT '',   -- 列表卡片上的截断摘要，抓不到论文页时顶上
     topics          TEXT NOT NULL DEFAULT '[]', -- 论文页侧栏的 Topics
     detail_at       TEXT NOT NULL DEFAULT '',   -- 摘要是什么时候补上的；空：升级之前就有，不知道
-    parser          TEXT NOT NULL DEFAULT ''    -- 摘要是第几版解析器存的；空：开始记版本之前的
+    parser          TEXT NOT NULL DEFAULT '',   -- 摘要是第几版解析器存的；空：开始记版本之前的
+    tried_at        TEXT NOT NULL DEFAULT ''    -- 上次没抓到内容是什么时候；空：没试过，或者抓到了
 );
 CREATE INDEX IF NOT EXISTS idx_papers_pub_date  ON papers(pub_date DESC);
 CREATE INDEX IF NOT EXISTS idx_papers_reported  ON papers(reported_at);
@@ -103,6 +104,7 @@ PAPER_ADDED_COLUMNS = {
     "relevance_parts": "TEXT NOT NULL DEFAULT '[]'",
     "detail_at": "TEXT NOT NULL DEFAULT ''",
     "parser": "TEXT NOT NULL DEFAULT ''",
+    "tried_at": "TEXT NOT NULL DEFAULT ''",
 }
 
 
@@ -194,10 +196,11 @@ def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
 def drop_placeholders(conn: sqlite3.Connection) -> int:
     """2013 年以前的论文，旧解析器存下来的「摘要」是「Abstract of BIS Working Papers No. 162」这样一句占位文字。
 
-    按没抓到摘要处理。每次启动跑一遍，没有这样的记录就什么都不做。
+    按没抓到摘要处理。parser 记成第一版：基线里从来没抓过的论文不必自动去补，这些要补（见
+    reported_incomplete）。每次启动跑一遍，没有这样的记录就什么都不做。
     """
     dropped = conn.execute(
-        "UPDATE papers SET abstract = '', detail_fetched = 0"
+        "UPDATE papers SET abstract = '', detail_fetched = 0, parser = '1'"
         " WHERE abstract LIKE 'Abstract of BIS Working Paper%' AND length(abstract) < 60"
     ).rowcount
     conn.commit()
@@ -216,10 +219,6 @@ def session(path: Path | None = None) -> Iterator[sqlite3.Connection]:
 
 
 # ---------------------------------------------------------------- 写入
-def known_paths(conn: sqlite3.Connection) -> set[str]:
-    return {row["path"] for row in conn.execute("SELECT path FROM papers")}
-
-
 def is_empty(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT 1 FROM papers LIMIT 1").fetchone() is None
 
@@ -288,7 +287,7 @@ def update_detail(
             pdf_url = CASE WHEN ? != '' THEN ? ELSE pdf_url END,
             relevance = ?, relevance_why = ?, relevance_parts = '[]',
             detail_at = CASE WHEN detail_fetched = 0 THEN ? ELSE detail_at END,
-            detail_fetched = 1, parser = ?
+            detail_fetched = 1, parser = ?, tried_at = ''
         WHERE path = ?
         """,
         (
@@ -313,6 +312,15 @@ def update_detail(
             path,
         ),
     )
+
+
+def mark_tried(conn: sqlite3.Connection, path: str) -> None:
+    """动手抓之前先记一笔，抓到了再由 update_detail、update_pdf 清掉。
+
+    补抓每次只做一批，没抓到的排到没试过的后面；不然总也抓不到的那几篇会一直占着位置。
+    """
+    conn.execute("UPDATE papers SET tried_at = ? WHERE path = ?", (utcnow(), path))
+    conn.commit()
 
 
 def is_outdated(paper: sqlite3.Row) -> bool:
@@ -383,15 +391,22 @@ def unreported(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 def reported_incomplete(conn: sqlite3.Connection, limit: int) -> list[str]:
     """不会再进简报、但内容还缺着的论文，只补仪表盘和归档。
 
-    随简报发出时还没有摘要的在前；然后是旧解析器存下的，包括基线里的。
+    一类是随简报发出时没有摘要的，包括只挂出 Focus 的：BIS 有时先挂一段，过几天才挂全，等它两个月。
+    另一类是旧解析器存漏的，包括基线里的。两类轮流排，哪一类抓不动都不耽误另一类。
     """
     return [
         row["path"]
         for row in conn.execute(
-            "SELECT path FROM papers WHERE reported_at IS NOT NULL"
-            f" AND ((detail_fetched = 0 AND is_baseline = 0) OR {_OUTDATED})"
-            " ORDER BY detail_fetched, pub_date DESC, CAST(series AS INTEGER) DESC LIMIT ?",
-            (max(limit, 0),),
+            f"""
+            SELECT path, sent, ROW_NUMBER() OVER (
+                PARTITION BY sent ORDER BY tried_at, pub_date DESC, CAST(series AS INTEGER) DESC) AS turn
+            FROM (SELECT *, is_baseline = 0 AND (detail_fetched = 0
+                                                 OR (abstract = '' AND first_seen_at > ?)) AS sent
+                  FROM papers WHERE reported_at IS NOT NULL)
+            WHERE sent OR {_OUTDATED} OR (detail_fetched = 0 AND parser != '')
+            ORDER BY turn, sent DESC LIMIT ?
+            """,
+            ((datetime.now(timezone.utc) - timedelta(days=60)).isoformat(), max(limit, 0)),
         )
     ]
 
@@ -412,7 +427,7 @@ def _stale_pdf_filter() -> tuple[str, tuple[str, ...]]:
 
 
 def stale_pdf_paths(conn: sqlite3.Connection, limit: int) -> list[str]:
-    """需要刷新 PDF 地址的论文，按优先级排序。
+    """需要刷新 PDF 地址的论文，按优先级排序；试过却没拿到的在最后。
 
     有中文深度总结的排最前：总结里「跳到 PDF 第 N 页」的链接全靠它。
     其次是已抓过摘要的（仪表盘上点得最多），再按发布日期倒序。
@@ -428,7 +443,7 @@ def stale_pdf_paths(conn: sqlite3.Connection, limit: int) -> list[str]:
             f"""
             SELECT p.path FROM papers p
             WHERE {where}
-            ORDER BY {summary_first} p.detail_fetched DESC,
+            ORDER BY p.tried_at, {summary_first} p.detail_fetched DESC,
                      p.pub_date DESC, CAST(p.series AS INTEGER) DESC
             LIMIT ?
             """,
@@ -447,7 +462,7 @@ def update_pdf(
 ) -> None:
     """只换 PDF 地址；页数原来没有才补上。摘要、JEL、评分一律不动。"""
     conn.execute(
-        "UPDATE papers SET pdf_url = ?, pdf_pages = COALESCE(pdf_pages, ?) WHERE path = ?",
+        "UPDATE papers SET pdf_url = ?, pdf_pages = COALESCE(pdf_pages, ?), tried_at = '' WHERE path = ?",
         (pdf_url, pdf_pages, path),
     )
 
@@ -470,14 +485,14 @@ def clear_links(conn: sqlite3.Connection, path: str) -> None:
 
 
 def needs_detail(conn: sqlite3.Connection, limit: int) -> list[str]:
-    """没有摘要的，和旧解析器存下的，新的在前。"""
+    """没有摘要的，和旧解析器存下的，新的在前；试过却没抓到的在最后。"""
     return [
         row["path"]
         for row in conn.execute(
             f"""
             SELECT path FROM papers
             WHERE detail_fetched = 0 OR {_OUTDATED}
-            ORDER BY pub_date DESC, CAST(series AS INTEGER) DESC
+            ORDER BY tried_at, pub_date DESC, CAST(series AS INTEGER) DESC
             LIMIT ?
             """,
             (max(limit, 0),),

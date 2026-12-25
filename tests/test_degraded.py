@@ -332,6 +332,56 @@ def test_completing_an_older_record_never_loses_text(older, monkeypatch) -> None
     assert client.fetched == ["/publ/work1380", "/publ/work0411"], "这次没读到的还要再试；1300 的地址已经是别的论文，不再试"
 
 
+def test_sections_missing_on_the_new_page_stay(older, monkeypatch) -> None:
+    """新页面段数更多，却缺了库里已有的那一段：缺的那段留着旧的。"""
+    _check(older, monkeypatch, w1380=PaperDetail(focus="F2.", contribution="C2.", findings="N2.", topics=["Debt"]))
+    assert {name: _stored(older, "1380")[name] for name in WHOLE} == dict(
+        focus="F2.", contribution="C2.", findings="N2.", abstract="Only the abstract survived.")
+
+
+def test_a_page_that_was_only_partly_up_is_read_again(conn, monkeypatch) -> None:  # noqa: F811
+    """BIS 有时先挂出 Focus，过几天才挂全。只等两个月，之后就当它只有这些。"""
+    listing, _ = _new_paper_without_abstract(conn, monkeypatch, PaperDetail(focus="Focus text."))
+    assert db.get_paper(conn, "/publ/work1370")["detail_fetched"] == 1
+    use_client(monkeypatch, still := FakeClient(listing, {"/publ/work1370": PaperDetail()}))
+    pipeline.run_check(conn, trigger="test")
+    paper = db.get_paper(conn, "/publ/work1370")
+    assert still.fetched == ["/publ/work1370"] and (paper["focus"], paper["detail_fetched"]) == ("Focus text.", 1)
+    use_client(monkeypatch, FakeClient(listing))
+    pipeline.run_check(conn, trigger="test")
+    assert "Findings text." in (Path(config.EXPORT_DIR) / "papers" / "work1370.md").read_text(encoding="utf-8")
+    use_client(monkeypatch, done := FakeClient(listing))
+    pipeline.run_check(conn, trigger="test")
+    conn.execute("UPDATE papers SET abstract = '', first_seen_at = '2020-01-01T00:00:00+00:00'")
+    pipeline.run_check(conn, trigger="test")
+    assert done.fetched == []
+
+
+def test_papers_stored_with_a_placeholder_are_read_again(older, monkeypatch) -> None:
+    """启动时清掉占位句之后，这些论文（多在基线里）仍要在之后的检查里自动补上。"""
+    db.insert_stub(older, make_stub("0100", "2001-01-01"), baseline=True)
+    db.drop_placeholders(older)
+    client, _ = _check(older, monkeypatch)
+    assert _stored(older, "0162")["findings"] == "New findings of 0162."
+    assert "/publ/work0100" not in client.fetched, "基线里从来没抓过的，不自动去补"
+
+
+def test_neither_queue_blocks_the_other(older, monkeypatch) -> None:
+    """报过的几篇一直没有正文时，旧解析器存漏的也要轮得到；反过来也一样。"""
+    monkeypatch.setattr(config, "RETRY_REPORTED", 2)
+    sent = [make_stub(str(n), "2026-07-20") for n in (1390, 1391, 1392)]
+    for stub in sent:
+        db.insert_stub(older, stub, baseline=False)
+    db.mark_reported(older, [s.path for s in sent])
+    older.commit()
+    empty = {f"w{s.series}": PaperDetail() for s in sent}
+    clock = iter(f"2026-12-25T00:{n // 60:02d}:{n % 60:02d}+00:00" for n in range(3000))
+    monkeypatch.setattr(db, "utcnow", lambda: next(clock))
+    seen = [_check(older, monkeypatch, **empty)[0].fetched[-2:] for _week in range(5)]
+    assert [week[0][-4:] for week in seen] == ["1392", "1391", "1390", "1392", "1391"]
+    assert {week[1][-4:] for week in seen} == {"1381", "1380", "1300", "0411", "0162"}
+
+
 def test_completing_is_spread_over_several_checks(older, monkeypatch) -> None:
     monkeypatch.setattr(config, "RETRY_REPORTED", 2)
     older.execute("UPDATE papers SET detail_fetched = 0 WHERE series = '1380'")

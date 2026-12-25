@@ -960,7 +960,7 @@ def admin_preview_digest(
 
 @app.post("/admin/confirm-delivery", response_class=JSONResponse)
 def admin_confirm_delivery(
-    delivery_id: int = Query(..., ge=1),
+    delivery_id: int = Query(..., ge=1, lt=2**63),
     admin: None = Depends(require_admin),
 ) -> dict[str, Any]:
     """代发方确认邮件已发出后调用，此时才把论文标记为已报告。"""

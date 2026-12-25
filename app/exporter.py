@@ -27,7 +27,8 @@ def _root() -> Path:
     return root
 
 
-def write_digest(papers: Sequence[dict[str, Any]]) -> Path:
+def write_digest(papers: Sequence[dict[str, Any]], replaces: str = "") -> Path:
+    """replaces：上一份没送出去的简报的文件名，写好这份之后删掉它。"""
     root = _root()
     stem = render.now_local().strftime("%Y-%m-%d-%H%M")
     target = root / "digests" / f"{stem}.md"
@@ -39,6 +40,8 @@ def write_digest(papers: Sequence[dict[str, Any]]) -> Path:
 
     for paper in papers:
         write_paper(paper)
+    if replaces:
+        (root / "digests" / replaces).unlink(missing_ok=True)
 
     _write_index(root)
     log.info(_("Archived %d papers in %s"), len(papers), target)

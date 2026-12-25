@@ -101,7 +101,7 @@ def test_first_run_seeds_baseline_without_reporting(conn, monkeypatch, lang) -> 
     assert result.listed_count == 3
     assert result.message.startswith(lang("Baseline complete", "基线播种完成"))
     # 基线论文全部入库且已标记为已报告
-    assert len(db.known_paths(conn)) == 3
+    assert db.count_papers(conn) == 3
     assert db.unreported(conn) == []
     # 基线阶段不该逐篇抓详情（1300+ 篇会打爆 BIS）
     assert client.fetched == []
@@ -495,7 +495,7 @@ def test_short_list_aborts_baseline(conn, monkeypatch, lang) -> None:
 
     assert result.status == "error"
     assert lang("nothing was stored", "中止") in result.error
-    assert db.known_paths(conn) == set()
+    assert db.is_empty(conn)
 
 
 # ---------------------------------------------------------------- 遗留论文
@@ -609,6 +609,67 @@ def _legacy_then_new_site(conn, series: str, date: str) -> None:
     moved.source_url = f"https://www.bis.org/publications/working-paper-{series}-example"
     db.insert_stub(conn, moved, baseline=True)
     conn.commit()
+
+
+def test_an_undelivered_digest_is_replaced_in_the_archive(conn, monkeypatch) -> None:
+    """发信失败后每次重试都会写一份新的，归档里只该留下最后那份。"""
+    digests = Path(config.EXPORT_DIR) / "digests"
+    base = [make_stub("1369")]
+    use_client(monkeypatch, FakeClient(base))
+    pipeline.run_check(conn, trigger="baseline")
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers, register: (False, "failed"))
+    listing = [make_stub("1370", "2026-07-20"), *base]
+    for week in range(3):
+        if week == 2:                                   # 又来了一篇，前面那篇还没送出去
+            listing.insert(0, make_stub("1371", "2026-07-21"))
+        use_client(monkeypatch, FakeClient(listing))
+        pipeline.run_check(conn, trigger="test")
+    assert len(list(digests.iterdir())) == 1
+    index = (Path(config.EXPORT_DIR) / "README.md").read_text(encoding="utf-8")
+    assert index.count("](digests/") == 1 and f"](digests/{next(digests.iterdir()).name})" in index
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers, register: (True, "sent"))
+    use_client(monkeypatch, FakeClient(listing))
+    pipeline.run_check(conn, trigger="test")
+    sent = next(digests.iterdir())
+    assert "Paper 1370" in sent.read_text(encoding="utf-8") and "Paper 1371" in sent.read_text(encoding="utf-8")
+    use_client(monkeypatch, FakeClient([make_stub("1372", "2026-07-22"), *listing]))
+    pipeline.run_check(conn, trigger="test")
+    assert sent.exists() and len(list(digests.iterdir())) == 2, "送出去的那份要留着"
+
+
+@pytest.mark.parametrize("job", ["backfill_details", "refresh_pdf_links"])
+def test_fetching_by_hand_updates_the_archive(conn, monkeypatch, job) -> None:
+    legacy = PaperStub("/publ/work1370", "1370", "A new paper", ["A. Author"], "2026-07-20", "https://www.bis.org/publ/work1370.htm")
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn, trigger="baseline")
+    use_client(monkeypatch, FakeClient([legacy, make_stub("1369")], {legacy.path: PaperDetail()}))
+    pipeline.run_check(conn, trigger="test")
+    archived = Path(config.EXPORT_DIR) / "papers" / "work1370.md"
+    assert "Findings text." not in archived.read_text(encoding="utf-8")
+    found = PaperDetail(findings="Findings text.", abstract="Text.", pdf_url="https://www.bis.org/publications/1370.pdf")
+    use_client(monkeypatch, FakeClient([], {legacy.path: found}))
+    getattr(pipeline, job)(conn, 10)
+    text = archived.read_text(encoding="utf-8")
+    assert "Findings text." in text and found.pdf_url in text
+    assert [p.name for p in archived.parent.iterdir()] == ["work1370.md"], "基线论文没有单篇归档"
+    assert db.get_paper(conn, legacy.path)["tried_at"] == "", "抓到了就不算试过没成"
+
+
+@pytest.mark.parametrize("job", ["backfill_details", "refresh_pdf_links"])
+def test_papers_that_never_answer_do_not_block_the_queue(conn, monkeypatch, job) -> None:
+    """每次只做一批：最新几篇总也抓不到时，要越过它们往下补。"""
+    for n in range(1, 8):
+        db.insert_stub(conn, PaperStub(f"/publ/work{n}", str(n), f"Paper {n}", ["A"], f"2020-01-0{n}", f"https://www.bis.org/publications/{n}"), baseline=True)
+    conn.commit()
+    clock = iter(f"2026-12-25T00:00:{second:02d}+00:00" for second in range(60))
+    monkeypatch.setattr(db, "utcnow", lambda: next(clock))
+    good = PaperDetail(abstract="Text.", pdf_url="https://www.bis.org/publications/x.pdf")
+    client = FakeClient([], {f"/publ/work{n}": PaperDetail() if n > 4 else good for n in range(1, 8)})
+    use_client(monkeypatch, client)
+    for _batch in range(3):
+        getattr(pipeline, job)(conn, 3)
+    assert [path[-1] for path in client.fetched] == ["7", "6", "5", "4", "3", "2", "1", "7", "6"]
 
 
 def test_refresh_pdf_links_fixes_legacy_urls_without_touching_abstracts(conn, monkeypatch) -> None:

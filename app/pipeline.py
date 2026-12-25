@@ -28,7 +28,8 @@ import logging
 import sqlite3
 import traceback
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable
+from pathlib import Path
+from typing import Any, Callable, Sequence
 
 from . import config, db, exporter, i18n, mailer, ranking, scoring, search
 from .bis import BisClient, PaperDetail, PaperStub
@@ -111,14 +112,15 @@ _SECTIONS = ("focus", "contribution", "findings", "abstract")
 
 
 def _store(conn: sqlite3.Connection, row: sqlite3.Row | None, detail: PaperDetail, path: str) -> None:
-    """存下摘要并打分。库里已有旧解析器存的内容时只补不减。
+    """存下摘要并打分。库里已有内容时只补不减。
 
-    新页面的段数更少，就留着原来的正文；JEL 也留着原来的，因为旧站接口给的带释义。
+    正文以段数多的那一份为准，它缺的段落用另一份的；JEL 留着原来的，因为旧站接口给的带释义。
     """
-    if row is not None and db.is_outdated(row):
+    if row is not None and row["detail_fetched"]:
         stored = db.row_to_dict(row)
-        if sum(bool(getattr(detail, name)) for name in _SECTIONS) < sum(bool(stored[name]) for name in _SECTIONS):
-            detail = replace(detail, **{name: stored[name] for name in _SECTIONS})
+        texts = [{name: getattr(detail, name) for name in _SECTIONS}, {name: stored[name] for name in _SECTIONS}]
+        texts.sort(key=lambda text: -sum(map(bool, text.values())))
+        detail = replace(detail, **{name: texts[0][name] or texts[1][name] for name in _SECTIONS})
         known = {search.jel_code(label) for label in stored["jel_codes"]}
         detail = replace(detail, jel_codes=stored["jel_codes"] + [
             label for label in detail.jel_codes if search.jel_code(label) not in known])
@@ -130,6 +132,14 @@ def _rank(conn: sqlite3.Connection, path: str) -> None:
     """按库里存的内容打分。首次打分、暂评和重算都走这里，同一篇论文才不会算出两个分数。"""
     score = scoring.score_stored(db.row_to_dict(db.get_paper(conn, path)))
     db.update_score(conn, path, score.total, score.why, score.parts)
+
+
+def _update_archive(conn: sqlite3.Connection, path: str) -> None:
+    """论文的内容补全之后，单篇归档跟着重写。基线论文和还没进过简报的没有归档。"""
+    paper = db.row_to_dict(db.get_paper(conn, path))
+    if paper["reported_at"] and not paper["is_baseline"]:
+        _rank(conn, path)
+        exporter.write_paper(db.row_to_dict(db.get_paper(conn, path)))
 
 
 def rescore(conn: sqlite3.Connection) -> int:
@@ -163,20 +173,26 @@ def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -
     for path in db.reported_incomplete(conn, limit):
         if client.stopped:
             break
-        try:
-            if fetch_and_store_detail(conn, client, path, commit=False).has_summary:
-                paper = db.row_to_dict(db.get_paper(conn, path))
-                if not paper["is_baseline"]:        # 基线论文没有发过简报，也就没有单篇归档
-                    exporter.write_paper(paper)
-                done += 1
-            conn.commit()
-        except Exception:  # 补旧论文失败不影响这次检查；归档没写成就整篇回滚，下次重来
-            conn.rollback()
-            log.exception(_("Could not complete %s"), path)
+        done += _complete(conn, client, path)
     rescore(conn)
     if done:
         log.info(_("Completed %d stored papers"), done)
     return done
+
+
+def _complete(conn: sqlite3.Connection, client: BisClient, path: str) -> bool:
+    """补一篇旧论文的摘要。一篇出错不影响别的；归档没写成就整篇回滚，下次重来。"""
+    db.mark_tried(conn, path)
+    try:
+        found = fetch_and_store_detail(conn, client, path, commit=False).has_summary
+        if found:
+            _update_archive(conn, path)
+        conn.commit()
+        return found
+    except Exception:
+        conn.rollback()
+        log.exception(_("Could not complete %s"), path)
+        return False
 
 
 def _never() -> bool:
@@ -193,14 +209,7 @@ def backfill_details(conn: sqlite3.Connection, limit: int, interrupted: Callable
         for path in paths:
             if client.stopped or interrupted():
                 break
-            row = db.get_paper(conn, path)
-            if row is None:
-                continue
-            try:
-                if fetch_and_store_detail(conn, client, path).has_summary:
-                    done += 1
-            except Exception:  # 单篇失败不应中断整批
-                log.exception(_("Backfill failed: %s"), path)
+            done += _complete(conn, client, path)
     rescore(conn)
     log.info(_("Backfilled %d of %d papers"), done, len(paths))
     return done
@@ -231,9 +240,8 @@ def refresh_pdf_links(
             for path in paths:
                 if client.stopped or interrupted():
                     break
+                db.mark_tried(conn, path)
                 row = db.get_paper(conn, path)
-                if row is None:
-                    continue
                 try:
                     detail = client.fetch_detail(path, row["abstract_url"])
                     if detail.moved_to:
@@ -256,9 +264,11 @@ def refresh_pdf_links(
                         _store(conn, row, detail, path)
                     else:
                         db.update_pdf(conn, path, detail.pdf_url, detail.pdf_pages)
+                    _update_archive(conn, path)
                     conn.commit()
                     refreshed += 1
                 except Exception:  # 单篇失败不应中断整批
+                    conn.rollback()
                     failed += 1
                     log.exception(_("Could not refresh the PDF link: %s"), path)
         rescore(conn)           # 页数补上了，篇幅分可能跟着变
@@ -293,6 +303,15 @@ def _guard_listing(conn: sqlite3.Connection, count: int, baseline: bool) -> None
             _("The listing has only {count} papers, far fewer than the {previous} seen before (minimum {ratio}). BIS probably returned a partial listing, so nothing was stored.")
             .format(count=count, previous=previous, ratio=f"{config.MIN_LIST_RATIO:.0%}")
         )
+
+
+def _archive_digest(conn: sqlite3.Connection, papers: Sequence[dict[str, Any]]) -> Path:
+    """写下这期简报。上一份里的论文这次还全在，就是那份没送出去：换成这份，免得归档里留下一串重复的。"""
+    paths = [paper["path"] for paper in papers]
+    name, *before = db.get_meta(conn, "digest").split() or [""]
+    target = exporter.write_digest(papers, replaces=name if set(before) <= set(paths) else "")
+    db.set_meta(conn, "digest", " ".join([target.name, *paths]))
+    return target
 
 
 # ---------------------------------------------------------------- 主流程
@@ -336,16 +355,13 @@ def _check(
         db.set_left_out(conn, run_id, client.unreadable)
         _guard_listing(conn, len(stubs), baseline)
 
-        known = db.known_paths(conn)
-        fresh = [s for s in stubs if s.path not in known]
-
         for stub in stubs:
             # 对已知论文也走一遍：顺带刷新 BIS 事后更正过的标题/作者
             db.insert_stub(conn, stub, baseline=baseline)
         conn.commit()
 
         if baseline:
-            log.info(_("First run: stored %d existing papers as the baseline"), len(fresh))
+            log.info(_("First run: stored %d existing papers as the baseline"), len(stubs))
             config.BASELINE_MARKER.parent.mkdir(parents=True, exist_ok=True)
             config.BASELINE_MARKER.write_text(db.utcnow(), encoding="utf-8")
             result.email_status = _("skipped (baseline; no email)")
@@ -390,7 +406,7 @@ def _check(
 
         # 1) 先落归档。归档失败就不打戳 —— 内容没留下来就不算送达。
         try:
-            result.export_path = str(exporter.write_digest(papers))
+            result.export_path = str(_archive_digest(conn, papers))
         except Exception as exc:
             log.exception(_("Could not write the Markdown archive"))
             result.export_path = f"failed: {exc}"

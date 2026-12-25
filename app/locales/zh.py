@@ -484,7 +484,6 @@ CATALOG: dict[str, str] = {
     "No abstract text for %s yet; it will be retried": "未取到摘要正文，保持未抓取状态以便下次重试：%s",
     "Could not complete %s": "补抓摘要失败：%s",
     "Completed %d stored papers": "已补全库里的 %d 篇论文",
-    "Backfill failed: %s": "回填失败：%s",
     "Backfilled %d of %d papers": "回填完成 %d/%d 篇",
     "%s: BIS redirects the old address to WP%s; cleared its links": "%s 的旧地址被 BIS 跳到了 WP%s，已清掉它的链接",
     "%s: cleared a broken PDF link (0 pages)": "%s 只挂着“0 页”的坏 PDF，已清掉链接",
