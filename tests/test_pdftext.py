@@ -1,0 +1,58 @@
+"""tools/pdftext.py 怎么找到论文的 PDF。全部离线。"""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import httpx
+import pytest
+
+from app import config, db
+from app.bis import PaperStub
+
+from test_parser import FIXTURES, _card, _listing
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+spec = importlib.util.spec_from_file_location("pdftext", ROOT / "tools" / "pdftext.py")
+pdftext = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pdftext)
+
+
+def _pdftext_site(monkeypatch, routes: dict[str, httpx.Response]) -> list[str]:
+    asked: list[str] = []
+
+    def handler(request):
+        asked.append(request.url.path)
+        return routes.get(request.url.path, httpx.Response(404))
+
+    real = httpx.Client
+    monkeypatch.setattr(pdftext.httpx, "Client",
+                        lambda **kw: real(transport=httpx.MockTransport(handler), follow_redirects=True))
+    monkeypatch.setattr(pdftext.time, "sleep", lambda s: None)
+    return asked
+
+
+def test_pdftext_finds_new_papers_without_an_old_address(monkeypatch, tmp_path) -> None:
+    """换站之后的新论文没有 /publ/workNNNN.htm，要到最新列表里找。"""
+    page = (FIXTURES / "paper_wp1404.html").read_text(encoding="utf-8")
+    listing = _listing(_card("1405", href="/publications/other"), _card("1404", href="/publications/term"))
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "none.db")
+    asked = _pdftext_site(monkeypatch, {"/publications": httpx.Response(200, text=listing),
+                                        "/publications/term": httpx.Response(200, text=page)})
+    assert pdftext.find_pdf_url("1404").endswith("working-paper-1404-term-structure-dollar-funding.pdf")
+    assert asked == ["/publ/work1404.htm", "/publications", "/publications/term"]
+    with pytest.raises(SystemExit, match="no page for this number"):
+        pdftext.find_pdf_url("9999")
+
+
+def test_pdftext_prefers_the_address_the_monitor_already_stored(monkeypatch, tmp_path) -> None:
+    page = (FIXTURES / "paper_wp1404.html").read_text(encoding="utf-8")
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "bis.db")
+    with db.session() as store:
+        db.insert_stub(store, PaperStub("/publ/work1404", "1404", "T", source_url="https://www.bis.org/publications/term"),
+                       baseline=True)
+    asked = _pdftext_site(monkeypatch, {"/publications/term": httpx.Response(200, text=page)})
+    assert pdftext.find_pdf_url("1404").endswith(".pdf")
+    assert asked == ["/publications/term"]

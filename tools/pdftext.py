@@ -15,7 +15,9 @@ from __future__ import annotations
 import argparse
 import io
 import re
+import sqlite3
 import sys
+import time
 from pathlib import Path
 
 import httpx
@@ -24,21 +26,56 @@ from pypdf import PdfReader
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import config  # noqa: E402
-from app.bis import parse_publication_detail  # noqa: E402
+from app.bis import parse_publication_detail, parse_publications_page  # noqa: E402
 
 CACHE = Path(__file__).resolve().parent.parent / ".pdfcache"
 
 
-def find_pdf_url(series: str) -> str:
-    """从新站论文页上取 PDF 链接。
+def _stored_page(series: str) -> str:
+    """本地库里存的论文页地址。没有库、没有这篇、或还是旧站地址时返回空。"""
+    if not config.DB_PATH.is_file():
+        return ""
+    conn = sqlite3.connect(f"{config.DB_PATH.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        row = conn.execute("SELECT abstract_url FROM papers WHERE series = ?", (series,)).fetchone()
+    except sqlite3.Error:
+        return ""
+    finally:
+        conn.close()
+    url = row[0] if row else ""
+    return url if url.startswith(f"{config.BIS_BASE}/publications/") else ""
 
-    2026-08 BIS 换新站后，旧的 /publ/workNNNN.pdf 会 301 到论文网页而不是 PDF；
-    新地址又推不出来（抽查 43 篇有 4 篇不是「论文页地址 + .pdf」）。
-    旧的 /publ/workNNNN.htm 会跳到新论文页，从那里取链接最稳。
+
+def _listed_page(client: httpx.Client, series: str, pages: int = 5) -> str:
+    """在最新几页列表里按刊号找论文页（每页 10 篇）。"""
+    for number in range(pages):
+        if number:
+            time.sleep(max(config.FETCH_DELAY_MS / 1000, 1))
+        page = client.get(f"{config.BIS_LISTING_URL}&page={number}")
+        page.raise_for_status()
+        for stub in parse_publications_page(page.text)[0]:
+            if stub.series == series:
+                return stub.source_url
+    return ""
+
+
+def find_pdf_url(series: str) -> str:
+    """从论文页上取 PDF 链接。
+
+    PDF 地址推不出来（抽查 43 篇有 4 篇不是「论文页地址 + .pdf」），只能先找到论文页。依次试：
+      1. 本地库里存的地址；
+      2. 旧地址 /publ/workNNNN.htm，BIS 会跳到新论文页；
+      3. 最新几页列表。2026-08 换站之后的新论文没有旧地址，第 2 步是 404。
     """
-    page = httpx.get(f"{config.BIS_BASE}/publ/work{series}.htm", timeout=60,
-                     follow_redirects=True, headers={"User-Agent": config.USER_AGENT})
-    page.raise_for_status()
+    with httpx.Client(timeout=60, follow_redirects=True,
+                      headers={"User-Agent": config.USER_AGENT}) as client:
+        page = client.get(_stored_page(series) or f"{config.BIS_BASE}/publ/work{series}.htm")
+        if page.status_code == 404:
+            url = _listed_page(client, series)
+            if not url:
+                raise SystemExit(f"work{series}: BIS has no page for this number; pass the file with --pdf-url")
+            page = client.get(url)
+        page.raise_for_status()
     detail = parse_publication_detail(page.text)
     # BIS 的跳转表有错（/publ/work1323.htm 会跳到 WP1242），核对页面上的刊号
     if detail.series != series:
