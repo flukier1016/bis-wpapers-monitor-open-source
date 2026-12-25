@@ -26,7 +26,7 @@
   <p class="muted">BIS no longer lists a page for this paper, so no links are shown.</p>
   {% endif %}
 
-  {% if paper.detail_fetched %}
+  {% if paper.relevance_why %}
   <p class="muted" style="margin-top:var(--s-4)">
     System score <span class="badge t-{{ paper.tier }}">{{ paper.tier }} {{ paper.relevance }}</span>
     {{ paper.relevance_why }}
@@ -34,26 +34,25 @@
   </p>
   {% endif %}
 
-  {% if paper.jel_codes or paper.keywords %}
+  {% if paper.jel_codes or paper.keywords or paper.topics %}
   <div class="tags">
     {% for c in paper.jel_codes %}<span class="tag">{{ c }}</span>{% endfor %}
+    {% for t in paper.topics %}<span class="tag">{{ t }}</span>{% endfor %}
     {% for k in paper.keywords %}<span class="tag">{{ k }}</span>{% endfor %}
   </div>
   {% endif %}
 </div>
 
-{% if has_any %}
+{% if sections %}
 <div class="card" id="bis-abstract">
   <h2>BIS abstract{% if zh %} (original){% endif %}</h2>
   <div class="note">{{ coverage_note }}</div>
   <div class="prose">
     {# 循环变量不要叫 zh —— 会与Chinese notes对象撞名 #}
-    {% for key, label, provenance in sections %}
-      {% if paper[key] %}
+    {% for label, provenance, text in sections %}
         <div class="sec-head"><h3>{{ label }}</h3></div>
         <p class="prov">{{ provenance }}</p>
-        <p>{{ paper[key] }}</p>
-      {% endif %}
+        <p>{{ text }}</p>
     {% endfor %}
   </div>
 </div>
@@ -81,7 +80,7 @@
       {% endfor %}
       {% if zh.key_takeaway %}<a href="#s-takeaway" >Key Takeaway</a>{% endif %}
       {% if zh.thesis %}<a href="#thesis-notes">Research notes</a>{% endif %}
-      {% if has_any %}<a href="#bis-abstract">BIS original</a>{% endif %}
+      {% if sections %}<a href="#bis-abstract">BIS original</a>{% endif %}
     </div>
   </aside>
 

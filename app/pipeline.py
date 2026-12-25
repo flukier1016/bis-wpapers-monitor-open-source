@@ -78,12 +78,52 @@ def fetch_and_store_detail(
     row = db.get_paper(conn, path)
     detail = client.fetch_detail(path, row["abstract_url"] if row else "")
     if not detail.has_summary:
-        log.warning("未取到摘要正文，保持 detail_fetched=0 以便下次重试：%s", path)
+        # 页面可能先挂出来、正文还没上；JEL 和 PDF 链接能拿到就先存下
+        db.update_partial(conn, path, detail)
+        conn.commit()
+        log.warning("No abstract text for %s yet; it will be retried", path)
         return detail
     score = scoring.score_paper(title, detail)
     db.update_detail(conn, path, detail, relevance=score.total, relevance_why=score.why)
     conn.commit()
     return detail
+
+
+def score_provisionally(conn: sqlite3.Connection) -> int:
+    """给没抓到摘要的新论文按标题和列表摘要暂评一个分，免得在简报里显示成「0 分，低」。
+
+    之后抓到正文时会按完整内容重新评分。
+    """
+    scored = 0
+    for row in db.unreported(conn):
+        if row["detail_fetched"]:
+            continue
+        paper = db.row_to_dict(row)
+        score = scoring.score_paper(
+            paper["title"],
+            PaperDetail(abstract=paper["teaser"], jel_codes=paper["jel_codes"], keywords=paper["keywords"]),
+            provisional=True,
+        )
+        db.update_score(conn, paper["path"], score.total, score.why)
+        scored += 1
+    conn.commit()
+    return scored
+
+
+def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -> int:
+    """补上几期发出去时还没有的摘要。论文不会重发，只更新仪表盘和单篇归档。"""
+    done = 0
+    for path in db.reported_without_detail(conn, limit):
+        try:
+            title = db.get_paper(conn, path)["title"]
+            if fetch_and_store_detail(conn, client, path, title).has_summary:
+                exporter.write_paper(db.row_to_dict(db.get_paper(conn, path)))
+                done += 1
+        except Exception:  # 补旧论文失败不影响这次检查
+            log.exception("Could not complete %s", path)
+    if done:
+        log.info("Added abstracts to %d papers from earlier digests", done)
+    return done
 
 
 def backfill_details(conn: sqlite3.Connection, limit: int) -> int:
@@ -251,6 +291,9 @@ def run_check(
                     fetch_and_store_detail(conn, client, path, titles.get(path, ""))
                 except Exception:
                     log.exception("抓取详情失败：%s", path)
+            complete_reported(conn, client, config.RETRY_REPORTED)
+
+        score_provisionally(conn)
 
         # 重新从库里读，拿到打分后的完整记录并按优先级排序
         rows = db.unreported(conn)

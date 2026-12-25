@@ -531,16 +531,13 @@ def paper_detail(request: Request, series: str, conn=Depends(get_conn)) -> Respo
             request,
             nav="papers",
             paper=paper,
-            sections=render.SECTION_MAP,
+            sections=render.body_sections(paper),
             coverage_note=render.COVERAGE_NOTE,
             zh=zh,
             zh_sections=summaries.SECTIONS,
             bibtex=_bibtex(zh, paper) if zh else "",
             prev_doc=prev_doc,
             next_doc=next_doc,
-            has_any=any(
-                paper.get(k) for k in ("focus", "findings", "contribution", "abstract")
-            ),
         ),
     )
 

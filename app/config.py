@@ -76,6 +76,11 @@ BACKFILL_RECENT = _int("BACKFILL_RECENT", 60)
 # 单次运行最多抓取的详情页数量，防止异常情况下打爆 BIS
 MAX_DETAIL_FETCH = _int("MAX_DETAIL_FETCH", 120)
 
+# 每次检查顺带重试多少篇「已随简报发出、但当时没抓到摘要」的论文
+RETRY_REPORTED = _int("RETRY_REPORTED", 20)
+# 多少天没有一次成功的检查就算过期（/healthz 和首页据此提示）。默认按每周一次留一天余量
+STALE_AFTER_DAYS = _int("STALE_AFTER_DAYS", 8)
+
 # ---------------------------------------------------------------- 完整性护栏
 # 基线播种时列表至少要有这么多篇，否则判定为 BIS 返回了残缺响应并中止。
 # BIS 实际有 1300+ 篇，正常情况下远超这个值。

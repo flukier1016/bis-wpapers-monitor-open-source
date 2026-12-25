@@ -73,6 +73,8 @@
       <td data-label="Priority">
         {% if p.detail_fetched %}
           <span class="badge t-{{ p.tier }}">{{ p.tier }} {{ p.relevance }}</span>
+        {% elif p.relevance_why %}
+          <span class="badge t-{{ p.tier }}" title="Based on the title and listing summary only">{{ p.tier }} {{ p.relevance }}?</span>
         {% else %}
           <span class="badge t-Low">Pending</span>
         {% endif %}

@@ -45,7 +45,9 @@ CREATE TABLE IF NOT EXISTS papers (
     relevance_why   TEXT NOT NULL DEFAULT '',
     first_seen_at   TEXT NOT NULL,
     reported_at     TEXT,
-    is_baseline     INTEGER NOT NULL DEFAULT 0
+    is_baseline     INTEGER NOT NULL DEFAULT 0,
+    teaser          TEXT NOT NULL DEFAULT '',   -- 列表卡片上的截断摘要，抓不到论文页时顶上
+    topics          TEXT NOT NULL DEFAULT '[]'  -- 论文页侧栏的 Topics
 );
 CREATE INDEX IF NOT EXISTS idx_papers_pub_date  ON papers(pub_date DESC);
 CREATE INDEX IF NOT EXISTS idx_papers_reported  ON papers(reported_at);
@@ -85,6 +87,10 @@ CREATE INDEX IF NOT EXISTS idx_deliveries_status ON deliveries(status);
 
 # 建表之后新增的列，靠 ensure_columns 补到老库上
 DELIVERY_ADDED_COLUMNS = {"channel": "TEXT NOT NULL DEFAULT 'smtp'"}
+PAPER_ADDED_COLUMNS = {
+    "teaser": "TEXT NOT NULL DEFAULT ''",
+    "topics": "TEXT NOT NULL DEFAULT '[]'",
+}
 
 
 def utcnow() -> str:
@@ -129,6 +135,7 @@ def ensure_columns(
 def init(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     ensure_columns(conn, "deliveries", DELIVERY_ADDED_COLUMNS)
+    ensure_columns(conn, "papers", PAPER_ADDED_COLUMNS)
     conn.commit()
 
 
@@ -155,16 +162,16 @@ def is_empty(conn: sqlite3.Connection) -> bool:
 def insert_stub(conn: sqlite3.Connection, stub: PaperStub, *, baseline: bool) -> None:
     """插入一条新发现的论文。
 
-    已存在时只刷新列表级字段（标题/作者/日期/论文页地址）—— BIS 事后更正标题的情况
-    确实存在，2026-08 换新站后论文页地址也全变了；抓来的摘要、评分、reported_at 等
+    已存在时只刷新列表级字段（标题/作者/日期/论文页地址/截断摘要）—— BIS 事后更正标题的
+    情况确实存在，2026-08 换新站后论文页地址也全变了；抓来的摘要、评分、reported_at 等
     状态字段一律保持不动。
     """
     conn.execute(
         """
         INSERT INTO papers (path, series, title, authors, pub_date,
                             abstract_url, pdf_url, first_seen_at, is_baseline,
-                            reported_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            reported_at, teaser)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(path) DO UPDATE SET
             title    = excluded.title,
             authors  = CASE WHEN excluded.authors != '[]'
@@ -172,7 +179,9 @@ def insert_stub(conn: sqlite3.Connection, stub: PaperStub, *, baseline: bool) ->
             pub_date = CASE WHEN excluded.pub_date != ''
                             THEN excluded.pub_date ELSE papers.pub_date END,
             abstract_url = CASE WHEN excluded.abstract_url != ''
-                                THEN excluded.abstract_url ELSE papers.abstract_url END
+                                THEN excluded.abstract_url ELSE papers.abstract_url END,
+            teaser   = CASE WHEN excluded.teaser != ''
+                            THEN excluded.teaser ELSE papers.teaser END
         """,
         (
             stub.path,
@@ -186,6 +195,7 @@ def insert_stub(conn: sqlite3.Connection, stub: PaperStub, *, baseline: bool) ->
             1 if baseline else 0,
             # 基线论文视为"已报告"，这样永远不会出现在简报里
             utcnow() if baseline else None,
+            stub.teaser,
         ),
     )
 
@@ -202,8 +212,9 @@ def update_detail(
         """
         UPDATE papers SET
             focus = ?, contribution = ?, findings = ?, abstract = ?,
-            jel_codes = ?, keywords = ?, pdf_pages = ?, pdf_size_kb = ?,
-            authors = CASE WHEN ? != '[]' THEN ? ELSE authors END,
+            jel_codes = ?, keywords = ?, topics = ?, pdf_pages = ?, pdf_size_kb = ?,
+            authors = CASE WHEN authors IN ('', '[]') THEN ? ELSE authors END,
+            pub_date = CASE WHEN pub_date = '' THEN ? ELSE pub_date END,
             pdf_url = CASE WHEN ? != '' THEN ? ELSE pdf_url END,
             relevance = ?, relevance_why = ?, detail_fetched = 1
         WHERE path = ?
@@ -215,10 +226,12 @@ def update_detail(
             detail.abstract,
             json.dumps(detail.jel_codes, ensure_ascii=False),
             json.dumps(detail.keywords, ensure_ascii=False),
+            json.dumps(detail.topics, ensure_ascii=False),
             detail.pdf_pages,
             detail.pdf_size_kb,
+            # 作者和日期以列表为准，列表缺了才用论文页上的
             json.dumps(detail.authors, ensure_ascii=False),
-            json.dumps(detail.authors, ensure_ascii=False),
+            detail.pub_date,
             # 新站的 PDF 地址只能从论文页上拿；旧站接口不给，保留原值
             detail.pdf_url,
             detail.pdf_url,
@@ -226,6 +239,31 @@ def update_detail(
             relevance_why,
             path,
         ),
+    )
+
+
+def update_partial(conn: sqlite3.Connection, path: str, detail: PaperDetail) -> None:
+    """论文页已经挂出来、正文却还没有：先存下 JEL、Topics 和 PDF 链接。
+
+    detail_fetched 保持 0，下次检查继续补正文。已有的值不会被空值盖掉。
+    """
+    found: dict[str, Any] = {
+        "jel_codes": json.dumps(detail.jel_codes, ensure_ascii=False) if detail.jel_codes else "",
+        "keywords": json.dumps(detail.keywords, ensure_ascii=False) if detail.keywords else "",
+        "topics": json.dumps(detail.topics, ensure_ascii=False) if detail.topics else "",
+        "pdf_url": detail.pdf_url,
+        "pdf_pages": detail.pdf_pages,
+    }
+    found = {column: value for column, value in found.items() if value}
+    if found:
+        assignments = ", ".join(f"{column} = ?" for column in found)
+        conn.execute(f"UPDATE papers SET {assignments} WHERE path = ?", (*found.values(), path))
+
+
+def update_score(conn: sqlite3.Connection, path: str, relevance: int, why: str) -> None:
+    conn.execute(
+        "UPDATE papers SET relevance = ?, relevance_why = ? WHERE path = ?",
+        (relevance, why, path),
     )
 
 
@@ -250,6 +288,19 @@ def unreported(conn: sqlite3.Connection) -> list[sqlite3.Row]:
             """
         )
     )
+
+
+def reported_without_detail(conn: sqlite3.Connection, limit: int) -> list[str]:
+    """已经随简报发出、但当时没抓到摘要的论文。它们不会再进简报，只补仪表盘和归档。"""
+    return [
+        row["path"]
+        for row in conn.execute(
+            "SELECT path FROM papers"
+            " WHERE detail_fetched = 0 AND is_baseline = 0 AND reported_at IS NOT NULL"
+            " ORDER BY pub_date DESC, CAST(series AS INTEGER) DESC LIMIT ?",
+            (limit,),
+        )
+    ]
 
 
 # 旧站 PDF 地址 /publ/workNNNN.pdf 在 2026-08 换新站后 301 到论文网页，而不是 PDF
@@ -344,7 +395,7 @@ def needs_detail(conn: sqlite3.Connection, limit: int) -> list[str]:
     ]
 
 
-_SEARCH_COLUMNS = ("title", "authors", "abstract", "focus", "findings", "keywords")
+_SEARCH_COLUMNS = ("title", "authors", "abstract", "focus", "findings", "keywords", "topics", "teaser")
 
 # 中文总结所在的列。搜索必须一并覆盖，否则最贵的内容反而搜不到：
 # No 1366 整篇都在讲拨备，搜「拨备」却返回 0 条——因为上面几列全是英文抓取字段。
@@ -543,6 +594,21 @@ def last_run(conn: sqlite3.Connection) -> sqlite3.Row | None:
     ).fetchone()
 
 
+def last_digest_run(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """最近一次有新论文的运行。没有新论文的那几周不算，否则「最近一期」会变成空的。"""
+    return conn.execute(
+        "SELECT * FROM runs WHERE status = 'ok' AND new_paths != '[]' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+
+
+def last_success(conn: sqlite3.Connection) -> str:
+    """最近一次成功检查的完成时间（UTC，ISO 格式），从没成功过就是空串。"""
+    row = conn.execute(
+        "SELECT finished_at FROM runs WHERE status = 'ok' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    return (row["finished_at"] or "") if row else ""
+
+
 # ---------------------------------------------------------------- 投递账本
 def open_delivery(
     conn: sqlite3.Connection,
@@ -677,7 +743,7 @@ def reconcile_interrupted(conn: sqlite3.Connection) -> dict[str, int]:
 # ---------------------------------------------------------------- 行 -> 字典
 def row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
-    for key in ("authors", "jel_codes", "keywords"):
+    for key in ("authors", "jel_codes", "keywords", "topics"):
         try:
             data[key] = json.loads(data.get(key) or "[]")
         except (json.JSONDecodeError, TypeError):

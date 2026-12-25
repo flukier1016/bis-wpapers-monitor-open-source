@@ -42,6 +42,10 @@ SECTION_MAP = [
 ]
 
 
+TEASER_PROVENANCE = "BIS listing: shortened by BIS; the full abstract was not available at this check"
+NO_ABSTRACT_NOTE = "No abstract is available yet; see the paper on the BIS website."
+
+
 def now_local() -> datetime:
     try:
         return datetime.now(ZoneInfo(config.TIMEZONE))
@@ -65,6 +69,19 @@ def _pdf_note(paper: dict[str, Any]) -> str:
     if paper.get("pdf_size_kb"):
         bits.append(f"{paper['pdf_size_kb']} KB")
     return ", ".join(bits)
+
+
+def body_sections(paper: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """要显示的 (小标题, 来源说明, 正文)。论文页没抓到时退回列表上的截断摘要，并说明是截断的。"""
+    found = [
+        (label, provenance, text)
+        for key, label, provenance in SECTION_MAP
+        if (text := (paper.get(key) or "").strip())
+    ]
+    teaser = (paper.get("teaser") or "").strip()
+    if not found and teaser:
+        found.append(("Abstract (excerpt)", TEASER_PROVENANCE, teaser))
+    return found
 
 
 def digest_title(count: int) -> str:
@@ -134,27 +151,24 @@ def to_markdown(papers: Sequence[dict[str, Any]]) -> str:
         )
         add("")
 
-        has_any = False
-        for key, zh, provenance in SECTION_MAP:
-            text = (p.get(key) or "").strip()
-            if not text:
-                continue
-            has_any = True
-            add(f"### {zh}")
+        sections = body_sections(p)
+        for label, provenance, text in sections:
+            add(f"### {label}")
             add(f"*<{provenance}>*")
             add("")
             add(text)
             add("")
-
-        if not has_any:
-            add("> No structured abstract is available; see the original PDF.")
+        if not sections:
+            add(f"> {NO_ABSTRACT_NOTE}")
             add("")
 
-        add("### Key Takeaway")
-        add("*<BIS original findings; no additional interpretation>*")
-        add("")
-        add((p.get("findings") or p.get("abstract") or "—").strip())
-        add("")
+        takeaway = (p.get("findings") or p.get("abstract") or "").strip()
+        if takeaway:
+            add("### Key Takeaway")
+            add("*<BIS original findings; no additional interpretation>*")
+            add("")
+            add(takeaway)
+            add("")
         add("---")
         add("")
 
@@ -377,18 +391,16 @@ def to_html(papers: Sequence[dict[str, Any]]) -> str:
             f" <i>(calculated by the system, not the authors)</i></li>")
         add("</ul>")
 
-        has_any = False
-        for key, zh, provenance in SECTION_MAP:
-            text = (p.get(key) or "").strip()
-            if not text:
-                continue
-            has_any = True
-            add(f"<h3>{_h(zh)}</h3><p class='prov'>{_h(provenance)}</p><p>{_h(text)}</p>")
-        if not has_any:
-            add("<p class='note'>No structured abstract is available; see the original PDF.</p>")
+        sections = body_sections(p)
+        for label, provenance, text in sections:
+            add(f"<h3>{_h(label)}</h3><p class='prov'>{_h(provenance)}</p><p>{_h(text)}</p>")
+        if not sections:
+            add(f"<p class='note'>{_h(NO_ABSTRACT_NOTE)}</p>")
 
-        add("<h3>Key Takeaway</h3><p class='prov'>BIS original findings; no additional interpretation</p>")
-        add(f"<p>{_h((p.get('findings') or p.get('abstract') or '—').strip())}</p>")
+        takeaway = (p.get("findings") or p.get("abstract") or "").strip()
+        if takeaway:
+            add("<h3>Key Takeaway</h3><p class='prov'>BIS original findings; no additional interpretation</p>")
+            add(f"<p>{_h(takeaway)}</p>")
         add("</div>")
 
     add("<div class='foot'>bis-wpapers-monitor · Automatically generated</div>")

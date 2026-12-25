@@ -42,7 +42,8 @@ def _jel_prefixes(code: str) -> list[str]:
     return out
 
 
-def score_paper(title: str, detail: PaperDetail) -> Score:
+def score_paper(title: str, detail: PaperDetail, *, provisional: bool = False) -> Score:
+    """provisional：论文页还没抓到，只凭标题和列表上的截断摘要暂评，不给结构分。"""
     points = 0
     jel_hits: list[str] = []
     kw_hits: list[str] = []
@@ -83,12 +84,10 @@ def score_paper(title: str, detail: PaperDetail) -> Score:
 
     # 3) 结构完整度
     structure_bonus = 0
-    if detail.findings:
-        structure_bonus += 6
-    if detail.contribution:
-        structure_bonus += 3
-    if detail.abstract:
-        structure_bonus += 3
+    if not provisional:
+        structure_bonus += 6 if detail.findings else 0
+        structure_bonus += 3 if detail.contribution else 0
+        structure_bonus += 3 if detail.abstract else 0
     points += structure_bonus
 
     # 4) 篇幅惩罚
@@ -103,11 +102,13 @@ def score_paper(title: str, detail: PaperDetail) -> Score:
 
     # ---- 生成理由 ----
     reasons: list[str] = []
+    if provisional:
+        reasons.append("Provisional (abstract not available yet)")
     if jel_hits:
         reasons.append("JEL matches: " + "/".join(sorted(jel_hits)))
     if kw_hits:
         reasons.append("Topics: " + " / ".join(kw_hits[:4]))
-    if not reasons:
+    if not jel_hits and not kw_hits:
         reasons.append("Limited fixed income / FX relevance")
     if structure_bonus >= 12:
         reasons.append("Complete four-part abstract")

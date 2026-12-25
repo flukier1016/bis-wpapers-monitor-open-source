@@ -79,6 +79,7 @@ class PaperStub:
     authors: list[str] = field(default_factory=list)
     pub_date: str = ""              # YYYY-MM-DD
     source_url: str = ""            # 新站论文页；旧站接口来的条目为空
+    teaser: str = ""                # 列表卡片上的截断摘要，论文页抓不到时顶上
 
     @property
     def abstract_url(self) -> str:
@@ -100,6 +101,8 @@ class PaperDetail:
     abstract: str = ""
     jel_codes: list[str] = field(default_factory=list)
     keywords: list[str] = field(default_factory=list)
+    topics: list[str] = field(default_factory=list)   # 侧栏的 Topics；2026-08 改版后 BIS 不再给关键词
+    pub_date: str = ""              # 页面元数据里的日期，只在列表没给出日期时用
     pdf_pages: int | None = None
     pdf_size_kb: int | None = None
     pdf_url: str = ""               # 新站论文页上的 PDF 链接
@@ -287,6 +290,16 @@ def _listing_date(text: str) -> str:
     return ""
 
 
+def _teaser(card: Any) -> str:
+    """列表卡片上约 250 字符的截断摘要。早年论文只有一句「Abstract of BIS Working Papers No. 04」，不算。"""
+    node = card.select_one(".card-description")
+    text = _WS_RE.sub(" ", node.get_text(" ", strip=True)).strip() if node else ""
+    if re.match(r"Abstract of BIS Working Papers? No", text, re.I):
+        return ""
+    # 有些卡片直接截自论文页正文，开头带着小标题
+    return re.sub(r"^(?:Focus|Abstract)\s+(?=[A-Z])", "", text)
+
+
 def _same_host(url: str) -> bool:
     return urlparse(url).hostname == urlparse(config.BIS_BASE).hostname
 
@@ -341,11 +354,27 @@ def parse_publications_page(page_html: str) -> tuple[list[PaperStub], int, int, 
                 ],
                 pub_date=_listing_date(date_node.get_text(" ", strip=True)) if date_node else "",
                 source_url=url,
+                teaser=_teaser(card),
             )
         )
     if total and not stubs and not supplements:
         raise ValueError("No papers could be parsed from a BIS listing page; the page layout may have changed")
     return stubs, total, last_page, supplements
+
+
+def _plain_line(value: Any) -> str:
+    return _WS_RE.sub(" ", str(value or "")).strip()
+
+
+def _sidebar_topics(soup: BeautifulSoup) -> list[str]:
+    """侧栏「Topics」标题下面的标签，例如 Inflation、Monetary policy。"""
+    for heading in soup.select(".publication-sidebar__heading"):
+        if _plain_line(heading.get_text(" ")).lower() != "topics":
+            continue
+        box = heading.find_next_sibling()
+        badges = box.select(".badge, .tag__text") if box else []
+        return list(dict.fromkeys(t for b in badges if (t := _plain_line(b.get_text(" ")))))
+    return []
 
 
 def parse_publication_detail(page_html: str) -> PaperDetail:
@@ -370,6 +399,14 @@ def parse_publication_detail(page_html: str) -> PaperDetail:
     sidebar_jel = [a.get_text(" ", strip=True) for a in soup.select('a[href*="field_jel"]')]
     if sidebar_jel:
         detail.jel_codes = sidebar_jel
+    detail.topics = _sidebar_topics(soup)
+    # 作者和日期以列表为准，这里只备着给列表缺字段时用（见 pipeline.fetch_and_store_detail）
+    detail.authors = [
+        name for m in soup.select('meta[name="citation_author"]') if (name := _plain_line(m.get("content")))
+    ]
+    date_meta = soup.select_one('meta[name="citation_publication_date"]')
+    if date_meta and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_meta.get("content", "")):
+        detail.pub_date = date_meta["content"]
     # 侧栏写着「BIS Working Paper 1300」
     for tag in soup.select(".publication-sidebar__tags"):
         match = _PAGE_SERIES_RE.search(tag.get_text(" ", strip=True))
