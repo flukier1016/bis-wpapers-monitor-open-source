@@ -109,3 +109,133 @@ def test_old_database_gains_the_new_columns(tmp_path) -> None:
     with db.session(tmp_path / "old.db") as upgraded:
         paper = db.row_to_dict(db.get_paper(upgraded, "/publ/work1"))
     assert paper["teaser"] == "" and paper["topics"] == []
+
+
+def test_metadata_excerpt_fills_in_when_the_listing_has_none(conn, monkeypatch) -> None:  # noqa: F811
+    db.insert_stub(conn, make_stub("1400"), baseline=False)
+    early = PaperDetail(teaser="A summary from the page metadata, long enough to be useful.")
+    use_client(monkeypatch, client := FakeClient([], details={"/publ/work1400": early}))
+    assert not pipeline.fetch_and_store_detail(conn, client, "/publ/work1400", "Paper").has_summary
+    assert db.get_paper(conn, "/publ/work1400")["teaser"] == early.teaser
+    db.update_partial(conn, "/publ/work1400", PaperDetail(teaser="Another one from a later visit to the page."))
+    assert db.get_paper(conn, "/publ/work1400")["teaser"] == early.teaser
+
+
+def test_complete_papers_are_not_labeled_provisional(conn, monkeypatch) -> None:  # noqa: F811
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn, trigger="baseline")
+    use_client(monkeypatch, FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")]))
+    pipeline.run_check(conn, trigger="test")
+    why = db.get_paper(conn, "/publ/work1370")["relevance_why"]
+    assert why and "Provisional" not in why
+
+
+def test_digest_goes_out_before_older_papers_are_completed(conn, monkeypatch) -> None:  # noqa: F811
+    """补旧论文再慢、再出错，也不能耽误这一期；一次最多补 RETRY_REPORTED 篇。"""
+    use_client(monkeypatch, FakeClient([make_stub("1360")]))
+    pipeline.run_check(conn, trigger="baseline")
+    old = [make_stub(str(n), "2026-06-01") for n in (1361, 1362, 1363)]
+    listing = [make_stub("1370", "2026-07-20"), *old, make_stub("1360")]
+    for stub in old:
+        db.insert_stub(conn, stub, baseline=False)
+    db.mark_reported(conn, [s.path for s in old])
+    conn.commit()
+    order: list[str] = []
+
+    class Client(FakeClient):
+        def fetch_detail(self, path, source_url=""):
+            order.append(path[-4:])
+            if path.endswith("1363"):
+                raise RuntimeError("坏页面")
+            return super().fetch_detail(path, source_url)
+
+    monkeypatch.setattr(config, "RETRY_REPORTED", 2)
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers: (order.append("mail"), (True, "sent"))[1])
+    use_client(monkeypatch, Client(listing))
+    result = pipeline.run_check(conn, trigger="test")
+    assert result.status == "ok" and result.delivered
+    assert order == ["1370", "mail", "1363", "1362"]
+    assert [db.get_paper(conn, s.path)["detail_fetched"] for s in old] == [0, 1, 0]
+
+
+def test_archive_failure_leaves_the_paper_for_the_next_check(conn, monkeypatch) -> None:  # noqa: F811
+    listing, _ = _new_paper_without_abstract(conn, monkeypatch, PaperDetail())
+    use_client(monkeypatch, FakeClient(listing))
+
+    def full_disk(paper):
+        raise OSError("no space left")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline.exporter, "write_paper", full_disk)
+        pipeline.run_check(conn, trigger="test")
+    assert db.get_paper(conn, "/publ/work1370")["detail_fetched"] == 0, "归档没写成，下次还要再来"
+    pipeline.run_check(conn, trigger="test")
+    assert db.get_paper(conn, "/publ/work1370")["detail_fetched"] == 1
+
+
+def test_no_more_requests_once_the_client_has_stopped(conn, monkeypatch) -> None:  # noqa: F811
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn, trigger="baseline")
+
+    class Client(FakeClient):
+        def fetch_detail(self, path, source_url=""):
+            detail = super().fetch_detail(path, source_url)
+            self.stopped = "BIS asked for a pause"
+            return detail if len(self.fetched) == 0 else PaperDetail()
+
+    client = Client([make_stub(str(n), "2026-07-20") for n in (1370, 1371, 1372)] + [make_stub("1369")])
+    use_client(monkeypatch, client)
+    result = pipeline.run_check(conn, trigger="test")
+    assert result.status == "ok" and result.new_count == 3, "没抓完的也照样进这一期"
+    assert len(client.fetched) == 1
+
+
+def test_empty_listing_fields_do_not_erase_stored_ones(conn) -> None:  # noqa: F811
+    full = PaperStub("/publ/work1400", "1400", "Title", ["A. Author"], "2026-12-01",
+                     "https://www.bis.org/publications/x", "An excerpt from the listing.")
+    db.insert_stub(conn, full, baseline=False)
+    db.insert_stub(conn, PaperStub("/publ/work1400", "1400", ""), baseline=False)
+    paper = db.row_to_dict(db.get_paper(conn, "/publ/work1400"))
+    assert (paper["title"], paper["authors"], paper["pub_date"], paper["teaser"]) == (
+        "Title", ["A. Author"], "2026-12-01", "An excerpt from the listing.")
+    db.insert_stub(conn, PaperStub("/publ/work1400", "1400", "New title", teaser="A longer excerpt."), baseline=False)
+    paper = db.get_paper(conn, "/publ/work1400")
+    assert (paper["title"], paper["teaser"]) == ("New title", "A longer excerpt.")
+
+
+def test_a_page_without_a_sidebar_keeps_the_stored_metadata(conn) -> None:  # noqa: F811
+    db.insert_stub(conn, make_stub("1400"), baseline=False)
+    db.update_partial(conn, "/publ/work1400", PaperDetail(jel_codes=["F31"], topics=["Debt"], pdf_pages=30))
+    db.update_detail(conn, "/publ/work1400", PaperDetail(abstract="Body."))
+    paper = db.row_to_dict(db.get_paper(conn, "/publ/work1400"))
+    assert (paper["abstract"], paper["jel_codes"], paper["topics"], paper["pdf_pages"]) == ("Body.", ["F31"], ["Debt"], 30)
+    db.update_detail(conn, "/publ/work1400", PaperDetail(abstract="Body.", jel_codes=["E52"], pdf_pages=31))
+    paper = db.row_to_dict(db.get_paper(conn, "/publ/work1400"))
+    assert (paper["jel_codes"], paper["pdf_pages"]) == (["E52"], 31)
+
+
+def test_records_left_incomplete_by_an_older_parser_are_fetched_again(tmp_path) -> None:
+    """旧解析器不认 h2 小标题（WP1380），也把占位句当成摘要（WP162）。升级后各重抓一次，只此一次。"""
+    path = tmp_path / "old.db"
+    whole = dict(focus="F.", contribution="C.", findings="N.", abstract="A.")
+    records = {
+        "1380": (False, PaperDetail(abstract="Only the abstract survived.")),
+        "1381": (False, PaperDetail(**whole)),
+        "1300": (True, PaperDetail(abstract="A baseline paper with one section.")),
+        "0162": (True, PaperDetail(abstract="Abstract of BIS Working Papers No. 162")),
+        "0411": (True, PaperDetail(abstract="Abstract of BIS Working Papers No 411 We examine how financial expansions end.")),
+    }
+    with db.session(path) as store:
+        for series, (baseline, detail) in records.items():
+            db.insert_stub(store, PaperStub(f"/publ/work{series}", series, "T"), baseline=baseline)
+            db.update_detail(store, f"/publ/work{series}", detail)
+        store.execute("DELETE FROM meta")             # 升级之前的库没有这条记录
+    with db.session(path) as store:
+        rows = {r["series"]: r for r in store.execute("SELECT * FROM papers")}
+        assert {s for s, r in rows.items() if not r["detail_fetched"]} == {"1380", "0162", "0411"}
+        assert rows["1380"]["abstract"] and rows["0411"]["abstract"], "补齐之前先留着已有的内容"
+        assert rows["0162"]["abstract"] == ""
+        db.update_detail(store, "/publ/work1380", PaperDetail(abstract="BIS really has one section here."))
+    with db.session(path) as store:
+        assert db.get_paper(store, "/publ/work1380")["detail_fetched"] == 1, "不会每次启动都重抓"

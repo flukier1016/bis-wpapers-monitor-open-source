@@ -148,3 +148,21 @@ class TestExternalMailer:
         finally:
             sched.shutdown(wait=False)
             monkeypatch.setattr(scheduler, "_scheduler", None)
+
+
+def test_blank_variables_mean_the_default(monkeypatch) -> None:
+    """照抄 .env.example 时很多变量是空着的，效果要和没写一样。"""
+    names = ("MAIL_FROM", "SITE_TITLE", "USER_AGENT", "CRON_DAY_OF_WEEK", "MIN_LIST_RATIO", "DATA_DIR",
+             "SMTP_HOST", "TIMEZONE", "WORKFLOW_FILE", "CHECK_BUDGET_SECONDS", "STALE_AFTER_DAYS")
+    plain = {name: getattr(_reload(monkeypatch, SMTP_USER="me@example.org"), name) for name in names}
+    blank = _reload(monkeypatch, **{name: " " for name in names})
+    assert {name: getattr(blank, name) for name in names} == plain
+    assert blank.MAIL_FROM == "me@example.org"
+    assert blank.STALE_AFTER_DAYS == 8, "每周一次，留一天余量"
+
+
+def test_a_relay_gets_a_shorter_time_budget(monkeypatch) -> None:
+    """代发方只等 14 分钟（840 秒），检查必须在那之前收手。"""
+    assert _reload(monkeypatch).CHECK_BUDGET_SECONDS == 3600
+    assert _reload(monkeypatch, EXTERNAL_MAILER="true").CHECK_BUDGET_SECONDS + 60 < 840
+    assert _reload(monkeypatch, CHECK_BUDGET_SECONDS="0").CHECK_BUDGET_SECONDS == 0, "0 是不限，不是没写"

@@ -510,7 +510,11 @@ def merge_doc_json(detail: PaperDetail, doc: dict[str, Any]) -> PaperDetail:
 
 # ---------------------------------------------------------------- IO：抓取
 class ListingChanged(ValueError):
-    """翻页途中列表总数变了，多半是 BIS 正好在发布新论文。重走一遍即可。"""
+    """翻页途中列表变了，多半是 BIS 正好在发布新论文。重走一遍即可。"""
+
+
+class OutOfTime(httpx.TimeoutException):
+    """这次检查的时间用完了，或者 BIS 要求停一阵：剩下的请求都不发了，留给下次检查。"""
 
 
 # 暂时性故障才重试；404、403 这类重试也没用
@@ -528,7 +532,8 @@ def _retry_after(response: httpx.Response) -> float | None:
 class BisClient:
     """对 BIS 的 HTTP 访问，串行 + 固定间隔，保持礼貌。"""
 
-    def __init__(self, client: httpx.Client | None = None) -> None:
+    def __init__(self, client: httpx.Client | None = None, *, budget: float = 0) -> None:
+        """budget：最多用多少秒，0 表示不限。"""
         self._owns = client is None
         self._client = client or httpx.Client(
             timeout=config.HTTP_TIMEOUT,
@@ -540,9 +545,11 @@ class BisClient:
             },
         )
         self._last_call = 0.0
-        # 上一个请求重试到底仍失败时置 False：站点多半整个挂了，
-        # 后面每篇都再退避一轮会拖上几小时，所以先只试一次，直到有一次成功
-        self._healthy = True
+        # 接连几个地址重试到底都失败了。到 2 就当站点整个挂了：后面每篇都再退避一轮会拖上
+        # 几小时，所以先只试一次，直到有一次成功。只坏一页不算，免得连累后面的论文
+        self._failures = 0
+        self._deadline = time.monotonic() + budget if budget > 0 else None
+        self._stopped = ""       # 不再发请求的原因
 
     def __enter__(self) -> "BisClient":
         return self
@@ -561,50 +568,64 @@ class BisClient:
             time.sleep(gap - elapsed)
         self._last_call = time.monotonic()
 
+    @property
+    def stopped(self) -> str:
+        """已经不再发请求的原因；还能继续时是空串。"""
+        return self._stopped
+
+    def _out_of_time(self, wait: float = 0) -> bool:
+        return self._deadline is not None and time.monotonic() + wait >= self._deadline
+
     def _get(self, url: str) -> httpx.Response:
         """GET，对超时、断连、429 和 5xx 退避重试。
 
         走完一次列表要约 140 个请求，不重试的话其中任何一个超时，整周的检查就失败。
         """
-        attempts = 1 + (max(0, config.FETCH_RETRIES) if self._healthy else 0)
+        attempts = 1 + (max(0, config.FETCH_RETRIES) if self._failures < 2 else 0)
         for attempt in range(1, attempts + 1):
+            if not self._stopped and self._out_of_time():
+                self._stopped = _("this check has used up its time")
+            if self._stopped:
+                raise OutOfTime(self._stopped)
             self._throttle()
             wait = config.FETCH_BACKOFF_SECONDS * 2 ** (attempt - 1)
             try:
                 response = self._client.get(url)
                 if response.status_code not in _RETRY_STATUS:
-                    self._healthy = True
+                    self._failures = 0
                     response.raise_for_status()
                     return response
                 reason = f"HTTP {response.status_code}"
                 asked = _retry_after(response)
                 if asked is not None:
-                    # 对方要求等得太久就不硬等，也不提前去敲门
+                    # 对方要求等得太久：不硬等，也不拿后面的论文接着去敲门
                     if asked > config.FETCH_MAX_WAIT_SECONDS:
                         attempts = attempt
+                        self._stopped = _("BIS asked for a pause of {seconds:.0f} s").format(seconds=asked)
                     wait = max(wait, asked)
-                if attempt >= attempts:
-                    self._healthy = False
+                wait = min(wait, config.FETCH_MAX_WAIT_SECONDS)
+                if attempt >= attempts or self._out_of_time(wait):
+                    self._failures += 1
                     response.raise_for_status()
             except httpx.TransportError as exc:
                 reason = type(exc).__name__
-                if attempt >= attempts:
-                    self._healthy = False
+                wait = min(wait, config.FETCH_MAX_WAIT_SECONDS)
+                if attempt >= attempts or self._out_of_time(wait):
+                    self._failures += 1
                     raise
-            wait = min(wait, config.FETCH_MAX_WAIT_SECONDS)
             log.warning(_("%s from %s; retry %d of %d in %.0f s"), reason, url, attempt, attempts - 1, wait)
             time.sleep(wait)
         raise AssertionError("unreachable")
 
     def fetch_list(self) -> list[PaperStub]:
-        """走完整个列表。途中总数变了就重走一次，免得 BIS 刚好在发布时整周落空。"""
+        """走完整个列表。途中变了就重走一次，免得 BIS 刚好在发布时整周落空。"""
         try:
             return self._walk_listing()
         except ListingChanged as exc:
             log.warning(_("%s; reading it again from the first page"), exc)
-            return self._walk_listing()
+            return self._walk_listing(again=True)
 
-    def _walk_listing(self) -> list[PaperStub]:
+    def _walk_listing(self, *, again: bool = False) -> list[PaperStub]:
         """逐页走完新站列表（约 140 页），核对总数后按刊号去重。
 
         任何一页对不上都整体失败、不动去重状态：放行一份残缺列表的后果，
@@ -628,6 +649,16 @@ class BisClient:
                 _("Incomplete BIS listing: parsed {papers} papers and {appendices} appendices, but the page reports {total} items")
                 .format(papers=len(stubs), appendices=supplements, total=total)
             )
+
+        # 同一张卡片出现在两页，说明翻页时顺序动过，总数对得上也可能漏了别的论文。
+        # 重走之后仍这样就照用：漏掉的若是已知论文没有影响，若是新论文下次会补报
+        repeated = len(stubs) - len({s.source_url for s in stubs})
+        if repeated and not again:
+            raise ListingChanged(
+                _("The BIS listing repeated {count} entries, so others may be missing").format(count=repeated)
+            )
+        if repeated:
+            log.warning(_("The BIS listing still repeats %d entries; papers it left out will be reported once it lists them"), repeated)
 
         # 同一刊号偶尔挂两个地址（另一个以 -0 结尾），合并成一条；
         # 但日期不同、或标题和作者都对不上的，宁可报错也不乱合并。
@@ -661,13 +692,16 @@ class BisClient:
         parsed = urlparse(source_url) if source_url else None
         if parsed and _same_host(source_url) and parsed.path.startswith("/publications/"):
             try:
-                detail = parse_publication_detail(self._get(source_url).text)
+                response = self._get(source_url)
+                detail = parse_publication_detail(response.text)
             except (httpx.HTTPError, ValueError) as exc:
                 log.warning(_("Could not fetch paper page %s: %s"), path, exc)
                 return PaperDetail()
-            # 地址来自列表卡片上的刊号，页面没写刊号时照样采用；写了却对不上就不要
-            if detail.series and expected and detail.series != expected:
-                log.warning(_("Rejected paper page %s: it names WP%s, not %s"), source_url, detail.series, path)
+            # 地址来自列表卡片上的刊号，页面没写刊号时照样采用；写了却对不上，
+            # 或者被跳到了别处又没写刊号，就不要
+            moved = response.url.path.rstrip("/") != parsed.path.rstrip("/")
+            if expected and detail.series != expected and (detail.series or moved):
+                log.warning(_("Rejected paper page %s: it names WP%s, not %s"), response.url, detail.series or "?", path)
                 return PaperDetail()
             return detail
 

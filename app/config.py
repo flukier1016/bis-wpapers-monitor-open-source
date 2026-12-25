@@ -129,8 +129,12 @@ RUN_ON_STARTUP = _bool("RUN_ON_STARTUP", True)
 # 两次运行互相干扰，runs 表也会出现看不懂的失败记录。
 EXTERNAL_MAILER = _bool("EXTERNAL_MAILER", False)
 # 外部代发时，控制台需要给出「去哪里发信」的入口
-GITHUB_REPO = os.getenv("GITHUB_REPO", site_defaults.GITHUB_REPO).strip("/ ")
-WORKFLOW_FILE = os.getenv("WORKFLOW_FILE", "weekly-digest.yml")
+GITHUB_REPO = _str("GITHUB_REPO", site_defaults.GITHUB_REPO).strip("/ ")
+WORKFLOW_FILE = _str("WORKFLOW_FILE", "weekly-digest.yml")
+
+# 一次检查最多用多少秒，0 表示不限。BIS 时好时坏时，逐页重试可能拖上几个小时；
+# 外部代发方只等 14 分钟，等不到就整期不发，所以那时要早点收手，没抓完的摘要下次再补
+CHECK_BUDGET_SECONDS = _int("CHECK_BUDGET_SECONDS", 600 if EXTERNAL_MAILER else 3600)
 
 # ---------------------------------------------------------------- 邮件
 SMTP_HOST = _str("SMTP_HOST", "smtp.gmail.com")

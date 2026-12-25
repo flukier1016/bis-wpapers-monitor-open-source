@@ -417,6 +417,11 @@ CATALOG: dict[str, str] = {
     "Unrecognized date on a listing card: %r": "列表卡片上的日期认不出来：%r",
     "Paper page is missing sections: %s": "论文页缺少板块：%s",
     "A BIS listing entry has no title; the page layout may have changed": "BIS 列表里有一条没有标题，页面结构可能变了",
+    "The BIS listing repeated {count} entries, so others may be missing": "BIS 列表翻页时有 {count} 条重复出现，可能漏了别的论文",
+    "The BIS listing still repeats %d entries; papers it left out will be reported once it lists them":
+        "重走之后 BIS 列表仍有 %d 条重复；被漏掉的新论文等它列出来时再报告",
+    "this check has used up its time": "这次检查的时间用完了",
+    "BIS asked for a pause of {seconds:.0f} s": "BIS 要求停 {seconds:.0f} 秒",
     "%d papers stored by an older parser are incomplete and will be fetched again":
         "%d 篇论文是旧解析器存下的、内容不全，会重新抓取",
     "%s from %s; retry %d of %d in %.0f s": "%s，地址 %s；第 %d 次重试（共 %d 次），%.0f 秒后",

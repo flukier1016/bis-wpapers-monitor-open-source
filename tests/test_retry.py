@@ -64,7 +64,18 @@ def test_retry_after_is_respected(naps) -> None:
     with session, bis.BisClient(session) as client:
         with pytest.raises(httpx.HTTPStatusError):
             client._get("https://www.bis.org/x")
-    assert len(calls) == 1 and naps == [], "要等一小时就直接放弃，也不提前重试"
+        for number in range(5):
+            client.fetch_detail(f"/publ/work{number}", f"https://www.bis.org/publications/p{number}")
+        assert "3600" in client.stopped
+    assert len(calls) == 1 and naps == [], "要等一小时就整次停手，不能换一篇接着敲门"
+
+
+def test_short_retry_after_does_not_stop_the_check(naps, monkeypatch) -> None:
+    monkeypatch.setattr(config, "FETCH_BACKOFF_SECONDS", 100)
+    session, calls = _scripted(httpx.Response(503, headers={"Retry-After": "60"}), httpx.Response(200))
+    with session, bis.BisClient(session) as client:
+        client._get("https://www.bis.org/x")
+    assert naps == [60], "单次等待不超过上限"
 
 
 def test_a_dead_site_is_not_hammered_for_every_paper(naps) -> None:
@@ -73,7 +84,7 @@ def test_a_dead_site_is_not_hammered_for_every_paper(naps) -> None:
     with session, bis.BisClient(session) as client:
         for number in range(5):
             client.fetch_detail(f"/publ/work{number}", f"https://www.bis.org/publications/p{number}")
-    assert len(calls) == 4 + 4, "第一篇试 4 次，之后每篇 1 次"
+    assert len(calls) == 4 + 4 + 3, "头两篇各试 4 次，之后每篇 1 次"
 
     session, calls = _scripted(httpx.ConnectError("down"), httpx.ConnectError("down"),
                                httpx.ConnectError("down"), httpx.ConnectError("down"),
@@ -84,6 +95,62 @@ def test_a_dead_site_is_not_hammered_for_every_paper(naps) -> None:
         client._get("https://www.bis.org/b")
         client._get("https://www.bis.org/c")
     assert len(calls) == 7, "成功一次之后恢复正常重试"
+
+
+def test_a_check_stops_when_its_time_is_used_up(naps, monkeypatch) -> None:
+    """每页都慢吞吞地重试时，一次检查会拖上几个小时，代发方早就不等了。"""
+    clock = [1000.0]
+    monkeypatch.setattr(bis.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bis.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+
+    def slow(request):
+        clock[0] += 30
+        raise httpx.ReadTimeout("slow")
+
+    session = httpx.Client(transport=httpx.MockTransport(slow))
+    with session, bis.BisClient(session, budget=100) as client:
+        with pytest.raises(httpx.TimeoutException):
+            client._get("https://www.bis.org/a")
+        assert not client.stopped, "第一个地址还在时限之内"
+        for number in range(50):
+            client.fetch_detail(f"/publ/work{number}", f"https://www.bis.org/publications/p{number}")
+        assert client.stopped
+    assert clock[0] - 1000 <= 100 + 30, "最多超出一个请求的时长"
+    with pytest.raises(bis.OutOfTime):
+        client.fetch_list()
+
+
+def test_a_repeated_card_means_the_listing_moved(naps, caplog) -> None:
+    """同一篇出现在两页时总数照样对得上，被挤掉的那篇却悄悄漏了。"""
+    first = httpx.Response(200, text=_listing(_card("3", href="/publications/c"), _card("2", href="/publications/b"), total=3, last_page=1))
+    shifted = httpx.Response(200, text=_listing(_card("2", href="/publications/b"), total=3, last_page=1))
+    right = httpx.Response(200, text=_listing(_card("1", href="/publications/a"), total=3, last_page=1))
+    session, calls = _scripted(first, shifted, first, right)
+    with session, bis.BisClient(session) as client:
+        assert [s.series for s in client.fetch_list()] == ["3", "2", "1"]
+    assert len(calls) == 4
+
+    session, calls = _scripted(first, shifted, first, shifted)
+    with session, bis.BisClient(session) as client, caplog.at_level("WARNING"):
+        assert [s.series for s in client.fetch_list()] == ["3", "2"], "重走还是这样就照用，好过整期不发"
+    assert "still repeats 1 entries" in caplog.text
+
+
+def test_a_redirect_to_an_unnumbered_page_is_not_trusted(naps) -> None:
+    """列表给的地址被跳到别处、那一页又没写刊号：不能把别的出版物的摘要记到这篇名下。"""
+    other = '<div class="text__component"><p>' + "Annual report text. " * 20 + "</p></div>"
+
+    def handler(request):
+        if request.url.path == "/publications/old-name":
+            return httpx.Response(301, headers={"Location": "/publications/annual-report"})
+        return httpx.Response(200, text=other)
+
+    session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+    with session, bis.BisClient(session) as client:
+        moved = client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/old-name")
+        direct = client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/annual-report")
+    assert not moved.has_summary
+    assert direct.has_summary, "没有跳转时，以列表卡片上的刊号为准"
 
 
 def test_listing_that_changes_midway_is_read_again(naps) -> None:

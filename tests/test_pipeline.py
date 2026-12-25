@@ -13,6 +13,8 @@ from app.bis import PaperDetail, PaperStub
 class FakeClient:
     """按预设脚本返回列表与详情，并记录被抓过哪些 path。"""
 
+    stopped = ""
+
     def __init__(self, stubs: list[PaperStub], details: dict[str, PaperDetail] | None = None):
         self.stubs = stubs
         self.details = details or {}

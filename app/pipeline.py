@@ -43,6 +43,7 @@ class IncompleteListing(RuntimeError):
 
 @dataclass
 class RunResult:
+    run_id: int = 0
     status: str = "ok"                  # ok | error | busy
     is_baseline: bool = False
     listed_count: int = 0
@@ -71,9 +72,9 @@ class RunResult:
 
 # ---------------------------------------------------------------- 详情抓取
 def fetch_and_store_detail(
-    conn: sqlite3.Connection, client: BisClient, path: str, title: str
+    conn: sqlite3.Connection, client: BisClient, path: str, title: str, *, commit: bool = True
 ) -> PaperDetail:
-    """抓一篇论文的详情、打分并落库。
+    """抓一篇论文的详情、打分并落库。commit=False 时由调用方提交或回滚。
 
     只有真正拿到摘要正文才置 detail_fetched=1。仅有作者/JEL 这类元数据是不够的
     —— 那会让一篇解析失败的论文永久退出重试队列，摘要栏从此空白。
@@ -88,7 +89,8 @@ def fetch_and_store_detail(
         return detail
     score = scoring.score_paper(title, detail)
     db.update_detail(conn, path, detail, relevance=score.total, relevance_why=score.why)
-    conn.commit()
+    if commit:
+        conn.commit()
     return detail
 
 
@@ -117,12 +119,16 @@ def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -
     """补上几期发出去时还没有的摘要。论文不会重发，只更新仪表盘和单篇归档。"""
     done = 0
     for path in db.reported_without_detail(conn, limit):
+        if client.stopped:
+            break
         try:
             title = db.get_paper(conn, path)["title"]
-            if fetch_and_store_detail(conn, client, path, title).has_summary:
+            if fetch_and_store_detail(conn, client, path, title, commit=False).has_summary:
                 exporter.write_paper(db.row_to_dict(db.get_paper(conn, path)))
                 done += 1
-        except Exception:  # 补旧论文失败不影响这次检查
+            conn.commit()
+        except Exception:  # 补旧论文失败不影响这次检查；归档没写成就整篇回滚，下次重来
+            conn.rollback()
             log.exception(_("Could not complete %s"), path)
     if done:
         log.info(_("Added abstracts to %d papers from earlier digests"), done)
@@ -135,8 +141,10 @@ def backfill_details(conn: sqlite3.Connection, limit: int) -> int:
     if not paths:
         return 0
     done = 0
-    with BisClient() as client:
+    with BisClient(budget=config.CHECK_BUDGET_SECONDS) as client:
         for path in paths:
+            if client.stopped:
+                break
             row = db.get_paper(conn, path)
             if row is None:
                 continue
@@ -168,8 +176,10 @@ def refresh_pdf_links(conn: sqlite3.Connection, limit: int) -> dict[str, int]:
     paths = db.stale_pdf_paths(conn, limit)
     refreshed = cleared = failed = 0
     if paths:
-        with BisClient() as client:
+        with BisClient(budget=config.CHECK_BUDGET_SECONDS) as client:
             for path in paths:
+                if client.stopped:
+                    break
                 row = db.get_paper(conn, path)
                 if row is None:
                     continue
@@ -243,8 +253,19 @@ def run_check(
     trigger: str = "schedule",
     send_email: bool = True,
 ) -> RunResult:
+    with BisClient(budget=config.CHECK_BUDGET_SECONDS) as client:
+        result = _check(conn, client, trigger=trigger, send_email=send_email)
+        if result.status == "ok" and not result.is_baseline:
+            # 放在简报之后：补旧论文再慢，也不能耽误这期简报
+            complete_reported(conn, client, config.RETRY_REPORTED)
+        return result
+
+
+def _check(
+    conn: sqlite3.Connection, client: BisClient, *, trigger: str, send_email: bool
+) -> RunResult:
     run_id = db.start_run(conn, trigger)
-    result = RunResult()
+    result = RunResult(run_id=run_id)
     try:
         baseline = db.is_empty(conn)
         result.is_baseline = baseline
@@ -257,43 +278,40 @@ def run_check(
                 "A new baseline will be stored, and papers published in between will not be reported."
             ))
 
-        with BisClient() as client:
-            stubs: list[PaperStub] = client.fetch_list()
-            result.listed_count = len(stubs)
-            _guard_listing(conn, len(stubs), baseline)
+        stubs: list[PaperStub] = client.fetch_list()
+        result.listed_count = len(stubs)
+        _guard_listing(conn, len(stubs), baseline)
 
-            known = db.known_paths(conn)
-            fresh = [s for s in stubs if s.path not in known]
+        known = db.known_paths(conn)
+        fresh = [s for s in stubs if s.path not in known]
 
-            for stub in stubs:
-                # 对已知论文也走一遍：顺带刷新 BIS 事后更正过的标题/作者
-                db.insert_stub(conn, stub, baseline=baseline)
-            conn.commit()
+        for stub in stubs:
+            # 对已知论文也走一遍：顺带刷新 BIS 事后更正过的标题/作者
+            db.insert_stub(conn, stub, baseline=baseline)
+        conn.commit()
 
-            if baseline:
-                log.info(_("First run: stored %d existing papers as the baseline"), len(fresh))
-                config.BASELINE_MARKER.parent.mkdir(parents=True, exist_ok=True)
-                config.BASELINE_MARKER.write_text(db.utcnow(), encoding="utf-8")
-                result.email_status = _("skipped (baseline; no email)")
-                db.finish_run(
-                    conn, run_id, status="ok", listed_count=len(stubs),
-                    new_count=0, is_baseline=True, email_status=result.email_status,
-                )
-                return result
+        if baseline:
+            log.info(_("First run: stored %d existing papers as the baseline"), len(fresh))
+            config.BASELINE_MARKER.parent.mkdir(parents=True, exist_ok=True)
+            config.BASELINE_MARKER.write_text(db.utcnow(), encoding="utf-8")
+            result.email_status = _("skipped (baseline; no email)")
+            db.finish_run(
+                conn, run_id, status="ok", listed_count=len(stubs),
+                new_count=0, is_baseline=True, email_status=result.email_status,
+            )
+            return result
 
-            # 为**所有**未报告的论文补详情，而不只是本次新插入的那批。
-            # 上周抓详情失败、或上周发信失败留下来的论文，这次必须一并补齐，
-            # 否则它们会带着空摘要被发出去。
-            pending = [r["path"] for r in db.unreported(conn)]
-            titles = {p: (db.get_paper(conn, p) or {})["title"] for p in pending}
-            for path in pending[: config.MAX_DETAIL_FETCH]:
-                if (db.get_paper(conn, path) or {})["detail_fetched"]:
-                    continue
-                try:
-                    fetch_and_store_detail(conn, client, path, titles.get(path, ""))
-                except Exception:
-                    log.exception(_("Could not fetch details: %s"), path)
-            complete_reported(conn, client, config.RETRY_REPORTED)
+        # 为**所有**未报告的论文补详情，而不只是本次新插入的那批。
+        # 上周抓详情失败、或上周发信失败留下来的论文，这次必须一并补齐，
+        # 否则它们会带着空摘要被发出去。
+        pending = [(r["path"], r["title"]) for r in db.unreported(conn) if not r["detail_fetched"]]
+        for path, title in pending[: config.MAX_DETAIL_FETCH]:
+            if client.stopped:
+                break
+            try:
+                fetch_and_store_detail(conn, client, path, title)
+            except Exception:
+                log.exception(_("Could not fetch details: %s"), path)
 
         score_provisionally(conn)
 
