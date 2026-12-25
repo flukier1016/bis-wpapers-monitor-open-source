@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from app import site_defaults
+
 
 @pytest.fixture(autouse=True)
 def restore_config():
@@ -190,7 +192,7 @@ def test_the_day_of_the_week_may_be_written_in_several_ways(monkeypatch, raw, da
     ("CRON_DAY_OF_WEEK", "someday", "mon"), ("CRON_DAY_OF_WEEK", "fri-mon", "mon"), ("CRON_HOUR", "25", 9), ("CRON_HOUR", "9am", 9),
     ("CRON_MINUTE", "60", 0), ("TIMEZONE", "Peking", "Asia/Shanghai"), ("MIN_LIST_RATIO", "90", 0.9), ("MIN_LIST_RATIO", "nan", 0.9),
     ("FETCH_DELAY_MS", "-1", 400), ("HTTP_TIMEOUT", "0", 30), ("SMTP_PORT", "ssl", 587), ("SMTP_PORT", "0", 587),
-    ("SMTP_PORT", "70000", 587),
+    ("SMTP_PORT", "70000", 587), ("USER_AGENT", "BIS监控/1.0", site_defaults.USER_AGENT), ("USER_AGENT", "a\nb", site_defaults.USER_AGENT),
 ])
 def test_a_wrong_value_is_reported_and_replaced(monkeypatch, caplog, name, raw, default) -> None:
     """以前有的让服务起不来，有的悄悄换成默认值。"""
