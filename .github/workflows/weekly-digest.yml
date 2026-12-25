@@ -1,28 +1,30 @@
-# 每周一 09:00（Asia/Shanghai）把 BIS 新论文简报发出去。
+# Sends the digest of new BIS papers once a week.
 #
-# 为什么发信这一步不在 Railway 里做：
-#   Railway 封禁了容器的全部出站 SMTP 端口（25/465/587/2525 实测全部超时，
-#   443 正常），所以服务内部永远连不上 smtp.gmail.com。GitHub Actions 不封，
-#   于是这里只当一个发信中继。
+# For hosts that block outgoing SMTP, such as Railway below its Pro plan. GitHub Actions
+# can reach a mail server, so this workflow only relays the mail. Fetching, comparing,
+# archiving and the website stay in the service, and so does the only copy of the state.
 #
-# 抓取、去重、归档、仪表盘仍然全部在 Railway 上，状态也只有那一份。
-# 正式发信分两步调用，是为了保住「发失败就不打已报告标记」这个保证：
-#   1) prepare-digest   -> 跑检查、开一条 external 投递记录、返回邮件内容
-#   2) confirm-delivery -> 确认发出后才标记为已报告
-# 中间任何一步失败，投递记录会停在 sending，Railway 启动对账时判为失败，
-# 下周自动重试，不会漏掉这批论文。
+# A digest takes two calls, so that a failed mail never marks a paper as reported:
+#   1) prepare-digest    runs a check, opens a delivery record and returns the mail
+#   2) confirm-delivery  marks the papers as reported, once the mail has been sent
+# If anything fails in between, the record stays open. The service closes it as failed at
+# its next start, and the papers are part of the next digest.
 #
 # Copies of this repository start without any configuration. Until the
 # BIS_MONITOR_URL variable and the BIS_ADMIN_TOKEN, SMTP_USER and SMTP_PASSWORD
 # secrets are set, the preflight job skips the digest instead of failing every
 # week. A partial configuration still fails and lists what is missing.
+#
+# For a mail provider other than Gmail, also set the variables SMTP_HOST and SMTP_PORT,
+# and MAIL_FROM if the user name is not an email address.
 
 name: Weekly digest
 
 on:
   schedule:
-    # GitHub 的 cron 是 UTC。周一 01:00 UTC = 周一 09:00 Asia/Shanghai
-    - cron: '0 1 * * 1'
+    # Mondays at 01:07 UTC. Not on the hour, when GitHub is busiest and may delay or drop
+    # scheduled runs. For local time, add a line such as: timezone: "Europe/Berlin"
+    - cron: '7 1 * * 1'
   workflow_dispatch:
     inputs:
       mode:
@@ -30,9 +32,9 @@ on:
         type: choice
         default: digest
         options:
-          - digest    # 正式：跑检查，有新论文才发信，发完标记为已报告
-          - preview   # 样张：用最近几篇排一封信发出来，不改动任何状态
-          - dry-run   # 演练：只跑检查看有没有新论文，不发信、不标记
+          - digest    # run a check, mail the new papers and mark them as reported
+          - preview   # mail the three newest papers as a sample; changes nothing
+          - dry-run   # run a check only: no mail, nothing marked as reported
 
 jobs:
   preflight:
@@ -89,7 +91,7 @@ jobs:
       # Only needed for .github/scripts/admin_api.sh, which explains failed admin calls
       - uses: actions/checkout@v4
 
-      - name: 样张（不改动任何状态）
+      - name: Preview (changes nothing)
         id: preview
         if: env.MODE == 'preview'
         run: |
@@ -117,7 +119,7 @@ jobs:
             exit 1
           fi
 
-      - name: 准备简报（跑检查，暂不标记为已报告）
+      - name: Prepare the digest (nothing is marked as reported yet)
         id: prepare
         if: env.MODE == 'digest'
         run: |
@@ -132,11 +134,11 @@ jobs:
           echo "count=${count}" >> "$GITHUB_OUTPUT"
 
           if [ "$count" = "0" ]; then
-            echo "### 本次检查未发现新论文" >> "$GITHUB_STEP_SUMMARY"
+            echo "### No new papers" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
-          echo "### 发现 ${count} 篇新论文" >> "$GITHUB_STEP_SUMMARY"
+          echo "### New papers: ${count}" >> "$GITHUB_STEP_SUMMARY"
           echo "delivery_id=$(jq -r '.delivery_id' response.json)" >> "$GITHUB_OUTPUT"
           while IFS= read -r address; do echo "::add-mask::$address"; done < <(jq -r '.recipients[]' response.json)
           echo "subject=$(jq -r '.subject' response.json)" >> "$GITHUB_OUTPUT"
@@ -145,26 +147,26 @@ jobs:
           jq -r '.text // .markdown // ""' response.json > digest.txt
           jq -r '.paths[]' response.json >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 发送邮件
+      - name: Send the email
         id: send
         if: >-
           env.MODE == 'preview' ||
           (env.MODE == 'digest' && steps.prepare.outputs.count != '0')
         uses: dawidd6/action-send-mail@v3
         with:
-          server_address: smtp.gmail.com
-          server_port: 587
-          secure: false
+          # TLS from the start on port 465, STARTTLS on any other port
+          server_address: ${{ vars.SMTP_HOST || 'smtp.gmail.com' }}
+          server_port: ${{ vars.SMTP_PORT || '587' }}
           username: ${{ secrets.SMTP_USER }}
           password: ${{ secrets.SMTP_PASSWORD }}
-          from: BIS Working Papers Monitor <${{ secrets.SMTP_USER }}>
+          from: BIS Working Papers Monitor <${{ vars.MAIL_FROM || secrets.SMTP_USER }}>
           to: ${{ steps.preview.outputs.recipients || steps.prepare.outputs.recipients }}
           subject: ${{ steps.preview.outputs.subject || steps.prepare.outputs.subject }}
           body: file://digest.txt
           html_body: file://digest.html
           convert_markdown: false
 
-      - name: 确认送达（此时才标记为已报告）
+      - name: Confirm delivery (this marks the papers as reported)
         if: env.MODE == 'digest' && steps.prepare.outputs.count != '0' && steps.send.conclusion == 'success'
         env:
           DELIVERY_ID: ${{ steps.prepare.outputs.delivery_id }}
@@ -173,12 +175,11 @@ jobs:
           bash .github/scripts/admin_api.sh "/admin/confirm-delivery?delivery_id=${DELIVERY_ID}" 120 confirm.json \
             '.ok == true' 'ok is true'
           jq . confirm.json
-          echo "已确认送达并标记为已报告" >> "$GITHUB_STEP_SUMMARY"
+          echo "Delivery confirmed; the papers are marked as reported." >> "$GITHUB_STEP_SUMMARY"
 
-      # 存档只是顺手留一份副本，失败不该把整个 run 标红：
-      # 邮件已经发出、投递也已确认，这时报红会让人以为发信失败。
-      # 账号的 artifact 存储配额满了就会走到这里。
-      - name: 保存邮件副本（可失败）
+      # Only a copy for convenience. The mail is out and confirmed by now, so a full
+      # artifact quota must not turn the run red, which would look like a failed mail.
+      - name: Keep a copy of the email (may fail)
         if: hashFiles('digest.html') != ''
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -189,15 +190,15 @@ jobs:
             digest.txt
           retention-days: 14
 
-      - name: 结果小结
+      - name: Summary
         if: always()
         run: |
           {
-            echo "### 本次运行"
+            echo "### This run"
             echo ""
-            echo "- 模式：\`${MODE}\`"
-            echo "- 发信：${{ steps.send.conclusion || '未执行' }}"
+            echo "- Mode: \`${MODE}\`"
+            echo "- Email: ${{ steps.send.conclusion || 'not sent' }}"
             if [ "${{ steps.send.conclusion }}" = "success" ]; then
-              echo "- 邮件已发出。简报内容在 Railway 上也有一份 Markdown 归档。"
+              echo "- The service keeps a Markdown copy of every digest in its archive."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

@@ -38,6 +38,8 @@ def run_locked(trigger: str, *, send_email: bool = True) -> pipeline.RunResult:
             # 基线播种后顺带回填最近若干篇详情，让仪表盘一上线就有内容
             if result.is_baseline and config.BACKFILL_RECENT > 0:
                 pipeline.backfill_details(conn, config.BACKFILL_RECENT)
+            # 首次启动和手动触发也要留下这一行：盯着日志的人得知道跑完了没有、结果如何
+            log.info(_("Check finished (%s): %s"), trigger, result.message)
             return result
     finally:
         _running.clear()
@@ -50,8 +52,7 @@ def is_running() -> bool:
 
 
 def _job() -> None:
-    result = run_locked("schedule")
-    log.info(_("Scheduled check finished: %s"), result.message)
+    run_locked("schedule")
 
 
 def start(on_startup: Callable[[], Any] | None = None) -> BackgroundScheduler:

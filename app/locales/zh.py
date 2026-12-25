@@ -451,7 +451,7 @@ CATALOG: dict[str, str] = {
     # ---------------------------------------------------------------- log messages
     "Archived %d papers in %s": "已写入归档：%d 篇，%s",
     "A check is already running; skipped the %s trigger": "已有检查在运行，跳过本次 %s 触发",
-    "Scheduled check finished: %s": "定时检查结束：%s",
+    "Check finished (%s): %s": "检查结束（%s）：%s",
     "EXTERNAL_MAILER=true: the built-in weekly timer is off; the external mailer starts the checks": "EXTERNAL_MAILER=true：进程内每周定时器已停用，改由外部代发驱动",
     "Scheduler started: %s %02d:%02d (%s)": "调度已启动：%s %02d:%02d (%s)",
     "Waiting up to %.0f s for the running check to finish": "等待在途的检查完成（最多 %.0f 秒）…",

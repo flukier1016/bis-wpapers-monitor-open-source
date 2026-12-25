@@ -847,7 +847,7 @@ def admin_refresh_pdf_links(
     limit: int = Query(100, ge=1, le=500),
     admin: None = Depends(require_admin),
 ) -> dict[str, Any]:
-    """把旧站 PDF 地址换成新站论文页上的链接，有中文总结的优先。分批调用到 remaining 为 0。
+    """把旧站 PDF 地址换成新站论文页上的链接，有中文总结的优先。分批调用到 refreshed 为 0。
 
     每篇要抓一次论文页（约 1 秒），500 篇以内一批，留在 Railway 单个请求 15 分钟的上限内。
     """

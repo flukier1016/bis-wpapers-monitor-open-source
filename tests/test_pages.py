@@ -224,7 +224,7 @@ def test_search_covers_chinese_summaries(client) -> None:
     """搜中文词必须能命中中文总结。
 
     修复前：/?q=拨备 返回 0 条，而 No 1366 整篇都在讲拨备——搜索只覆盖
-    英文抓取字段，站点最贵的 13 篇内容反而搜不到。她脑子里的词是中文。
+    英文抓取字段，站点最贵的 13 篇内容反而搜不到。读者脑子里的词是中文。
     """
     body = client.get("/", params={"q": "期限差异化拨备"}).text
     assert "work1366" in body or "1366" in body
@@ -467,7 +467,7 @@ def test_page_range_is_linked_whole(client) -> None:
 def test_review_note_is_visible_not_only_tooltip(client, lang) -> None:
     """质检状态说明不能只放在 title 属性里——手机上没有 hover。
 
-    这条决定她敢不敢引用一篇总结，藏在 tooltip 里等于没有。
+    这条决定读者敢不敢引用一篇总结，藏在 tooltip 里等于没有。
     """
     import json
 
