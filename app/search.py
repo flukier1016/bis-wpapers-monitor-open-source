@@ -21,7 +21,7 @@ from . import ranking
 _FIELDS = ("title", "authors", "focus", "contribution", "findings", "abstract", "teaser", "keywords", "topics", "jel_codes")
 _NOTE_FIELDS = (
     "title_zh", "research_question", "core_findings", "method_and_data", "key_evidence", "contribution",
-    "limitations", "implications", "key_takeaway", "thesis",
+    "limitations", "implications", "key_takeaway", "thesis", "review",
 )
 
 _INVISIBLE = re.compile(r"[\u00ad\u200b-\u200f\u2060\ufeff]")      # soft hyphens and blanks without a width
@@ -66,7 +66,7 @@ def fold(text: str) -> str:
 # ---------------------------------------------------------------- what a paper offers
 # Parts of a note that its page does not show as text. With the numbers of related papers,
 # a search for a number would also find every paper that mentions it.
-_HIDDEN = {"related_series", "table", "column", "se", "sig", "unit"}
+_HIDDEN = {"related_series", "table", "column", "se", "sig", "unit", "status", "rounds", "checked_at"}
 
 
 def _values(node: Any) -> Iterator[str]:

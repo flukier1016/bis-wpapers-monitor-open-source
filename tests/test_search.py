@@ -131,10 +131,11 @@ def test_all_that_the_notes_show_can_be_found_but_not_the_names_of_their_fields(
         "series": "1404", "title_zh": "美元融资的期限结构", "method_and_data": "用 Bloomberg 数据做双重差分", "contribution": "首次分解期限溢价",
         "core_findings": ["溢价随波动上升"], "key_evidence": [{"anchor": "表 3", "number": "0.35", "detail": "系数显著", "coef": 0.35, "column": "第 4 列"}],
         "thesis": {"theme": "融资", "data_sources": "国泰安", "related_series": ["1403"], "research_gaps": ["回购市场"]},
+        "review": {"status": "passed", "rounds": 3, "checked_at": "2026-07-19", "caveats": ["样本止于 2019 年"]},
     })
-    for query in ("bloomberg", "双重差分", "分解期限溢价", "溢价随波动", "表 3", "系数显著", "国泰安", "回购市场"):
+    for query in ("bloomberg", "双重差分", "分解期限溢价", "溢价随波动", "表 3", "系数显著", "国泰安", "回购市场", "样本止于"):
         assert _found(conn, q=query) == ["1404"], query
-    for query in ("anchor", "coef", "related_series", "theme", '["', "detail", "第 4 列"):
+    for query in ("anchor", "coef", "related_series", "theme", '["', "detail", "第 4 列", "passed", "2026-07-19", "caveats"):
         assert _found(conn, q=query) == [], query
     assert _found(conn, q="1403") == ["1403"], "相关论文的刊号不算"
 
