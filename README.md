@@ -30,20 +30,26 @@ The app needs a place that is always on and keeps its files, because the databas
 
 The app runs its own weekly timer and sends the mail itself. If a check or a mail fails, it tries again after 1, 3 and 8 hours. Some hosting companies block outgoing SMTP; step 5 tells you whether yours does.
 
-1. Install it under a user of its own. `python3 --version` must say 3.11 or later.
+1. Give the app a user of its own, and open a shell as that user. `python3 --version` must say 3.11 or later. On Debian and Ubuntu:
 
    ```sh
    sudo apt install git python3-venv sqlite3
    sudo useradd --system --create-home --home-dir /opt/bis-monitor bis
-   cd /opt/bis-monitor
-   sudo -u bis git clone https://github.com/flukier1016/bis-wpapers-monitor-open-source.git app
-   sudo -u bis python3 -m venv app/.venv
-   sudo -u bis app/.venv/bin/pip install -r app/requirements.txt
-   sudo -u bis mkdir data
-   sudo -u bis install -m 600 app/.env.example app/.env
+   sudo -Hu bis bash
    ```
 
-2. Fill in `/opt/bis-monitor/app/.env`:
+   In the new shell, install the app:
+
+   ```sh
+   cd /opt/bis-monitor
+   git clone https://github.com/flukier1016/bis-wpapers-monitor-open-source.git app
+   python3 -m venv app/.venv
+   app/.venv/bin/pip install -r app/requirements.txt
+   mkdir data
+   install -m 600 app/.env.example app/.env
+   ```
+
+2. In the same shell, fill in the settings with `nano app/.env`, then leave the shell with `exit`:
 
    | Variable | Value |
    |---|---|
@@ -76,7 +82,7 @@ The app runs its own weekly timer and sends the mail itself. If a check or a mai
 
    ```sh
    sudo systemctl enable --now bis-monitor
-   journalctl -u bis-monitor -f
+   sudo journalctl -u bis-monitor -f
    ```
 
 5. Test the mail login, with the token from `.env`. This sends nothing; `/admin/test-email` sends a test message to everyone in `MAIL_TO`.
@@ -85,13 +91,15 @@ The app runs its own weekly timer and sends the mail itself. If a check or a mai
    curl -X POST -H "X-Admin-Token: YOUR_TOKEN" http://127.0.0.1:8099/admin/check-smtp
    ```
 
-6. To open the site to others, put a web server with HTTPS in front of it. With [Caddy](https://caddyserver.com/), this is the whole configuration:
+6. To open the site to others, put a web server with HTTPS in front of it. With [Caddy](https://caddyserver.com/), this is the whole configuration. It gets the certificate by itself, once the domain points to your server and ports 80 and 443 are open:
 
    ```
    papers.example.com {
        reverse_proxy 127.0.0.1:8099
    }
    ```
+
+The other commands on this page start in the folder of the app. To get there later, enter `sudo -Hu bis bash` and `cd /opt/bis-monitor/app`. The data directory is `../data`.
 
 ### B. On Railway, with GitHub Actions sending the mail
 
@@ -138,8 +146,26 @@ The digest is planned for Mondays at 01:07 UTC. To change that, edit `cron` in [
 ### Keep it running
 
 - **Monitoring.** Point an uptime monitor at `/healthz?strict=1`. It answers 503 when no check has succeeded for `STALE_AFTER_DAYS` days or when the latest digest was not delivered. Plain `/healthz` only tells whether the process is running.
-- **Backups.** The database is the only record of what was already sent. If it is lost, the next start stores a new baseline, and papers that came out in between are never mailed. On your own server: `sqlite3 data/bis.db ".backup bis-backup.db"`.
-- **Updates.** Pull the new version, install the requirements again and restart. The database is upgraded at startup. Papers that an earlier version stored less completely are read again over the next checks, `RETRY_REPORTED` of them each time.
+- **Backups.** The database is the only record of what was already sent. If it is lost, the next start stores a new baseline, and papers that came out in between are never mailed. On your own server, this writes a copy that you can store elsewhere:
+
+  ```sh
+  sudo -u bis sqlite3 /opt/bis-monitor/data/bis.db ".backup /opt/bis-monitor/bis-backup.db"
+  ```
+
+- **Updates.** The database is upgraded at the next start. Papers that an earlier version stored less completely are read again over the next checks, `RETRY_REPORTED` of them each time. On your own server:
+
+  ```sh
+  sudo -Hu bis bash -c 'cd /opt/bis-monitor/app && git pull && .venv/bin/pip install -r requirements.txt'
+  sudo systemctl restart bis-monitor
+  ```
+
+  For way B, run this in a clone of your copy. Railway then deploys the new version by itself:
+
+  ```sh
+  git pull --no-rebase https://github.com/flukier1016/bis-wpapers-monitor-open-source.git main
+  git push
+  ```
+
 - **One process.** Run the app once per database, without `--workers`. Two copies would check at the same time and send the digest twice.
 - **PDF links of an old database.** BIS moved its files in August 2026. If you ran the monitor before that, repeat `curl -X POST -H "X-Admin-Token: YOUR_TOKEN" YOUR_SITE/admin/refresh-pdf-links` until it answers `"refreshed": 0`.
 - **Secrets.** Use HTTPS for remote access, and send the admin token as a header, never in an address, because addresses end up in logs. Do not commit `.env`, the database or recipient lists.
@@ -219,6 +245,7 @@ To see a digest without sending anything:
 
 ```sh
 .venv/bin/python tools/digest.py                             # the latest digest as plain text
+.venv/bin/python tools/digest.py --papers 1404 1403          # these papers; useful before the first digest
 .venv/bin/python tools/digest.py --format eml > digest.eml   # the complete email, for a mail client
 ```
 
