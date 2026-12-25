@@ -5,7 +5,7 @@ import json
 import re
 import sqlite3
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -271,6 +271,33 @@ def test_a_week_without_papers(conn, monkeypatch, wanted, sends, answer, status)
     assert db.recent_runs(conn, 1)[0]["email_status"] == status
 
 
+@pytest.mark.parametrize("state, hours, noticed", [("sent", 1, False), ("partly_sent", 1, False), ("assumed_sent", 1, False),
+                                                   ("failed", 1, True), ("sent", 13, True)])
+def test_no_empty_notice_right_after_a_digest(conn, monkeypatch, state, hours, noticed) -> None:
+    """定时检查那会儿正好在手动查，或者简报刚寄出就被重启：一小时后的重试不能再来一封「没有新论文」。"""
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn)
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(config, "MAIL_ON_EMPTY", True)
+    calls: list[int] = []
+    monkeypatch.setattr(pipeline.mailer, "send_empty_notice", lambda: calls.append(1) or (True, "sent"))
+    at = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "utcnow", lambda: at)
+        db.settle_delivery(conn, db.open_delivery(conn, 1, ["/publ/work1369"]), state)
+    assert pipeline.run_check(conn).email_status == ("sent" if noticed else "skipped (no new papers)")
+    assert len(calls) == noticed
+
+
+def test_the_state_of_a_delivery_is_kept(conn, monkeypatch) -> None:
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    outcome = pipeline.mailer.Outcome(True, "sent to 1 recipient (1 refused)", ("bob@example.org",))
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers, register: outcome)
+    result = _seed_then_new(conn, monkeypatch)
+    assert result.delivered and db.unreported(conn) == [], "其他人收到了，不能为他一个整封重发"
+    assert db.last_delivery(conn)["status"] == "partly_sent" and "bob" not in db.last_delivery(conn)["detail"]
+
+
 def test_network_error_marks_run_failed(conn, monkeypatch) -> None:
     class Boom(FakeClient):
         def fetch_list(self):
@@ -368,7 +395,7 @@ def test_successful_send_marks_reported(conn, monkeypatch) -> None:
     assert [r["status"] for r in rows] == ["sent"]
 
 
-def test_crash_in_send_window_is_reconciled_not_resent(conn, monkeypatch) -> None:
+def test_crash_in_send_window_is_reconciled_not_resent(conn, monkeypatch, caplog) -> None:
     """进程在"已发信、未打戳"的窗口里被杀：重启对账应按已送达处理，不重复发送。"""
     monkeypatch.setattr(config, "EMAIL_ENABLED", True)
 
@@ -387,10 +414,17 @@ def test_crash_in_send_window_is_reconciled_not_resent(conn, monkeypatch) -> Non
     assert [r["status"] for r in conn.execute("SELECT status FROM deliveries")] == ["sending"]
     assert db.get_paper(conn, "/publ/work1370")["reported_at"] is None
 
+    assert db.latest_digest(conn)[0] == []
     fixed = db.reconcile_interrupted(conn)
     assert fixed["papers"] == 1
     assert db.get_paper(conn, "/publ/work1370")["reported_at"] is not None
     assert [r["status"] for r in conn.execute("SELECT status FROM deliveries")] == ["assumed_sent"]
+    # 信不一定到了：日志点名是哪几篇，「最近一期」和运行记录也看得到，好让人自己转发
+    assert "may not have arrived: No 1370" in caplog.text
+    assert [paper["series"] for paper in db.latest_digest(conn)[0]] == ["1370"]
+    run = db.recent_runs(conn, 1)[0]
+    assert (run["status"], run["listed_count"], run["new_count"], run["email_status"]) == (
+        "interrupted", 2, 1, "probably sent (the process was stopped while sending)")
 
     # 对账之后再跑一次，不能再发同一篇
     sent: list[list[str]] = []

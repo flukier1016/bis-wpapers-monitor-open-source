@@ -23,14 +23,14 @@ def test_send_status_never_contains_addresses(monkeypatch, caplog) -> None:
     monkeypatch.setattr(config, "MAIL_TO", ["alice@example.org", "bob@example.org"])
     monkeypatch.setattr(mailer, "_connect_with_fallback", lambda: (Server(), False))
     with caplog.at_level("INFO"):
-        assert mailer._send(mailer._build("s", "t", "<p>t</p>")) == (True, "sent to 2 recipients")
+        assert mailer._send(mailer._build("s", "t", "<p>t</p>")) == mailer.Outcome(True, "sent to 2 recipients")
 
         def refuse():
             raise mailer.smtplib.SMTPRecipientsRefused({"alice@example.org": (550, b"No such user")})
 
         monkeypatch.setattr(mailer, "_connect_with_fallback", refuse)
-        ok, status = mailer._send(mailer._build("s", "t", "<p>t</p>"))
-    assert (ok, status) == (False, "failed: SMTPRecipientsRefused"), "公开页面只写错误类别"
+        outcome = mailer._send(mailer._build("s", "t", "<p>t</p>"))
+    assert outcome == mailer.Outcome(False, "failed: SMTPRecipientsRefused"), "公开页面只写错误类别"
     assert "a***e@example.org" in caplog.text, "完整的回应留在日志里，地址打码"
     assert "alice@" not in caplog.text and "bob@" not in caplog.text
 
@@ -48,9 +48,9 @@ def test_a_refused_recipient_is_not_counted_as_reached(monkeypatch, caplog) -> N
 
     monkeypatch.setattr(config, "MAIL_TO", ["alice@example.org", "bob@example.org"])
     monkeypatch.setattr(mailer, "_connect_with_fallback", lambda: (Server(), False))
-    ok, status = mailer._send(mailer._build("s", "t", "<p>t</p>"))
-    assert (ok, status) == (True, "sent to 1 recipient (1 refused)"), "别人已经收到了，不能整封重发"
-    assert mailer.public_status(status) == status
+    outcome = mailer._send(mailer._build("s", "t", "<p>t</p>"))
+    assert outcome == mailer.Outcome(True, "sent to 1 recipient (1 refused)", ("bob@example.org",)), "别人已经收到了，不能整封重发"
+    assert mailer.public_status(outcome.status) == outcome.status
     assert "b***b@example.org" in caplog.text and "550" in caplog.text and "bob@" not in caplog.text
 
 
@@ -140,7 +140,7 @@ def test_checking_the_login_explains_what_is_wrong(client, monkeypatch, error, s
 def test_a_mail_that_was_not_sent_is_never_reported_as_sent(monkeypatch) -> None:
     monkeypatch.setattr(config, "EMAIL_ENABLED", False)
     for send in (mailer.send_empty_notice, lambda: mailer.send_digest([])):
-        assert send() == (False, "skipped (SMTP not configured)")
+        assert send() == mailer.Outcome(False, "skipped (SMTP not configured)")
     monkeypatch.setattr(mailer, "_ipv4_for", lambda host: None)
     with pytest.raises(OSError, match="has no A record"):       # 不拦下来，smtplib 会去连本机
         mailer._connect(force_ipv4=True)
@@ -223,22 +223,63 @@ def test_health_accepts_times_written_without_a_zone(client) -> None:  # noqa: F
     assert (health.status_code, health.json()["days_since_success"]) == (200, 1)
 
 
-@pytest.mark.parametrize("status, channel, hours, bad", [
-    ("failed", "smtp", 0, True), ("sent", "smtp", 0, False), ("assumed_sent", "smtp", 0, False),
-    ("sending", "external", 0, False), ("sending", "external", 2, True),
+@pytest.mark.parametrize("status, channel, hours, problem", [
+    ("failed", "smtp", 0, "undelivered"), ("sent", "smtp", 0, ""), ("assumed_sent", "smtp", 0, "unconfirmed"),
+    ("partly_sent", "smtp", 0, "refused"), ("sending", "external", 0, ""), ("sending", "external", 2, "undelivered"),
 ])
-def test_undelivered_digest_is_visible(client, status, channel, hours, bad) -> None:  # noqa: F811
-    """发信连续失败时检查本身是成功的，论文只是一周一周地留着没发。"""
+def test_undelivered_digest_is_visible(client, monkeypatch, status, channel, hours, problem) -> None:  # noqa: F811
+    """发信连续失败时检查本身是成功的，论文只是一周一周地留着没发。有人被拒收、没等到确认，也要说出来。"""
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
     _run_finished(0)
     created = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
     with db.session() as store:
         db.settle_delivery(store, db.open_delivery(store, 1, []), "failed")       # 更早的一次，不算数
         delivery = db.open_delivery(store, 1, ["/publ/work1366"], channel=channel)
-        store.execute("UPDATE deliveries SET status = ?, created_at = ? WHERE id = ?", (status, created, delivery))
+        db.settle_delivery(store, delivery, status)
+        store.execute("UPDATE deliveries SET created_at = ? WHERE id = ?", (created, delivery))
     strict = client.get("/healthz?strict=1")
-    assert (strict.status_code, strict.json()["status"]) == ((503, "undelivered") if bad else (200, "ok"))
+    assert (strict.status_code, strict.json()["status"]) == ((503, problem) if problem else (200, "ok"))
     assert client.get("/healthz").status_code == 200
-    assert ("latest digest was not delivered" in client.get("/").text) is bad
+    says = {"undelivered": "The latest digest was not delivered.", "refused": "The mail server refused a recipient",
+            "unconfirmed": "The latest digest may not have arrived"}
+    home = client.get("/").text
+    assert [name for name, text in says.items() if text in home] == ([problem] if problem else [])
+
+
+@pytest.mark.parametrize("doubt", ["partly_sent", "assumed_sent"])
+def test_a_doubt_ends_with_the_next_mail_that_reaches_everybody(client, monkeypatch, doubt) -> None:  # noqa: F811
+    """地址改好之后发一封测试邮件，人人都收得到，就不用让监控一直红到下周。"""
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(config, "MAIL_TO", ["Ann <ann@example.org>", "bob@example.org"])
+    _run_finished(0)
+
+    def strict() -> str:
+        return client.get("/healthz?strict=1").json()["status"]
+
+    def digest(state: str, at: str) -> None:
+        with monkeypatch.context() as patch, db.session() as store:
+            patch.setattr(db, "utcnow", lambda: at)
+            db.settle_delivery(store, db.open_delivery(store, 1, ["/publ/work1366"]), state)
+
+    def test_mail(outcome: mailer.Outcome) -> dict:
+        monkeypatch.setattr(mailer, "send_test", lambda: outcome)
+        return client.post("/admin/test-email", headers=ADMIN).json()
+
+    digest(doubt, "2026-12-21T01:00:00+00:00")
+    assert strict() == {"partly_sent": "refused", "assumed_sent": "unconfirmed"}[doubt]
+    answer = test_mail(mailer.Outcome(True, "sent to 1 recipient (1 refused)", ("ann@example.org",)))
+    assert (answer["sent_to"], answer["refused"]) == (["bob@example.org"], ["Ann <ann@example.org>"]) and strict() != "ok"
+    answer = test_mail(mailer.Outcome(False, "failed: X"))
+    assert (answer["ok"], answer["sent_to"]) == (False, []) and strict() != "ok"
+    answer = test_mail(mailer.Outcome(True, "sent to 2 recipients"))
+    assert answer["sent_to"] == config.MAIL_TO and strict() == "ok"
+    digest(doubt, "2099-01-01T01:00:00+00:00")
+    assert strict() != "ok", "测试邮件只管它之前的那一期"
+    digest("sent", "2099-01-08T01:00:00+00:00")
+    assert strict() == "ok"
+    digest(doubt, "2099-01-15T01:00:00+00:00")
+    monkeypatch.setattr(config, "EMAIL_ENABLED", False)
+    assert strict() == "ok", "不再发信了，就不必再提"
 
 
 def test_the_warning_ends_when_nothing_waits_any_more(client) -> None:  # noqa: F811

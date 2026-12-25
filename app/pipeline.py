@@ -29,7 +29,7 @@ import logging
 import sqlite3
 import traceback
 from dataclasses import dataclass, field, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
@@ -424,7 +424,7 @@ def _check(
         stubs: list[PaperStub] = client.fetch_list()
         result.listed_count = len(stubs)
         result.left_out = client.unreadable
-        db.set_left_out(conn, run_id, result.left_out)
+        db.set_listing(conn, run_id, result.listed_count, result.left_out)
         conn.commit()
         _guard_listing(conn, len(stubs), baseline)
 
@@ -433,7 +433,7 @@ def _check(
                 db.insert_stub(conn, stub, baseline=True)
         else:
             _take_listing(conn, stubs, result.left_out)
-            db.set_left_out(conn, run_id, result.left_out)
+            db.set_listing(conn, run_id, result.listed_count, result.left_out)
         conn.commit()
 
         if baseline:
@@ -467,9 +467,11 @@ def _check(
         result.new_paths = [r["path"] for r in rows]
 
         if not rows:
-            if send_email and config.EMAIL_ENABLED and config.MAIL_ON_EMPTY:
-                sent, result.email_status = mailer.send_empty_notice()
-                result.notice_failed = not sent
+            # 简报刚寄出去就再来一封「没有新论文」，读的人只会糊涂：手动查过一次，或者寄完就被重启，都会这样
+            just_mailed = db.mailed_since(conn, datetime.now(timezone.utc) - timedelta(hours=12))
+            if send_email and config.EMAIL_ENABLED and config.MAIL_ON_EMPTY and not just_mailed:
+                outcome = mailer.Outcome(*mailer.send_empty_notice())
+                result.email_status, result.notice_failed = outcome.status, not outcome.ok
             else:
                 result.email_status = _("skipped (no new papers)")
             db.finish_run(
@@ -521,15 +523,15 @@ def _check(
             def register() -> None:
                 opened.append(db.open_delivery(conn, run_id, result.new_paths))
 
-            ok, status = mailer.send_digest(papers, register)
+            outcome = mailer.Outcome(*mailer.send_digest(papers, register))
             if not opened:                      # 没走到交信那一步，也留一条失败的记录
                 register()
-            if ok:
+            if outcome.ok:
                 # 和下面的结算同一个事务：分两次提交的话，进程恰好死在中间就会重发一遍
                 db.mark_reported(conn, result.new_paths)
-            db.settle_delivery(conn, opened[0], "sent" if ok else "failed", status)
-            result.delivered = ok
-            result.email_status = status
+            db.settle_delivery(conn, opened[0], outcome.state, outcome.status)
+            result.delivered = outcome.ok
+            result.email_status = outcome.status
 
         # 3) 只有确认送达才打戳
         if result.delivered:

@@ -77,6 +77,11 @@ CATALOG: dict[str, str] = {
     "No check has succeeded yet.": "还没有一次成功的检查。",
     "The latest digest was not delivered. Its papers will be sent again after the next check.":
         "最近一期简报没有送到，里面的论文会在下次检查后重发。",
+    "The mail server refused a recipient, so the latest digest did not reach everybody.":
+        "邮件服务器拒收了其中一位收件人，最近一期简报没有送到每个人手里。",
+    "The latest digest may not have arrived, because its delivery was not confirmed.":
+        "最近一期简报不一定送到了：寄出之后没有得到确认。",
+    "Read it here": "在这里看",
     "New papers have not been sent, because {names} is not set. They wait until it is.": "没有设置 {names}，新论文还没有寄出，等设置好再发。",
     "See the run history": "看运行记录",
     "Last check {time} ({zone})": "上次检查 {time}（{zone}）",
@@ -426,6 +431,9 @@ CATALOG: dict[str, str] = {
     "MAIL_TO takes one address after another, separated by commas. This is not one address: {entry}": "MAIL_TO 里的地址要用逗号隔开，这一段不是一个地址：{entry}",
     "The mail server took the email but did not confirm it: %s": "邮件服务器收下了整封信，但没有确认：%s",
     "probably sent (the mail server did not confirm it)": "大概率已送达（邮件服务器收下了，但没有确认）",
+    "probably sent (the process was stopped while sending)": "大概率已送达（发信途中进程被停掉）",
+    "The process was stopped while sending these papers; they count as delivered, but may not have arrived: %s":
+        "发信途中进程被停掉，这几篇按已送达处理，但不一定送到了：%s",
     "The email cannot be put together, check MAIL_FROM and MAIL_TO: {error}": "邮件生成不了，检查一下 MAIL_FROM 和 MAIL_TO：{error}",
     "The baseline listing has only {count} papers (minimum {minimum}). BIS probably returned a partial listing, so nothing was stored.":
         "基线播种时列表只有 {count} 篇（阈值 {minimum}），判定为 BIS 返回残缺响应，已中止以免播种出错误的基线",
@@ -471,7 +479,7 @@ CATALOG: dict[str, str] = {
     "EXTERNAL_MAILER=true: the built-in weekly timer is off; the external mailer starts the checks": "EXTERNAL_MAILER=true：进程内每周定时器已停用，改由外部代发驱动",
     "Scheduler started: %s %02d:%02d (%s)": "调度已启动：%s %02d:%02d (%s)",
     "Waiting up to %.0f s for the running check to finish": "等待在途的检查完成（最多 %.0f 秒）…",
-    "The running check did not finish in time; the next start will reconcile it": "在途检查未能在超时内结束，启动时将由对账逻辑处理",
+    "The check is still running; if it is cut off, the next start will reconcile it": "检查还没做完；如果被中途结束，下次启动时会对账",
     "%s=%s is not a valid value; using %s": "%s=%s 不是有效的取值，改用 %s",
     "no address": "空的网址",
     "Added columns to table %s: %s": "为表 %s 补充字段：%s",

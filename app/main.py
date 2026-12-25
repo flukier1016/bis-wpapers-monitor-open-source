@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from html import escape as html_escape, unescape as html_unescape
 from datetime import datetime, timedelta, timezone
+from email.utils import parseaddr
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -711,11 +712,16 @@ def _freshness(conn: Any) -> dict[str, Any]:
     ) and db.has_unreported(conn, delivery)
     if config.MAIL_MISSING and not scheduler.is_running():
         undelivered = bool(db.unreported(conn))         # 漏填了变量，根本没有去发
+    # 寄出去了，但有人没收到，或者没等到确认。下一期完整送达、或者测试邮件人人都收得到，就算过去了
+    settled = delivery["settled_at"] or "" if delivery and config.EMAIL_ENABLED else ""
+    doubt = delivery["status"] if settled > db.get_meta(conn, "test_mail_at") else ""
     return {
         "last_success": last or None,
         "days_since_success": age.days if age else None,
         "stale": age is None or age > timedelta(days=config.STALE_AFTER_DAYS),
         "undelivered": undelivered,
+        "refused": doubt == "partly_sent",
+        "unconfirmed": doubt == "assumed_sent",
     }
 
 
@@ -723,10 +729,10 @@ def _freshness(conn: Any) -> dict[str, Any]:
 def healthz(strict: bool = Query(False), conn=Depends(get_conn)) -> Response:
     """默认只看进程是否活着（部署平台用）。
 
-    ?strict=1 给外部监控用：太久没有成功的检查，或者最近一期简报没送到，就返回 503。
+    ?strict=1 给外部监控用：太久没有成功的检查，或者最近一期简报没送到、没送全、没得到确认，就返回 503。
     """
     fresh = _freshness(conn)
-    problem = "stale" if fresh["stale"] else "undelivered" if fresh["undelivered"] else ""
+    problem = next((name for name in ("stale", "undelivered", "refused", "unconfirmed") if fresh[name]), "")
     failing = strict and bool(problem)
     return JSONResponse(
         {
@@ -1004,8 +1010,15 @@ def admin_check_smtp(admin: None = Depends(require_admin)) -> dict[str, Any]:
 @app.post("/admin/test-email", response_class=JSONResponse)
 def admin_test_email(admin: None = Depends(require_admin)) -> dict[str, Any]:
     """真的发一封测试邮件给 MAIL_TO 里的所有人。想先确认凭据用 /admin/check-smtp。"""
-    ok, detail = mailer.send_test()
-    return {"ok": ok, "result": detail, "sent_to": config.MAIL_TO if ok else []}
+    outcome = mailer.send_test()
+    if outcome.state == "sent":
+        with db.session() as conn:
+            db.set_meta(conn, "test_mail_at", db.utcnow())
+    refused = [to for to in config.MAIL_TO if parseaddr(to)[1] in outcome.refused]
+    return {
+        "ok": outcome.ok, "result": outcome.status,
+        "sent_to": [to for to in config.MAIL_TO if to not in refused] if outcome.ok else [], "refused": refused,
+    }
 
 
 @app.get("/admin/export.zip")

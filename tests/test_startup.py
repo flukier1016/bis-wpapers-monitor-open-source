@@ -95,6 +95,18 @@ def test_a_weekly_check_that_did_not_succeed_is_made_up_for(calls, monkeypatch, 
         scheduler.shutdown()
 
 
+@pytest.mark.parametrize("wanted, status, tried", [(True, "failed: X", True), (True, "sent to 1 recipient", False), (False, "failed: X", False)])
+def test_a_notice_that_was_not_sent_is_tried_after_a_restart(calls, monkeypatch, wanted, status, tried) -> None:
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", False)
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(config, "MAIL_ON_EMPTY", wanted)
+    with db.session() as conn:
+        db.insert_stub(conn, PaperStub("/publ/work1369", "1369", "Paper"), baseline=True)
+        db.finish_run(conn, db.start_run(conn, "schedule"), status="ok", email_status=status)
+    main._startup_check()
+    assert calls == ["startup-catchup"] * tried
+
+
 @pytest.mark.parametrize("external", [False, True])
 def test_a_failed_first_check_is_tried_again(calls, monkeypatch, external) -> None:
     """第一次部署时 BIS 正好打不开：基线拖到下周一才建，这中间发布的论文就都算旧的，再也不会报告。"""
@@ -230,7 +242,7 @@ def test_the_next_check_in_words(monkeypatch, lang) -> None:
 
 def test_stopping_waits_for_a_running_check_but_not_forever(caplog) -> None:
     """不等的话，信发出去了、库里还没记上就被停掉。"""
-    late = "did not finish in time"
+    late = "still running"
     try:
         for check_takes, timeout, given_up in ((0.5, 20, False), (10, 0.3, True)):
             scheduler._running.set()

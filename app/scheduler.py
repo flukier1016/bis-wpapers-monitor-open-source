@@ -147,7 +147,9 @@ def catch_up() -> None:
         empty = db.is_empty(conn)
         last = db.last_run(conn)
         success = db.last_success(conn)
-        waiting = config.EMAIL_ENABLED and bool(db.unreported(conn))
+        # 没寄出去的简报，或者「没有新论文」的通知
+        waiting = config.EMAIL_ENABLED and (bool(db.unreported(conn)) or bool(
+            config.MAIL_ON_EMPTY and last and last["status"] == "ok" and last["email_status"].startswith("failed")))
     if empty:
         log.info(_("The database is empty; storing the baseline"))
         _job(trigger="startup-baseline")
@@ -234,7 +236,8 @@ def shutdown(timeout: float = 25.0) -> None:
         while _running.is_set() and time.monotonic() < deadline:
             time.sleep(0.2)
         if _running.is_set():
-            log.warning(_("The running check did not finish in time; the next start will reconcile it"))
+            # 定时触发的检查会做完才退出；启动时补做的随进程一起结束
+            log.warning(_("The check is still running; if it is cut off, the next start will reconcile it"))
 
 
 def next_run_time() -> str:

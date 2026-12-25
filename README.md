@@ -145,7 +145,7 @@ The digest is planned for Mondays at 01:07 UTC. To change that, edit `cron` in [
 
 ### Keep it running
 
-- **Monitoring.** Point an uptime monitor at `/healthz?strict=1`. It answers 503 when no check has succeeded for `STALE_AFTER_DAYS` days or when the latest digest was not delivered. Plain `/healthz` only tells whether the process is running.
+- **Monitoring.** Point an uptime monitor at `/healthz?strict=1`. It answers 503 when no check has succeeded for `STALE_AFTER_DAYS` days, when the latest digest was not delivered, or when it may not have reached everybody because the mail server refused a recipient or did not confirm. The last two end with the next digest that reaches everybody, or with a test mail from `/admin` that does. Plain `/healthz` only tells whether the process is running.
 - **Backups.** The database is the only record of what was already sent. If it is lost, the next start stores a new baseline, and papers that came out in between are never mailed. On your own server, this writes a copy that you can store elsewhere:
 
   ```sh

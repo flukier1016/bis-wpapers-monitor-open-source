@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
     run_id      INTEGER,
     created_at  TEXT NOT NULL,
     settled_at  TEXT,
-    status      TEXT NOT NULL,      -- sending | sent | failed | skipped | assumed_sent
+    status      TEXT NOT NULL,      -- sending | sent | partly_sent（有人被拒收）| assumed_sent（没等到确认）| failed
     detail      TEXT NOT NULL DEFAULT '',
     paths       TEXT NOT NULL DEFAULT '[]',
     channel     TEXT NOT NULL DEFAULT 'smtp'   -- smtp（进程内发） | external（外部代发）
@@ -688,8 +688,9 @@ def finish_run(
     conn.commit()
 
 
-def set_left_out(conn: sqlite3.Connection, run_id: int, problems: Sequence[str]) -> None:
-    conn.execute("UPDATE runs SET left_out = ? WHERE id = ?", ("; ".join(problems), run_id))
+def set_listing(conn: sqlite3.Connection, run_id: int, listed_count: int, left_out: Sequence[str]) -> None:
+    """列表一读完就记下：检查到一半被停掉的话，运行记录里也看得出读到了哪一步。"""
+    conn.execute("UPDATE runs SET listed_count = ?, left_out = ? WHERE id = ?", (listed_count, "; ".join(left_out), run_id))
 
 
 def recent_runs(conn: sqlite3.Connection, limit: int = 20) -> list[sqlite3.Row]:
@@ -710,9 +711,13 @@ def last_run(conn: sqlite3.Connection) -> sqlite3.Row | None:
 
 
 def last_digest_run(conn: sqlite3.Connection) -> sqlite3.Row | None:
-    """最近一次有新论文的运行。没有新论文的那几周不算，否则「最近一期」会变成空的。"""
+    """最近一次有新论文的运行。没有新论文的那几周不算，否则「最近一期」会变成空的。
+
+    发信途中被停掉的那次也算：按已送达处理了，信却不一定到了收件人手里，这里要能看到是哪几篇。
+    """
     return conn.execute(
-        "SELECT * FROM runs WHERE status = 'ok' AND new_paths != '[]' ORDER BY id DESC LIMIT 1"
+        "SELECT * FROM runs WHERE new_paths != '[]' AND (status = 'ok' OR id IN"
+        " (SELECT run_id FROM deliveries WHERE status = 'assumed_sent')) ORDER BY id DESC LIMIT 1"
     ).fetchone()
 
 
@@ -783,6 +788,14 @@ def settle_delivery(
 
 def last_delivery(conn: sqlite3.Connection) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM deliveries ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def mailed_since(conn: sqlite3.Connection, moment: datetime) -> bool:
+    """这之后寄出过简报没有。"""
+    return conn.execute(
+        "SELECT 1 FROM deliveries WHERE status IN ('sent', 'partly_sent', 'assumed_sent') AND created_at >= ? LIMIT 1",
+        (moment.isoformat(timespec="seconds"),),
+    ).fetchone() is not None
 
 
 def has_unreported(conn: sqlite3.Connection, delivery: sqlite3.Row) -> bool:
@@ -883,6 +896,12 @@ def reconcile_interrupted(conn: sqlite3.Connection) -> dict[str, int]:
              _("The process was stopped while sending; treated as delivered to avoid sending twice"),
              row["id"]),
         )
+        conn.execute(
+            "UPDATE runs SET finished_at = ?, new_count = ?, new_paths = ?, email_status = ? WHERE id = ?",
+            (row["created_at"], len(paths), row["paths"], _("probably sent (the process was stopped while sending)"), row["run_id"]),
+        )
+        log.warning(_("The process was stopped while sending these papers; they count as delivered, but may not have arrived: %s"),
+                    ", ".join(f"No {path.removeprefix('/publ/work')}" for path in paths))
     conn.commit()
     return {
         "runs": max(runs_fixed, 0),

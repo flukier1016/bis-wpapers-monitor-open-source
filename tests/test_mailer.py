@@ -13,6 +13,7 @@ from email import policy
 import pytest
 
 from app import config, mailer
+from app.mailer import Outcome
 
 
 class Server:
@@ -99,7 +100,7 @@ def test_a_digest_reaches_the_server(smtp, monkeypatch, port, no_ipv6) -> None:
     """换成 IPv4 地址去连时，证书仍然要按服务器的名字核对，按 IP 核对必然对不上。"""
     monkeypatch.setattr(config, "SMTP_PORT", port)
     smtp.no_ipv6 = no_ipv6
-    assert mailer.send_empty_notice() == (True, "sent to 2 recipients")
+    assert mailer.send_empty_notice() == Outcome(True, "sent to 2 recipients")
     assert smtp.dialled == [("smtp.example.org", port)] + [("192.0.2.7", port)] * no_ipv6
     assert smtp.names == ["smtp.example.org"]
     envelope = [line.lower().split("<")[1].split(">")[0] for line in smtp.heard if line[:4].upper() in ("MAIL", "RCPT")]
@@ -112,11 +113,13 @@ def test_a_digest_reaches_the_server(smtp, monkeypatch, port, no_ipv6) -> None:
 
 def test_the_server_refuses_one_or_all(smtp, monkeypatch, caplog) -> None:
     smtp.refuse = ["bob@"]
-    assert mailer.send_empty_notice() == (True, "sent to 1 recipient (1 refused)") and len(smtp.mails) == 1
+    partly = mailer.send_empty_notice()
+    assert partly == Outcome(True, "sent to 1 recipient (1 refused)", ("bob@example.org",)) and partly.state == "partly_sent"
+    assert len(smtp.mails) == 1
     smtp.refuse = ["@example.org"]
-    assert mailer.send_empty_notice() == (False, "failed: SMTPRecipientsRefused") and len(smtp.mails) == 1
+    assert mailer.send_empty_notice() == Outcome(False, "failed: SMTPRecipientsRefused") and len(smtp.mails) == 1
     monkeypatch.setattr(config, "SMTP_PASSWORD", "wrong")
-    assert mailer.send_empty_notice() == (False, "failed: SMTPAuthenticationError 535")
+    assert mailer.send_empty_notice() == Outcome(False, "failed: SMTPAuthenticationError 535")
     assert mailer.check_login()[1].startswith("Login failed: 535")
     assert "ann@" not in caplog.text and "bob@" not in caplog.text
 
@@ -124,8 +127,9 @@ def test_the_server_refuses_one_or_all(smtp, monkeypatch, caplog) -> None:
 def test_a_server_that_takes_the_mail_but_does_not_answer(smtp, monkeypatch) -> None:
     """收下全文之后才断开的，多半已经送达。当成失败的话，每次重试都再寄一封：模拟里四周寄了 16 封同样的。"""
     smtp.leaves = "body"
-    assert mailer.send_digest([], lambda: None) == (True, "probably sent (the mail server did not confirm it)")
-    assert len(smtp.mails) == 1
+    probably = mailer.send_digest([], lambda: None)
+    assert probably == Outcome(True, "probably sent (the mail server did not confirm it)", confirmed=False)
+    assert probably.state == "assumed_sent" and len(smtp.mails) == 1
 
 
 def test_a_delivery_is_registered_right_before_the_body_goes_out(smtp, monkeypatch) -> None:
@@ -134,9 +138,9 @@ def test_a_delivery_is_registered_right_before_the_body_goes_out(smtp, monkeypat
     register = lambda: seen.append((smtp.heard[-1].upper(), len(smtp.mails)))  # noqa: E731
     assert mailer.send_digest([], register)[0] and seen == [("DATA", 0)] and len(smtp.mails) == 1
     smtp.leaves = "DATA"
-    assert mailer.send_digest([], register) == (False, "failed: SMTPServerDisconnected") and len(seen) == 1, "对方没让交正文"
+    assert mailer.send_digest([], register) == Outcome(False, "failed: SMTPServerDisconnected") and len(seen) == 1, "对方没让交正文"
     smtp.refuse = ["@example.org"]
-    assert mailer.send_digest([], register) == (False, "failed: SMTPRecipientsRefused") and len(seen) == 1
+    assert mailer.send_digest([], register) == Outcome(False, "failed: SMTPRecipientsRefused") and len(seen) == 1
     monkeypatch.setattr(config, "SMTP_PASSWORD", "wrong")
     assert mailer.send_digest([], register)[0] is False and len(seen) == 1, "没登录上"
 
@@ -147,7 +151,7 @@ def test_no_registration_no_body(smtp) -> None:
         raise sqlite3.OperationalError("database is locked")
 
     started = time.monotonic()
-    assert mailer.send_digest([], register) == (False, "failed: OperationalError")
+    assert mailer.send_digest([], register) == Outcome(False, "failed: OperationalError")
     assert smtp.mails == [] and time.monotonic() - started < 5
 
 
@@ -155,7 +159,7 @@ def test_a_server_that_is_not_ready_is_an_error(smtp, monkeypatch) -> None:
     smtp.greeting = "554 no service here"
     for port in (465, 587):
         monkeypatch.setattr(config, "SMTP_PORT", port)
-        assert mailer.send_empty_notice() == (False, "failed: SMTPConnectError 554")
+        assert mailer.send_empty_notice() == Outcome(False, "failed: SMTPConnectError 554")
         assert "554" in mailer.check_login()[1]
 
 

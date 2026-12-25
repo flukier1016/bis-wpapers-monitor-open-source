@@ -17,7 +17,7 @@ import socket
 import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, NamedTuple, Sequence
 
 from . import config, render
 from .i18n import _, _n
@@ -43,6 +43,22 @@ def mask_email(address: str) -> str:
 def mask_addresses(text: str) -> str:
     """遮住一段文字里的所有邮箱。发信状态会显示在公开的 /runs 页面上，SMTP 报错里也常带着收件人。"""
     return _ADDRESS_RE.sub(lambda m: mask_email(m.group()), text or "")
+
+
+class Outcome(NamedTuple):
+    """一次发信的结果。ok 为假时什么都没有寄出去。"""
+
+    ok: bool
+    status: str                         # 给人看的说法，会显示在 /runs 上
+    refused: tuple[str, ...] = ()       # 服务器不收的地址；其他人已经收到了
+    confirmed: bool = True              # False：整封信都交出去了，只是没等到回话
+
+    @property
+    def state(self) -> str:
+        """记进投递账本的状态。"""
+        if not self.ok:
+            return "failed"
+        return "partly_sent" if self.refused else "sent" if self.confirmed else "assumed_sent"
 
 
 def _sent(count: int) -> str:
@@ -162,14 +178,14 @@ def _build(subject: str, text_body: str, html_body: str) -> EmailMessage:
     return msg
 
 
-def _failed(exc: Exception) -> tuple[bool, str]:
+def _failed(exc: Exception) -> Outcome:
     """状态会存进 runs 表、显示在公开页面上，所以只写错误类别；完整的回应只进日志，也不带堆栈。"""
     code = getattr(exc, "smtp_code", None)
     log.error(_("Could not send the email: %s"), mask_addresses(f"{type(exc).__name__}: {exc}"))
-    return False, f"failed: {type(exc).__name__}" + (f" {code}" if isinstance(code, int) else "")
+    return Outcome(False, f"failed: {type(exc).__name__}" + (f" {code}" if isinstance(code, int) else ""))
 
 
-def _build_and_send(build: Callable[[], EmailMessage], before_sending: Callable[[], Any] | None = None) -> tuple[bool, str]:
+def _build_and_send(build: Callable[[], EmailMessage], before_sending: Callable[[], Any] | None = None) -> Outcome:
     """邮件在生成这一步就会出错（发件人写错、标题前缀里有换行），后果和发不出去一样，见 _send。"""
     try:
         msg = build()
@@ -178,10 +194,10 @@ def _build_and_send(build: Callable[[], EmailMessage], before_sending: Callable[
     return _send(msg, before_sending)
 
 
-def _send(msg: EmailMessage, before_sending: Callable[[], Any] | None = None) -> tuple[bool, str]:
-    """返回 (是否确认送达, 可读状态)。before_sending 在服务器说可以交正文了、正文还没交出去的时候调用。
+def _send(msg: EmailMessage, before_sending: Callable[[], Any] | None = None) -> Outcome:
+    """before_sending 在服务器说可以交正文了、正文还没交出去的时候调用。
 
-    调用方必须依据布尔值决定要不要把论文标记为已报告 ——
+    调用方必须依据 ok 决定要不要把论文标记为已报告 ——
     把失败藏在字符串里，是"发信失败却标记成功、论文永久消失"的根源。
     任何异常都算没发出去：漏掉一种，投递记录就会停在 sending，下次启动会当成
     「可能已送达」把论文标记掉（密码里混进不换行空格时抛的就是 UnicodeEncodeError）。
@@ -204,7 +220,7 @@ def _send(msg: EmailMessage, before_sending: Callable[[], Any] | None = None) ->
         if getattr(server, "handed_over", False) and not isinstance(exc, smtplib.SMTPResponseException):
             # 整封信都交出去了，只是没等到回话：多半已经送达。当成失败的话，每次重试都会再寄一封
             log.error(_("The mail server took the email but did not confirm it: %s"), mask_addresses(f"{type(exc).__name__}: {exc}"))
-            return True, _("probably sent (the mail server did not confirm it)")
+            return Outcome(True, _("probably sent (the mail server did not confirm it)"), confirmed=False)
         return _failed(exc)
 
     status = _sent(len(config.MAIL_TO) - len(refused))
@@ -213,7 +229,7 @@ def _send(msg: EmailMessage, before_sending: Callable[[], Any] | None = None) ->
         status += _n(" ({count} refused)", " ({count} refused)", len(refused))
         log.error(_("The mail server refused some recipients: %s"), mask_addresses(str(refused)))
     log.info(_("Email %s"), status)
-    return True, status
+    return Outcome(True, status, tuple(refused))
 
 
 def _wait_at_most(server: smtplib.SMTP, seconds: int) -> None:
@@ -229,15 +245,15 @@ def build_digest(papers: Sequence[dict[str, Any]], *, checked: str = "") -> Emai
     )
 
 
-def send_digest(papers: Sequence[dict[str, Any]], before_sending: Callable[[], Any] | None = None) -> tuple[bool, str]:
+def send_digest(papers: Sequence[dict[str, Any]], before_sending: Callable[[], Any] | None = None) -> Outcome:
     if not config.EMAIL_ENABLED:
-        return False, _("skipped (SMTP not configured)")
+        return Outcome(False, _("skipped (SMTP not configured)"))
     return _build_and_send(lambda: build_digest(papers), before_sending)
 
 
-def send_empty_notice() -> tuple[bool, str]:
+def send_empty_notice() -> Outcome:
     if not config.EMAIL_ENABLED:
-        return False, _("skipped (SMTP not configured)")
+        return Outcome(False, _("skipped (SMTP not configured)"))
     return _build_and_send(lambda: build_digest([]))
 
 
@@ -336,10 +352,10 @@ def check_login() -> tuple[bool, str]:
     return True, message.format(host=config.SMTP_HOST, port=config.SMTP_PORT)
 
 
-def send_test() -> tuple[bool, str]:
+def send_test() -> Outcome:
     """/admin/test-email 用：验证 SMTP 配置是否可用。"""
     if missing := _not_set():
-        return False, missing
+        return Outcome(False, missing)
     first = _("This is a test email from bis-wpapers-monitor.")
     second = _("Sent at {time}").format(time=render.stamp())
     return _build_and_send(lambda: _build(_("Test email"), f"{first}\n{second}\n", f"<p>{first}</p><p>{second}</p>"))

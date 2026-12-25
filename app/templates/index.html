@@ -35,6 +35,15 @@
   {% endif %}
   <a href="/runs">{{ _("See the run history") }}</a>
 </div>
+{% elif freshness.refused or freshness.unconfirmed %}
+<div class="note note-warn">
+  {% if freshness.refused %}
+  {{ _("The mail server refused a recipient, so the latest digest did not reach everybody.") }}
+  {% else %}
+  {{ _("The latest digest may not have arrived, because its delivery was not confirmed.") }}
+  {% endif %}
+  <a href="/digest/latest.html">{{ _("Read it here") }}</a>
+</div>
 {% elif last_run and last_run.left_out %}
 <div class="note note-warn">
   {{ _("The last check could not read every entry of the BIS listing, so a new paper may be missing.") }}
