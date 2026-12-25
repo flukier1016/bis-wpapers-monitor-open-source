@@ -335,6 +335,8 @@ def test_smtp_failure_does_not_mark_reported(conn, monkeypatch) -> None:
     assert result.delivered is False
     assert "failed" in result.email_status
     assert db.get_paper(conn, "/publ/work1370")["reported_at"] is None
+    failed = db.last_delivery(conn)
+    assert (failed["status"], failed["paths"]) == ("failed", '["/publ/work1370"]') and db.has_unreported(conn, failed), "监控靠它发现信没送到"
     # 下次运行必须重新报告它
     use_client(monkeypatch, client := FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")]))
     monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers, register: (True, "sent"))
@@ -438,6 +440,25 @@ def test_a_digest_that_could_not_be_recorded_is_not_sent_again(conn, monkeypatch
             pipeline.run_check(conn, trigger="schedule")
     assert pipeline.run_check(conn, trigger="retry").new_count == 0 and sent == [1]
     assert [r["status"] for r in conn.execute("SELECT status FROM runs ORDER BY id")] == ["ok", "interrupted", "ok"]
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_a_registration_that_was_not_saved_leaves_no_trace(conn, tmp_path, saved) -> None:
+    """有的网络盘用不了 WAL，别人正读着库时提交会失败。留在事务里的话，下一次提交会把它存下，重启后就当成「可能已送达」。"""
+    conn.execute("PRAGMA journal_mode=DELETE")
+    conn.execute("PRAGMA busy_timeout=0")
+    db.set_meta(conn, "digest", "kept")
+    if saved:
+        conn.commit()
+    reader = sqlite3.connect(tmp_path / "test.db")
+    reading = reader.execute("SELECT * FROM sqlite_master")
+    reading.fetchone()                                              # 没读完，锁就一直占着
+    with pytest.raises(sqlite3.OperationalError):
+        db.open_delivery(conn, 1, ["/publ/work1370"])
+    reading.close()
+    reader.close()
+    delivery = db.open_delivery(conn, 1, ["/publ/work1370"])
+    assert [row["id"] for row in db.stuck_deliveries(conn)] == [delivery] and db.get_meta(conn, "digest") == "kept"
 
 
 def test_delivery_and_reported_mark_are_saved_together(conn, monkeypatch, tmp_path) -> None:

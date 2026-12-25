@@ -741,19 +741,27 @@ def open_delivery(
     *,
     channel: str = "smtp",
 ) -> int:
-    """发信前登记，并立刻提交 —— 提交动作本身就是崩溃恢复的依据。"""
-    cur = conn.execute(
-        "INSERT INTO deliveries (run_id, created_at, status, paths, channel)"
-        " VALUES (?, ?, ?, ?, ?)",
-        (
-            run_id,
-            utcnow(),
-            "sending",
-            json.dumps(list(paths), ensure_ascii=False),
-            channel,
-        ),
-    )
-    conn.commit()
+    """发信前登记，并立刻提交 —— 提交动作本身就是崩溃恢复的依据。
+
+    没提交成的要撤掉：留在事务里的话，下一次提交会把它一起存下，重启后就被当成「可能已送达」。
+    """
+    conn.commit()                       # 前面的改动先存好，撤的时候只撤这一行
+    try:
+        cur = conn.execute(
+            "INSERT INTO deliveries (run_id, created_at, status, paths, channel)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (
+                run_id,
+                utcnow(),
+                "sending",
+                json.dumps(list(paths), ensure_ascii=False),
+                channel,
+            ),
+        )
+        conn.commit()
+    except sqlite3.Error:
+        conn.rollback()
+        raise
     return int(cur.lastrowid)
 
 

@@ -5,7 +5,9 @@ import base64
 import email
 import errno
 import socket
+import sqlite3
 import threading
+import time
 from email import policy
 
 import pytest
@@ -25,10 +27,11 @@ class Server:
         self.no_ipv6 = False
         self.greeting = "220 ready"
         self.leaves = ""                        # DATA：收到这个命令就断开；body：收下全文之后断开
-        self.patience: list[float | None] = []
+        self.patience: dict[str, float | None] = {}     # 每一步最多等对方几秒
 
-    def connect(self, address, *args, **kwargs) -> socket.socket:
+    def connect(self, address, timeout, *args) -> socket.socket:
         self.dialled.append(address)
+        self.patience["connect"] = timeout
         if self.no_ipv6 and address[0] == "smtp.example.org":
             raise OSError(errno.ENETUNREACH, "Network is unreachable")
         near, far = socket.socketpair()
@@ -60,13 +63,19 @@ class Server:
                     if self.leaves == word:
                         return
                     say("354 go on")
-                    body = b"".join(iter(lines.readline, b".\r\n"))
-                    self.patience.append(self.near.gettimeout())
+                    body = b""
+                    while (line := lines.readline()) != b".\r\n":
+                        if not line:
+                            return                  # 没等到结尾的句点就断了，这封信不算
+                        body += line
+                    self.patience["body"] = self.near.gettimeout()
                     self.mails.append(email.message_from_bytes(body, policy=policy.default))
                     if self.leaves == "body":
                         return
                     say("250 taken")
                 else:
+                    if word == "QUIT":
+                        self.patience["QUIT"] = self.near.gettimeout()
                     say({"QUIT": "221 bye", "STARTTLS": "220 go on"}.get(word, "250 ok"))
 
 
@@ -98,6 +107,7 @@ def test_a_digest_reaches_the_server(smtp, monkeypatch, port, no_ipv6) -> None:
     [mail] = smtp.mails
     assert mail["From"] == "BIS Digest <digest@example.org>" and mail["To"] == "Ann <ann@example.org>, bob@example.org"
     assert mail.get_body(("plain",)) and mail.get_body(("html",))
+    assert smtp.patience == {"connect": 45, "body": 600, "QUIT": 10}, "查毒可能要几分钟，至少等十分钟；其他时候不能干等"
 
 
 def test_the_server_refuses_one_or_all(smtp, monkeypatch, caplog) -> None:
@@ -113,14 +123,32 @@ def test_the_server_refuses_one_or_all(smtp, monkeypatch, caplog) -> None:
 
 def test_a_server_that_takes_the_mail_but_does_not_answer(smtp, monkeypatch) -> None:
     """收下全文之后才断开的，多半已经送达。当成失败的话，每次重试都再寄一封：模拟里四周寄了 16 封同样的。"""
-    calls: list[int] = []
-    smtp.leaves = "DATA"
-    assert mailer.send_digest([], lambda: calls.append(1)) == (False, "failed: SMTPServerDisconnected")
     smtp.leaves = "body"
-    assert mailer.send_digest([], lambda: calls.append(1)) == (True, "probably sent (the mail server did not confirm it)")
-    assert len(smtp.mails) == 1 and calls == [1, 1] and smtp.patience == [600], "查毒可能要几分钟，至少等十分钟"
+    assert mailer.send_digest([], lambda: None) == (True, "probably sent (the mail server did not confirm it)")
+    assert len(smtp.mails) == 1
+
+
+def test_a_delivery_is_registered_right_before_the_body_goes_out(smtp, monkeypatch) -> None:
+    """登记之后被杀掉的，重启时按「可能已送达」处理。所以登记早了会丢论文，晚了会重发。"""
+    seen: list[tuple[str, int]] = []
+    register = lambda: seen.append((smtp.heard[-1].upper(), len(smtp.mails)))  # noqa: E731
+    assert mailer.send_digest([], register)[0] and seen == [("DATA", 0)] and len(smtp.mails) == 1
+    smtp.leaves = "DATA"
+    assert mailer.send_digest([], register) == (False, "failed: SMTPServerDisconnected") and len(seen) == 1, "对方没让交正文"
+    smtp.refuse = ["@example.org"]
+    assert mailer.send_digest([], register) == (False, "failed: SMTPRecipientsRefused") and len(seen) == 1
     monkeypatch.setattr(config, "SMTP_PASSWORD", "wrong")
-    assert mailer.send_digest([], lambda: calls.append(1))[0] is False and calls == [1, 1], "没登录上就不登记"
+    assert mailer.send_digest([], register)[0] is False and len(seen) == 1, "没登录上"
+
+
+def test_no_registration_no_body(smtp) -> None:
+    """登记写不进库时信不能发出去，不然下次还会再发一封；也不必等对方道别。"""
+    def register() -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    started = time.monotonic()
+    assert mailer.send_digest([], register) == (False, "failed: OperationalError")
+    assert smtp.mails == [] and time.monotonic() - started < 5
 
 
 def test_a_server_that_is_not_ready_is_an_error(smtp, monkeypatch) -> None:

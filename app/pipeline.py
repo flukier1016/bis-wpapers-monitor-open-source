@@ -496,8 +496,9 @@ def _check(
             result.status = "error"
             return result
 
-        # 2) 发信。登录 -> 登记并提交 -> 发送 -> 结算，崩溃也能被下次的对账捞回来。
-        # 登录成功之后才登记：连不上服务器的时候信一定没出去，这时被重启不能当成「可能已送达」。
+        # 2) 发信。登录、报收件人 -> 登记并提交 -> 交出正文 -> 结算，崩溃也能被下次的对账捞回来。
+        # 正文要交出去了才登记：在那之前信一定没出去，慢吞吞的服务器可以让这一段长达几分钟，
+        # 这时被重启不能当成「可能已送达」。
         if not send_email:
             result.delivered = False
             result.email_status = _("skipped (no email; papers remain unreported)")

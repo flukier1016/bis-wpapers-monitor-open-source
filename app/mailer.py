@@ -71,13 +71,21 @@ def _ipv4_for(host: str) -> str | None:
 
 
 class _Session:
-    """给 smtplib 的连接多记一件事：整封信是不是已经交给服务器了。"""
+    """给 smtplib 的连接多管两件事：交出正文之前先登记，并记下整封信是不是已经交给服务器了。"""
 
+    before_body: Callable[[], Any] | None = None
     handed_over = False
 
     def send(self, data: str | bytes) -> None:
+        body = isinstance(data, bytes)                  # 命令都是 str，只有信的正文是 bytes
+        if body and self.before_body:
+            try:
+                self.before_body()
+            except BaseException:
+                self.close()                            # type: ignore[attr-defined]  # 对方正等着正文，说再见也没用
+                raise
         super().send(data)                              # type: ignore[misc]
-        if isinstance(data, bytes):                     # 命令都是 str，只有信的正文是 bytes
+        if body:
             self.handed_over = True
 
 
@@ -171,7 +179,7 @@ def _build_and_send(build: Callable[[], EmailMessage], before_sending: Callable[
 
 
 def _send(msg: EmailMessage, before_sending: Callable[[], Any] | None = None) -> tuple[bool, str]:
-    """返回 (是否确认送达, 可读状态)。before_sending 在登录成功之后、交出邮件之前调用。
+    """返回 (是否确认送达, 可读状态)。before_sending 在服务器说可以交正文了、正文还没交出去的时候调用。
 
     调用方必须依据布尔值决定要不要把论文标记为已报告 ——
     把失败藏在字符串里，是"发信失败却标记成功、论文永久消失"的根源。
@@ -182,8 +190,7 @@ def _send(msg: EmailMessage, before_sending: Callable[[], Any] | None = None) ->
     try:
         server, _used_ipv4 = _connect_with_fallback()
         try:
-            if before_sending:
-                before_sending()
+            server.before_body = before_sending       # type: ignore[attr-defined]
             # 服务器收下全文之后可能还要查毒，RFC 5321 要求至少等它十分钟
             _wait_at_most(server, 600)
             refused = server.send_message(msg) or {}        # 全部被拒才会抛异常
