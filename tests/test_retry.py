@@ -175,6 +175,25 @@ def test_a_redirect_to_an_unnumbered_page_is_not_trusted(naps) -> None:
     assert direct.has_summary, "没有跳转时，以列表卡片上的刊号为准"
 
 
+def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
+    """跳转目标由对方的网站说了算：不跟到别处去，更不能替它去访问内网地址。"""
+    asked = []
+
+    def handler(request):
+        asked.append(request.url.host)
+        if request.url.host == "www.bis.org":
+            return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest"})
+        return httpx.Response(200, text='<div class="text__component"><p>' + "Internal answer. " * 20 + "</p></div>")
+
+    session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+    with session, bis.BisClient(session) as client:
+        assert client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/x") == bis.PaperDetail()
+        assert client.fetch_detail("/publ/work1400") == bis.PaperDetail()
+        with pytest.raises(httpx.RequestError, match="169.254.169.254"):
+            client.fetch_list()
+    assert set(asked) == {"www.bis.org"} and not naps, "这不是暂时的故障，不必重试"
+
+
 def test_listing_that_changes_midway_is_read_again(naps) -> None:
     """BIS 正好在翻页途中发布新论文：重走一遍，而不是等下周。"""
     odd = _card(series=None, title="Without a number")

@@ -739,6 +739,30 @@ def test_admin_refresh_pdf_links_endpoint(client, monkeypatch) -> None:
     assert "/admin/refresh-pdf-links" in client.get("/admin").text
 
 
+def test_the_workflow_link_needs_the_token(client, monkeypatch) -> None:
+    """部署用的仓库可能是私有的，它的名字不能写在谁都能打开的 /admin 页面上。"""
+    from app import config
+
+    monkeypatch.setattr(config, "GITHUB_REPO", "someone/private-copy")
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", True)
+    assert "private-copy" not in client.get("/admin").text
+    assert client.get("/admin/workflow").status_code == 401
+    answer = client.get("/admin/workflow", headers={"X-Admin-Token": "test-token"}).json()
+    assert answer == {"url": f"https://github.com/someone/private-copy/actions/workflows/{config.WORKFLOW_FILE}"}
+    monkeypatch.setattr(config, "GITHUB_REPO", "")
+    assert client.get("/admin/workflow", headers={"X-Admin-Token": "test-token"}).json() == {"url": ""}
+
+
+@pytest.mark.parametrize("path, status", [
+    ("/", 200), ("/static/style.css", 200), ("/feed.atom", 200), ("/paper/9999", 404), ("/admin/run", 405),
+])
+def test_every_answer_carries_the_security_headers(client, path: str, status: int) -> None:
+    answer = client.get(path)
+    assert answer.status_code == status
+    assert answer.headers["x-content-type-options"] == "nosniff"
+    assert "frame-ancestors 'self'" in answer.headers["content-security-policy"], "别的网站不能把管理台嵌进框里"
+
+
 @pytest.mark.parametrize("path", ["/admin/backfill", "/admin/refresh-pdf-links"])
 def test_only_one_job_reads_from_bis(client, monkeypatch, path) -> None:
     from app import pipeline, scheduler

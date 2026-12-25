@@ -169,10 +169,9 @@ def to_markdown(papers: Sequence[dict[str, Any]], *, title: str = "", checked: s
         ]) + " |")
         add("|---|---|---|---|---|---|---|---|")
         for i, p in enumerate(papers, 1):
-            title = _cell(p["title"])
             add("| " + " | ".join([
                 str(i), _score(p), f"No {p['series']}",
-                f"[{title}]({p['abstract_url']})" if p.get("abstract_url") else title,
+                _cell(p["title"], p.get("abstract_url")),
                 _cell(_authors(p)), p.get("pub_date") or "—", _pdf_note(p) or "—",
                 _cell(p.get("relevance_why") or "—"),
             ]) + " |")
@@ -187,10 +186,10 @@ def to_markdown(papers: Sequence[dict[str, Any]], *, title: str = "", checked: s
 
     # ---- 逐篇 ----
     for i, p in enumerate(papers, 1):
-        add(f"## {i}. {p['title']}")
+        add(f"## {i}. {_literal(p['title'])}")
         add("")
         for label, text, url in _facts(p):
-            value = f"<{url}>" + (_(" ({note})").format(note=text) if text else "") if url else text
+            value = f"<{url}>" + (_(" ({note})").format(note=text) if text else "") if url else _literal(text)
             add(f"- **{label}**{colon}{value}")
         add("")
 
@@ -199,7 +198,7 @@ def to_markdown(papers: Sequence[dict[str, Any]], *, title: str = "", checked: s
             add(f"### {label}")
             add(f"*{provenance}*")
             add("")
-            add(text)
+            add(_literal(text))
             add("")
         if not sections:
             add(f"> {no_abstract_note()}")
@@ -208,7 +207,7 @@ def to_markdown(papers: Sequence[dict[str, Any]], *, title: str = "", checked: s
             add("### Key Takeaway")
             add(f"*{_('BIS original findings; no additional interpretation')}*")
             add("")
-            add(takeaway(p))
+            add(_literal(takeaway(p)))
             add("")
         add("---")
         add("")
@@ -216,9 +215,15 @@ def to_markdown(papers: Sequence[dict[str, Any]], *, title: str = "", checked: s
     return "\n".join(lines)
 
 
-def _cell(text: str) -> str:
-    """表格单元格里的竖线会把一格拆成两格。"""
-    return text.replace("|", "\\|")
+def _literal(text: str) -> str:
+    """BIS 网站上的文字：里面的标签、链接和图片写法在读者的 Markdown 软件里只当普通文字。"""
+    return re.sub(r"\\(?=[^\w\s])|<(?=[A-Za-z/!?])|\](?=[(\[:])", r"\\\g<0>", text)
+
+
+def _cell(text: str, url: str | None = None) -> str:
+    """表格里的一格，可以带链接。竖线会把一格拆成两格，方括号会让链接提前结束。"""
+    text = _literal(text).replace("|", "\\|")
+    return "[" + re.sub(r"(?<!\\)[\[\]]", r"\\\g<0>", text) + f"]({url})" if url else text
 
 
 # ---------------------------------------------------------------- 纯文本

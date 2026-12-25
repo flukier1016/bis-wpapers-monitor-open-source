@@ -698,6 +698,7 @@ def test_text_after_the_jel_line_in_one_paragraph_is_kept() -> None:
 # ---------------------------------------------------------------- 页面上的坏数据
 @pytest.mark.parametrize("url", [
     "javascript://www.bis.org/%0aalert(1)", "https://www.bis.org.example.com/x", "//evil.example/x", "http://[www.bis.org/x",
+    "https://evil.example\\@www.bis.org/x.pdf", "https://someone@www.bis.org/x.pdf",
 ])
 def test_only_real_bis_addresses_are_accepted(url) -> None:
     assert not bis._same_host(url)

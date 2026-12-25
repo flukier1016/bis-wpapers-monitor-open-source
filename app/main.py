@@ -373,6 +373,32 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=config.SITE_TITLE, lifespan=lifespan, docs_url=None, redoc_url=None)
 
+# 浏览器自带的几道保护：不猜文件类型；不许别的网站把这里嵌进框里骗人点按钮；
+# 点出去的链接不带上搜索词；页面里混进来的内容也改不了表单和相对链接的去向
+_SECURITY_HEADERS = [
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"same-origin"),
+    (b"content-security-policy", b"frame-ancestors 'self'; base-uri 'none'; form-action 'self'; object-src 'none'"),
+]
+
+
+class _SecurityHeaders:
+    """给每个响应加上 _SECURITY_HEADERS，静态文件和报错页也不例外。"""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        async def answer(message: Any) -> None:
+            if message["type"] == "http.response.start":
+                message["headers"] = [*message.get("headers", ()), *_SECURITY_HEADERS]
+            await send(message)
+
+        await self.inner(scope, receive, answer)
+
+
+app.add_middleware(_SecurityHeaders)
+
 
 def _wants_json(request: Request) -> bool:
     """接口、管理端点和给程序读的文件，出错时回 JSON；其余回一个能点回去的页面。"""
@@ -783,12 +809,15 @@ def admin_console(request: Request) -> Response:
         _ctx(
             request,
             external_mailer=config.EXTERNAL_MAILER,
-            actions_url=(
-                (f"https://github.com/{config.GITHUB_REPO}"
-                 f"/actions/workflows/{config.WORKFLOW_FILE}" if config.GITHUB_REPO else "")
-            ),
         ),
     )
+
+
+@app.get("/admin/workflow", response_class=JSONResponse)
+def admin_workflow(admin: None = Depends(require_admin)) -> dict[str, str]:
+    """代发邮件的工作流的网址。要带 token 才给：仓库可能是私有的，名字不该写在谁都能开的页面上。"""
+    repo = config.GITHUB_REPO
+    return {"url": f"https://github.com/{repo}/actions/workflows/{config.WORKFLOW_FILE}" if repo else ""}
 
 
 # 有副作用的端点一律只收 POST。用 GET 的话，聊天软件的链接预览、浏览器预取

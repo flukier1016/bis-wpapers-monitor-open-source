@@ -103,6 +103,22 @@ def test_markdown_has_no_accidental_html_tags(lang) -> None:
     assert not tags, tags
 
 
+def test_text_from_the_website_stays_text_in_markdown() -> None:
+    """标题和摘要里的标签、链接、图片，在读者的 Markdown 软件里不能变成真的。"""
+    trap = 'A <img src=x onerror=a()> ![b](https://evil.example/b.png) [c][d] | \\<i> e'
+    papers = [{**PAPER, "title": trap, "authors": [trap], "abstract": trap, "findings": trap}, {**PAPER, "series": "1368"}]
+    md = render.to_markdown(papers)
+    assert md.count("onerror") == 7                     # 表格两格，下面标题、作者、两段正文和要点各一处
+    assert md.count(r"\<img src=x") == 7 and md.count(r"\](https://evil.example") == 7
+    assert md.count(r"c\][d") == 6 and md.count(r"c\]\[d\]") == 1, "作链接文字的那一处，方括号都要转义"
+    assert md.count("\\\\\\<i>") == 7
+    assert md.count(r"\| ") == 2, "竖线只在表格里要紧"
+    plain = "If x < 3 and y<2, [0, 1] is C:\\temp and *not* a_b"
+    assert plain in render.to_markdown([{**PAPER, "abstract": plain}]), "平常的写法原样保留"
+    row = render.to_markdown([{**PAPER, "title": "Costs [draft]"}, PAPER]).split("\n| 1 |")[1].splitlines()[0]
+    assert rf"[Costs \[draft\]]({PAPER['abstract_url']})" in row
+
+
 def test_summary_table_only_when_multiple(lang) -> None:
     assert lang("Summary", "汇总表") not in render.to_markdown([PAPER])
     two = render.to_markdown([PAPER, {**PAPER, "series": "1368", "relevance": 20}])

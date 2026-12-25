@@ -121,11 +121,7 @@ class PaperDetail:
 # ---------------------------------------------------------------- 纯函数：解析
 def _clean(fragment: str) -> str:
     """HTML 片段 -> 干净纯文本。"""
-    text = _TAG_RE.sub(" ", fragment)
-    text = html.unescape(text)
-    # BIS 正文里混有 BOM / 零宽字符
-    text = text.replace("﻿", "").replace("​", "")
-    return _WS_RE.sub(" ", text).strip()
+    return _plain_line(html.unescape(_TAG_RE.sub(" ", fragment)))
 
 
 def _split_csv(value: str) -> list[str]:
@@ -297,7 +293,7 @@ def parse_abstract_page(page_html: str) -> PaperDetail:
 
 
 _LISTING_TOTAL_RE = re.compile(r"Displaying\s+\d+\s*[-–]\s*\d+\s+of\s+(\d+)", re.I)
-_SERIES_BADGE_RE = re.compile(r"No\.?\s*(\d+)", re.I)
+_SERIES_BADGE_RE = re.compile(r"No\.?\s*(\d{1,6})", re.I)
 _APPENDIX_RE = re.compile(r"\b(?:online\s+)?appendix\b", re.I)
 _PDF_PAGES_RE = re.compile(r"PDF\s*\((\d+)\s+Pages?\)", re.I)
 _PAGE_SERIES_RE = re.compile(r"BIS\s+Working\s+Paper\s+(\d+)", re.I)
@@ -323,12 +319,22 @@ def _teaser(card: Any) -> str:
 
 
 def _same_host(url: str) -> bool:
-    """是 BIS 自己的网页地址。协议也要核对：javascript://www.bis.org/ 的主机名同样对得上。"""
+    """是 BIS 自己的网页地址。协议也要核对：javascript://www.bis.org/ 的主机名同样对得上。
+
+    浏览器把反斜杠当斜杠：https://evil.example\\@www.bis.org/ 在这里读成 BIS，点开却是别的网站。
+    """
     try:
         parsed = urlparse(url)
-        return parsed.scheme in ("http", "https") and parsed.hostname == urlparse(config.BIS_BASE).hostname
+        return (parsed.scheme in ("http", "https") and "\\" not in url and "@" not in parsed.netloc
+                and parsed.hostname == urlparse(config.BIS_BASE).hostname)
     except ValueError:
         return False
+
+
+def _only_bis(request: httpx.Request) -> None:
+    """每一步跳转都要还在 BIS 网站上：别处的页面不可信，也免得被引去访问内网地址。"""
+    if not _same_host(str(request.url)):
+        raise httpx.RequestError(_("BIS redirected to another site: {host}").format(host=request.url.host), request=request)
 
 
 def _read_card(card: Any, badges: list[str]) -> PaperStub | None:
@@ -404,7 +410,8 @@ def parse_publications_page(
 
 
 def _plain_line(value: Any) -> str:
-    return _WS_RE.sub(" ", str(value or "")).strip()
+    """一行干净的文字。BIS 的正文里混有 BOM 和零宽字符；控制字符会被终端当成指令，也去掉。"""
+    return _WS_RE.sub(" ", str(value or "").replace("\ufeff", "").replace("\u200b", "")).strip()
 
 
 def _sidebar_topics(soup: BeautifulSoup) -> list[str]:
@@ -561,6 +568,7 @@ class BisClient:
                 "Referer": config.BIS_SOURCE_PAGE,
             },
         )
+        self._client.event_hooks["request"].append(_only_bis)
         self._last_call = 0.0
         # 接连几个地址重试到底都失败了。到 2 就当站点整个挂了：后面每篇都再退避一轮会拖上
         # 几小时，所以先只试一次，直到有一次成功。只坏一页不算，免得连累后面的论文

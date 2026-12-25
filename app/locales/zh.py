@@ -244,6 +244,7 @@ CATALOG: dict[str, str] = {
     "Hosts such as Railway block outgoing SMTP, so a workflow in the configured repository sends the mail. Choose Run workflow and one of these modes:":
         "Railway 等平台封禁了出站 SMTP，所以邮件由配置好的仓库里的工作流代发。点 Run workflow，在下拉框里选：",
     "Open GitHub Actions": "去 GitHub Actions 发信",
+    "Save the token to see the link to the workflow.": "保存 token 后这里会显示工作流链接。",
     "Set GITHUB_REPO to show the workflow link.": "设置 GITHUB_REPO 后这里会显示工作流链接。",
     "Mode": "选项",
     "What it does": "做什么",
@@ -509,6 +510,7 @@ CATALOG: dict[str, str] = {
     "The BIS listing repeated {count} entries, so others may be missing": "BIS 列表翻页时有 {count} 条重复出现，可能漏了别的论文",
     "The BIS listing still repeats %d entries; papers it left out will be reported once it lists them":
         "重走之后 BIS 列表仍有 %d 条重复；被漏掉的新论文等它列出来时再报告",
+    "BIS redirected to another site: {host}": "BIS 跳转到了别的网站：{host}",
     "this check has used up its time": "这次检查的时间用完了",
     "BIS asked for a pause of {seconds:.0f} s": "BIS 要求停 {seconds:.0f} 秒",
     "%s from %s; retry %d of %d in %.0f s": "%s，地址 %s；第 %d 次重试（共 %d 次），%.0f 秒后",

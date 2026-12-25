@@ -32,11 +32,9 @@
     {% endfor %}
     </tbody>
   </table></div>
-  {% if actions_url %}
-  <p style="margin-top:var(--s-4)"><a class="btn" href="{{ actions_url }}" target="_blank" rel="noopener">{{ _("Open GitHub Actions") }} ↗</a></p>
-  {% else %}
-  <p class="muted" style="margin-top:var(--s-4)">{{ _("Set GITHUB_REPO to show the workflow link.") }}</p>
-  {% endif %}
+  {# 仓库名要带 token 才拿得到，由下面的脚本填进来 #}
+  <p class="muted" style="margin-top:var(--s-4)" id="workflowHint">{{ _("Save the token to see the link to the workflow.") }}</p>
+  <p style="margin-top:var(--s-4)" id="workflow" hidden><a class="btn" target="_blank" rel="noopener">{{ _("Open GitHub Actions") }} ↗</a></p>
 </div>
 {% endif %}
 
@@ -73,6 +71,7 @@ const TEXT = {{ {
   "unset": _("Token not set"),
   "saved": _("Token saved for this session."),
   "missing": _("Enter ADMIN_TOKEN first."),
+  "norepo": _("Set GITHUB_REPO to show the workflow link."),
   "running": _("{label} running…"),
   "failed": _("Request failed: {error}"),
   "download": _("Download failed: {error}"),
@@ -85,6 +84,19 @@ function token() { return sessionStorage.getItem('bisAdminToken') || ''; }
 function refresh() {
   const t = token();
   state.textContent = t ? fill(TEXT.set, {count: t.length}) : TEXT.unset;
+  showWorkflow();
+}
+
+async function showWorkflow() {
+  const hint = document.getElementById('workflowHint'), link = document.getElementById('workflow');
+  if (!hint || !token()) return;
+  const res = await fetch('/admin/workflow', {headers: {'X-Admin-Token': token()}}).catch(() => null);
+  if (!res || !res.ok) return;
+  const {url} = await res.json();
+  hint.textContent = TEXT.norepo;
+  hint.hidden = Boolean(url);
+  link.hidden = !url;
+  link.firstElementChild.href = url;
 }
 
 function saveToken(e) {
