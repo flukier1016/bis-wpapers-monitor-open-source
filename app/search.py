@@ -27,7 +27,7 @@ _NOTE_FIELDS = (
 _INVISIBLE = re.compile(r"[\u00ad\u200b-\u200f\u2060\ufeff]")      # soft hyphens and blanks without a width
 _ACCENTS = re.compile(r"[\u0300-\u036f]+")
 _LOOKALIKES = {
-    **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+    **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2217": "*",
     "ø": "o", "ł": "l", "đ": "d", "ı": "i", "æ": "ae", "œ": "oe",
 }
 _LOOKALIKE = re.compile(f"[{''.join(_LOOKALIKES)}]")
@@ -45,8 +45,8 @@ _JEL_CODE = re.compile(r"(?<![A-Za-z\d])[A-Za-z]\d{1,2}(?![A-Za-z\d])|^[A-Za-z]$
 
 
 def clean(text: str) -> str:
-    """Text copied from a PDF or a web page often contains blanks that cannot be seen."""
-    return " ".join(_INVISIBLE.sub("", text).split())
+    """Text copied from a PDF or a web page often contains blanks that cannot be seen, and accents next to their letter."""
+    return " ".join(unicodedata.normalize("NFC", _INVISIBLE.sub("", text)).split())
 
 
 def _join_initials(text: str) -> str:
@@ -93,9 +93,13 @@ def _shown(field: str) -> str:
 
 @lru_cache(maxsize=2000)            # one entry per paper; every query of a page reads the same texts
 def _searchable(fields: tuple[str | None, ...]) -> tuple[str, frozenset[str]]:
-    """The folded text of a paper, and the abbreviations of two letters in it."""
+    """The folded text of a paper, and the abbreviations of two letters in it.
+
+    Short names of authors count as well, because names are often written in capitals: DONG HE.
+    """
     text = _join_initials("\n".join(_shown(field) for field in fields if field))
-    return fold(text), frozenset(_ABBREVIATION.findall(text))
+    names = re.findall("(?<![A-Za-z])[A-Z][a-z](?![A-Za-z])", " ".join(field or "" for field in fields[1:2]))
+    return fold(text), frozenset([*_ABBREVIATION.findall(text), *(name.upper() for name in names)])
 
 
 # ---------------------------------------------------------------- what a query asks for
@@ -108,6 +112,7 @@ class Term(NamedTuple):
     literal: str                                # has to be in the text; quick to check
     pattern: re.Pattern[str] | None = None      # and has to stand there like this
     abbreviation: str = ""                      # found in capitals only: "US", not "us"
+    number: str = ""                            # also finds the paper with this number
 
     def found(self, text: str, abbreviations: frozenset[str]) -> bool:
         if self.abbreviation:
@@ -125,18 +130,29 @@ def _forms(word: str) -> tuple[str, str]:
         return word, _REST if re.search("[a-z]", word) else ""      # E5 finds E52, but 19 does not find 1990
     if len(word) < 3:
         return word, ""
-    if len(word) > 4:                                               # a plural is looked up as its singular
-        if word.endswith("ies"):
-            word = word[:-3] + "y"
-        elif re.search("(?:ss|sh|ch|x|z)es$", word):
-            word = word[:-2]
-        elif re.search("[^suia]s$", word) and not word.endswith("ses"):
-            word = word[:-1]
-    rest = _REST if len(word) > 4 else ""
+    if len(word) < 5:
+        return _inflected(word, "")
+    singular = word
+    if word == "theses":                                            # not "these"
+        singular = "thesis"
+    elif word.endswith("ies"):
+        singular = word[:-3] + "y"
+    elif re.search("(?:ss|sh|ch|x|z)es$", word):
+        singular = word[:-2]
+    elif re.search("[^suia]s$", word):
+        singular = word[:-1]
+    stem, endings = _inflected(singular, _REST if len(singular) > 4 else "")
+    if word.endswith("ses"):
+        endings += "|is"                                            # crises, crisis
+    return stem, f"(?:{endings}|{word[len(stem):]}{_REST})"         # "inves" is no plural, but a start
+
+
+def _inflected(word: str, rest: str) -> tuple[str, str]:
+    """A singular without its last letters, and what can follow. rest: what can follow the whole word."""
     if re.search("[^aeiou]y$", word):
         return word[:-1], f"(?:y{rest}|ie[sd])"                     # policy, policies
-    if re.search("(?:is|ses)$", word) and rest:
-        return word[:-2], f"(?:[ie]s|e{_REST})"                     # crisis, crises; also cases
+    if word.endswith("is") and rest:
+        return word[:-2], "[ie]s"                                   # crisis, crises
     if word.endswith("ium") and rest:
         return word[:-2], f"(?:um{rest}|a)"                         # premium, premia
     if re.search("[^e]e$", word):
@@ -155,6 +171,8 @@ def _starred(word: str) -> str:
     """
     if word == "*":
         return r"[a-z\d]+"
+    if re.fullmatch(r"[a-z]\*", word):
+        return word[0] + r"\*"                  # r*, the natural rate of interest
     first, *rest = [re.escape(piece) for piece in word.split("*")]
     return first + "".join(f"(?>{_REST}?{piece})" for piece in rest[:-1]) + "".join(_REST + piece for piece in rest[-1:])
 
@@ -175,20 +193,26 @@ def _term(text: str, *, exact: bool, capitals: bool) -> Term | None:
         words.pop()
     literals = [max(word.split("*"), key=len) for word in words]
     patterns = [_starred(word) for word in words]
-    if not exact and "*" not in words[-1]:
+    if exact:
+        pass
+    elif "*" in words[-1] or re.fullmatch("[A-Z]{2}", parts[-1]):
+        patterns[-1] += "(?:e?s)?"                                  # *coin: also stablecoins; CB-LM: also CB-LMs
+    elif words == [words[0][:1]]:
+        patterns[-1] += _REST                                       # C. Borio is Claudio Borio
+    else:
         literals[-1], ending = _forms(words[-1])
         patterns[-1] = re.escape(literals[-1]) + ending
-    elif not exact:
-        patterns[-1] += "(?:e?s)?"                                  # *coin: also stablecoins
     pattern = patterns[0]
     for before, word, after in zip(words, words[1:], patterns[1:]):
-        # "co-movement" is also written as one word, but 3.5 is not 35. And where a * ends
-        # has to be clear, or there are too many ways to divide a word among them
-        together = not exact and "*" not in (before[-1:], word[:1]) and not (before[-1:].isdigit() and word[:1].isdigit())
+        # "co-movement" is also written as one word, but 3.5 is not 35 and M&A is not the name Ma.
+        # And where a * ends has to be clear, or there are too many ways to divide a word among them
+        together = not (exact or "*" in (before[-1:], word[:1]) or len(before) == len(word) == 1
+                        or before[-1:].isdigit() and word[:1].isdigit())
         pattern += _GAP + ("*" if together else "+") + after
     # Chinese is written without blanks, so a word can start and end anywhere
     start = _START if words[0][:1].isascii() else ""
-    return Term(max(literals, key=len), re.compile(start + pattern + (_END if words[-1][-1:].isascii() else "")))
+    return Term(max(literals, key=len), re.compile(start + pattern + (_END if words[-1][-1:].isascii() else "")),
+                number=words[0] if len(words) == 1 and words[0].isdigit() else "")
 
 
 @lru_cache(maxsize=256)
@@ -214,7 +238,7 @@ def _matches(query: str, series: str, *fields: str | None) -> bool:
     if number := _NUMBER.fullmatch(wanted) or _LINK.fullmatch(wanted):      # "No 1404", "WP1404", a link to BIS
         return series == number.group(1).lstrip("0")
     text, abbreviations = _searchable(fields)
-    return all(term.found(text, abbreviations) or term.literal == series for term in terms(query))
+    return all(term.found(text, abbreviations) or term.number == series for term in terms(query))
 
 
 def register(conn: sqlite3.Connection) -> None:

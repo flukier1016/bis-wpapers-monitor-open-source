@@ -80,11 +80,17 @@ WORDS = [
     ("AI", ["AI", "AI-based"], ["aim", "said", "ai"]), ("ai", ["AI"], ["aim"]),
     ("US", ["the US economy", "U.S. banks", "US-China"], ["it allows us to", "focus"]), ("us", ["US", "us"], ["use"]),
     ("U.S.", ["US"], ["us"]), ("SMEs", ["an SME"], ["smell"]), ("EMs", ["EM bonds"], ["them", "emerging"]),
-    ("US TREASURY MARKET", ["the US Treasury market"], ["the US market"]),
+    ("US TREASURY MARKET", ["the US Treasury market"], ["the US market"]), ("BANK OF ITALY", ["the Bank of Italy"], ["the Bank of Spain"]),
     ("E5", ["E52", "E58 - Central Banks"], ["E4"]), ("19", ["19 countries"], ["1990"]), ("3.5", ["3.5 percent"], ["35", "3 or 5"]),
     ("co-movement", ["comovement", "co-movement"], ["movement"]), ("cross-border", ["cross border flows"], ["cross the border"]),
     ("R&D", ["R&D"], ["red"]), ("O'Neill", ["O’Neill"], ["Neill"]), ("China's", ["China"], ["Chinchilla"]), ("Li", ["Li, Wei"], ["policy"]),
     ("*coin", ["stablecoins"], ["coincide"]), ("eur*", ["Eurosystem"], ["neuro"]), ("a**b", ["ab"], ["a b"]),
+    ("basis", ["the basis trade"], ["based on", "Basel", "baseline"]), ("theses", ["thesis", "theses"], ["these"]),
+    ("bases", ["base", "a wide basis"], ["Basel"]), ("Paris", ["Paris"], ["comparison"]),
+    ("inves", ["investment"], ["invented"]), ("mechanis", ["mechanisms"], ["mechanical"]), ("chris", ["Christian"], ["chronic"]),
+    ("C. Borio", ["Claudio Borio"], ["Borio"]), ("Borio, C", ["Claudio Borio"], ["Mario Draghi"]), ("Basel-I", ["Basel I"], ["Basel III"]),
+    ("M&A", ["M&A", "M & A"], ["Guonan Ma", "MA"]), ("G-20", ["G-20", "G20"], ["20"]), ("CB-LMs", ["CB-LMs", "CB-LM"], ["LMs"]),
+    ("r*", ["the natural rate (r*)", "r\u2217"], ["rates", "r"]), ('"r*"', ["r* fell"], ["rates"]),
     ("s*o*n", ["stabilisation"], ["so on"]), ("co-*", ["co-movement"], ["movement"]), ("*-*-*-basis", ["basis"], ["spread"]),
     ('"rate * inflation"', ["rates and the rate of inflation"], ["rate inflation", "rate of low inflation"]),
     ('"interest rate"', ["interest rate", "interest-rate risk"], ["interest rates", "rate of interest"]),
@@ -102,6 +108,14 @@ def test_words_are_found_in_their_usual_forms(query, found, missed) -> None:
     assert [text for text in missed if search._matches(query, "1", text)] == []
 
 
+def test_names_can_be_typed_in_other_ways(conn) -> None:
+    """BibTeX 和报刊里的作者常写成全大写或首字母缩写；从 PDF 里复制出来的重音是单独的字符。"""
+    db.insert_stub(conn, PaperStub("/publ/work7", "7", "Forward guidance", ["Dong He", "Li Lian Ong", "Alexander Geršl"], "1990-01-01"), baseline=True)
+    for query in ("DONG HE", "D. He", "He, D", "LI LIAN ONG", "Gersl", "Ger\u0161l", '"Alexander Gers\u030cl"', "Gers\u030cl"):
+        assert _found(conn, q=query) == ["7"], query
+    assert _found(conn, q="DONG HO") == []
+
+
 def test_the_usual_ways_to_write_a_paper_number() -> None:
     for query in ("1404", "No 1404", "no.1404", "#1404", "WP1404", "WP-1404", "WP No. 1404", "BIS WP 1404", "work1404", "Working Paper 1404",
                   "BIS Working Paper 1404", "BIS Working Papers No 1404", "BIS Working Papers, No 1404", "number 1404",
@@ -109,6 +123,7 @@ def test_the_usual_ways_to_write_a_paper_number() -> None:
         assert search._matches(query, "1404", "x"), query
         assert not search._matches(query, "140", "x"), query
     assert not search._matches("crisis 2008", "2008", "x") and not search._matches("work 2008", "2008", "x")
+    assert not search._matches("G-20", "20", "x") and not search._matches('"10-K"', "10", "x"), "复合词里的数字不是刊号"
 
 
 def test_all_that_the_notes_show_can_be_found_but_not_the_names_of_their_fields(conn) -> None:
@@ -158,11 +173,13 @@ def test_the_number_next_to_a_choice_is_what_it_shows(conn, filters) -> None:
         assert db.count_papers(conn, replace(filters, year=name)) == count
     for name, count in facets["tiers"].items():
         assert db.count_papers(conn, replace(filters, tier=name)) == count
-    for name, count in facets["topics"].items():
-        assert db.count_papers(conn, replace(filters, topic=name)) >= count, "主题不分大小写，同名的几种写法各算各的"
+    for name in facets["topics"]:                       # 主题不分大小写，同名的几种写法各算各的
+        same = sum(count for other, count in facets["topics"].items() if other.lower() == name.lower())
+        assert db.count_papers(conn, replace(filters, topic=name)) == same
     for view, name in (("", "total"), ("scored", "scored"), ("zh", "zh")):
         assert db.count_papers(conn, replace(filters, view=view)) == facets["views"][name]
-    assert {filters.year, filters.topic} - {""} <= facets["years"].keys() | {name.lower() for name in facets["topics"]} | {"Gone"}
+    chosen = {filters.year, filters.topic.lower()} - {""}
+    assert chosen <= facets["years"].keys() | {name.lower() for name in facets["topics"]}, "选中的那一项没有结果也要留在框里"
 
 
 def test_a_pasted_wall_of_letters_is_answered(conn) -> None:
