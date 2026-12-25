@@ -9,6 +9,9 @@
 # the body is then written to the output file. Otherwise prints one ::error:: annotation
 # (also added to the run summary) and returns 1.
 #
+# RETRIES=<n> in the environment repeats a call that got no proper answer, after 1, 2, 4 ...
+# seconds. Only for calls that do no harm when they run twice.
+#
 # Why this exists: without a status check, a stopped service (Railway answers 404
 # {"message": "Application not found"}) and a failing check (HTTP 500 {"detail": ...})
 # both surfaced only as "jq: Cannot iterate over null".
@@ -54,6 +57,7 @@ code="$(curl -sS -X POST \
   -H "X-Admin-Token: ${ADMIN_TOKEN}" \
   -H "Accept: application/json" \
   --max-time "$max_time" \
+  --retry "${RETRIES:-0}" --retry-all-errors --retry-max-time 300 \
   -o "$body" -w '%{http_code}' \
   "$url" 2>"$errlog")" || rc=$?
 

@@ -171,6 +171,9 @@ jobs:
         if: env.MODE == 'digest' && steps.prepare.outputs.count != '0' && steps.send.conclusion == 'success'
         env:
           DELIVERY_ID: ${{ steps.prepare.outputs.delivery_id }}
+          # The mail is out. If the service restarts right now, keep trying for two minutes:
+          # without this call, the same papers would be mailed again next week
+          RETRIES: 7
         run: |
           set -euo pipefail
           bash .github/scripts/admin_api.sh "/admin/confirm-delivery?delivery_id=${DELIVERY_ID}" 120 confirm.json \
