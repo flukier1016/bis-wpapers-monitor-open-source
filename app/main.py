@@ -400,6 +400,7 @@ def _prepare() -> None:
         # 免得启动补跑读到过期的 last_run 又把同一封简报发第二遍。
         db.repair_html_entities(conn)
         db.drop_placeholders(conn)
+        db.tidy_texts(conn)
         pipeline.rescore(conn)
         fixed = db.reconcile_interrupted(conn)
         if fixed["runs"] or fixed["papers"]:

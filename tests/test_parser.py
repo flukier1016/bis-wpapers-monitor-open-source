@@ -226,6 +226,12 @@ def _listing(*cards: str, total: int | None = None, last_page: int = 0) -> str:
     return f"<h6>Displaying 1 - {len(cards)} of {total}</h6>{''.join(cards)}{pager}"
 
 
+def test_invisible_characters_do_not_reach_titles_and_names() -> None:
+    card = _card(title="Decentralized Fi\x02nance\u200b  and\u00a0banks", authors='\ufeff</a><a class="card-author__link">N.\u200b New\x1b[31m')
+    [paper], *_counts = bis.parse_publications_page(_listing(card))
+    assert (paper.title, paper.authors) == ("Decentralized Finance and banks", ["N. New[31m"])
+
+
 def test_live_listing_page_parses() -> None:
     stubs, total, last_page, supplements = bis.parse_publications_page(
         LISTING_PAGE.read_text(encoding="utf-8")
@@ -520,7 +526,7 @@ def test_legacy_redirect_without_a_readable_number_is_not_called_moved(monkeypat
     """页面上认不出刊号时只是不采用，不能断定「跳错了」（那会清掉这篇的链接）。"""
     import httpx
 
-    page = PAPER_PAGE.read_text(encoding="utf-8").replace("BIS Working Paper 1300", "Publication")
+    page = PAPER_PAGE.read_text(encoding="utf-8").replace("BIS Working Paper 1300", "Publication").replace("working-paper-1300-", "")
 
     def handler(request):
         if request.url.path == "/publ/work1300.htm":
@@ -670,6 +676,15 @@ def test_a_page_without_its_text_block_is_not_complete(caplog) -> None:
 @pytest.mark.parametrize("text, expected", [
     ("Abstract of BIS Working Papers No 411 We examine how financial cycles affect the economy.",
      "We examine how financial cycles affect the economy."),
+    ("BIS Working Papers No 453: Monetary policymakers would benefit from a measure of inflation.",
+     "Monetary policymakers would benefit from a measure of inflation."),
+    ("BIS Working Papers No 401. Corporate bond issuers in Asia have often had a choice.", "Corporate bond issuers in Asia have often had a choice."),
+    (". In recent years the Bank of Mexico has made a series of interventions.", "In recent years the Bank of Mexico has made a series of interventions."),
+    ("\ufeffRegulators rely on supervisory\u200b technologies in Fi\x02nance.", "Regulators rely on supervisory technologies in Finance."),
+    ("by Stefania D'Amico, Don H Kim and Min Wei of the Board", ""),
+    ("By combining two sources of data, we show how banks lend.", "By combining two sources of data, we show how banks lend."),
+    ('BIS Working Papers No 837 "Bad bank resolutions and bank lending", January 2020.', ""),
+    ('"Whatever it takes" was said in July 2012. We ask what it did.', '"Whatever it takes" was said in July 2012. We ask what it did.'),
     ("Abstract of BIS Working Papers No. 162", ""),
     ("Abstract of BIS Working Papers No. 162 See the PDF.", ""),
     ("Abstract of BIS Working Papers No. 162 Author: David Lebow and a colleague at the BIS", ""),
@@ -677,7 +692,7 @@ def test_a_page_without_its_text_block_is_not_complete(caplog) -> None:
     ("Abstract reasoning is what we test in a laboratory experiment.", "Abstract reasoning is what we test in a laboratory experiment."),
 ])
 def test_excerpts_drop_the_notice_bis_puts_in_front(text, expected) -> None:
-    assert bis._excerpt(text) == expected
+    assert bis.excerpt(text) == bis.excerpt(bis.excerpt(text)) == expected
 
 
 def test_sub_headings_stay_inside_their_section(caplog) -> None:
@@ -747,12 +762,44 @@ def test_codes_in_the_abstract_survive_a_section_below_it() -> None:
     ('<a href="/publications/costs-of-risk.pdf">PDF</a>', "BIS Working Paper 1404", ("costs-of-risk.pdf", None)),
     ('<a href="/publications/costs-of-risk.pdf" title="PDF (12 Pages)">PDF</a>', "", ("costs-of-risk.pdf", 12)),
     ('<a href="/publications/working-paper-1404-costs.pdf">PDF (12 Pages)</a>', "", ("working-paper-1404-costs.pdf", 12)),
+    ('<a href="/publications/working-paper-1404-costs.PDF?v=2" title="PDF (12 Pages)"></a>', "", ("working-paper-1404-costs.PDF?v=2", 12)),
+    ('<a href="/publications/terms-of-use.pdf">Terms</a><a href="/publications/annual-report-2026.pdf">Annual report</a>', "", ("", None)),
+    ('<a href="/publications/costs.pdf">PDF (9 Pages)</a><a href="/publications/working-paper-1404-online-appendix.pdf">PDF (5 Pages)</a>'
+     '<a href="/publications/working-paper-1404-costs.pdf">PDF (12 Pages)</a><a href="/publications/working-paper-1404-old.pdf">PDF (3 Pages)</a>',
+     "BIS Working Paper 1404", ("working-paper-1404-costs.pdf", 12)),
 ])
 def test_pdf_link_without_a_number_or_a_page_count(link, sidebar, found) -> None:
     page = (f'<div class="publication-sidebar__tags">{sidebar}</div><h6 class="publication-sidebar__heading">Topics</h6>'
             f'{link}<div class="text__component"><h4>Abstract</h4><p>Body.</p></div>')
     detail = bis.parse_publication_detail(page)
     assert (detail.pdf_url.rpartition("/")[2], detail.pdf_pages, detail.topics) == (*found, [])
+
+
+PARTS = {"Focus": "What we ask.", "Contribution": "What is new.", "Findings": "What we find.", "Abstract": "In short."}
+
+
+def _section(name: str) -> str:
+    return f"<h4>{name}</h4><p>{PARTS[name]}</p>"
+
+
+@pytest.mark.parametrize("blocks", [
+    [_section(name) for name in PARTS],                                                    # each in a block of its own
+    ["".join(map(_section, PARTS)).replace("</h4>", "</h4><h4>&nbsp;</h4><h3><b></b></h3>")],      # left behind by an editor
+    ["".join(map(_section, PARTS)).replace("is new", "</p><h4></h4><p>is new")],
+    ["".join(map(_section, PARTS)).replace("we find.", "</p><h4>Findings</h4><p>we find.")],          # one heading twice
+    ["".join(map(_section, PARTS)).replace("<p>What we find.", "<h5>What we</h5><p>find.")],          # a sub-heading first
+    ["".join(map(_section, PARTS)) + '<div class="text__component">' + _section("Abstract") + "</div>"],
+    ["".join(map(_section, PARTS)), "".join(map(_section, PARTS))],                         # a copy for phones
+    ["".join(map(_section, PARTS)).replace("is new.", "</p><h5>is</h5><p>new.")] * 2,
+    [_section("Focus") + _section("Contribution") + '<h4>Findings</h4><div class="text__component"><p>What we find.</p>' + _section("Abstract") + "</div>"],
+    ["<p>Read our terms of use.</p>", "".join(map(_section, PARTS)), "<h4>Related</h4><p>Something else.</p>"],
+    ["".join(map(_section, PARTS)), "<p>Read our terms of use.</p>"],
+    [_section("Abstract") + _section("Focus") + _section("Contribution") + _section("Findings") + "<p>JEL classification: E52, F31</p><p>Keywords: money</p>"],
+])
+def test_no_text_is_lost_or_doubled_however_the_page_is_cut(blocks, caplog) -> None:
+    detail = bis.parse_publication_detail("".join(f'<div class="text__component">{block}</div>' for block in blocks))
+    assert {name: getattr(detail, name.lower()) for name in PARTS} == PARTS
+    assert (detail.jel_codes, detail.keywords) == ((["E52", "F31"], ["money"]) if "JEL" in blocks[0] else ([], []))
 
 
 def test_a_notice_above_the_text_does_not_hide_it() -> None:

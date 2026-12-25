@@ -57,8 +57,14 @@ _WS_RE = re.compile(r"\s+")
 _JEL_LINE_RE = re.compile(r"JEL(?:\s+(?:codes?|classifications?))?(?:\s+(?:codes?|numbers?))?\s*:\s*(.+)", re.I)
 _KEYWORDS_LINE_RE = re.compile(r"Key\s*words?\s*:\s*(.+)", re.I)
 
-# 2013 年以前的论文，BIS 把这句放在摘要的位置；后面有时跟着真正的摘要，有时什么都没有
-_PLACEHOLDER_RE = re.compile(r"^Abstract of BIS Working Papers?\s+No\.?\s*\d+\s*", re.I)
+# 早年的论文，BIS 把这句放在摘要的位置；后面有时跟着真正的摘要，有时什么都没有。
+# 写法有「Abstract of BIS Working Papers No. 162」「BIS Working Papers No 453: 」，也有只剩一个句点的
+_PLACEHOLDER_RE = re.compile(r"^(?:(?:Abstract of )?BIS Working Papers?\s+No\.?\s*\d+)?[\s.:]*", re.I)
+# 整段只是「by 作者」「Author: 作者」，或者标题加日期：“Bad bank resolutions and bank lending”, January 2020.
+_NO_EXCERPT_RE = re.compile(r"(?-i:by )[A-Z]|Authors?\s*:|[\"“][^\"”]+[\"”],?\s+[A-Z][a-z]+ \d{4}\.?$", re.I)
+# 控制字符会被终端当成指令；零宽字符、软连字符和改变书写方向的字符看不见，却让搜索和比较对不上。
+# WP1268 的摘要里是 "Fi\x02nance"，WP1256 开头有一个 BOM
+_INVISIBLE_RE = re.compile("[\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]")
 
 _SECTION_ALIASES = {
     "focus": "focus",
@@ -122,7 +128,7 @@ class PaperDetail:
 # ---------------------------------------------------------------- 纯函数：解析
 def _clean(fragment: str) -> str:
     """HTML 片段 -> 干净纯文本。"""
-    return _plain_line(html.unescape(_TAG_RE.sub(" ", fragment)))
+    return plain_line(html.unescape(_TAG_RE.sub(" ", fragment)))
 
 
 def _split_csv(value: str) -> list[str]:
@@ -133,12 +139,17 @@ def _split_csv(value: str) -> list[str]:
     return items
 
 
-def _excerpt(text: str) -> str:
+def excerpt(text: str) -> str:
     """短摘要去掉「Abstract of BIS Working Papers No 411」这类开头；剩下的不像摘要就返回空串。"""
-    text = _PLACEHOLDER_RE.sub("", text).strip()
+    text = _PLACEHOLDER_RE.sub("", plain_line(text), count=1)
     # 有些卡片直接截自论文页正文，开头带着小标题
     text = re.sub(r"^(?:Focus|Abstract)\s+(?=[A-Z])", "", text)
-    return "" if len(text) < 40 or re.match(r"Authors?\s*:", text) else text
+    return "" if len(text) < 40 or _NO_EXCERPT_RE.match(text) else text
+
+
+def plain_line(value: Any) -> str:
+    """一行干净的文字：没有看不见的字符，空白只留一个空格。"""
+    return _WS_RE.sub(" ", _INVISIBLE_RE.sub("", str(value or ""))).strip()
 
 
 def _plain(value: Any) -> str:
@@ -150,7 +161,7 @@ def _plain(value: Any) -> str:
     条目会编译不过，或者静默产出 'Ger353l' 这种乱码姓名进参考文献表。
     全库 1369 篇里有 45 篇受影响。
     """
-    return html.unescape(str(value or "")).strip()
+    return plain_line(html.unescape(str(value or "")))
 
 
 def _names(raw: Any) -> list[str]:
@@ -242,6 +253,8 @@ def parse_sections(content_html: str) -> PaperDetail:
     """把 content HTML 切成 Focus / Contribution / Findings / Abstract。"""
     detail = PaperDetail()
     content_html = _BOLD_HEADING_RE.sub(r"<h4>\2</h4>", content_html)
+    # 网页编辑器会留下空的标题标签：当它不存在，后面的正文仍属于前一个板块
+    content_html = _HEADING_RE.sub(lambda heading: heading.group(0) if _clean(heading.group(2)) else " ", content_html)
     headings = list(_HEADING_RE.finditer(content_html))
 
     # 完全没有小标题：整段当 Abstract 处理，至少把摘要和 JEL/关键词救回来
@@ -260,21 +273,24 @@ def parse_sections(content_html: str) -> PaperDetail:
     current, current_level = "", 0            # 正在收的板块，以及它的标题级别
     for heading, following in zip(headings, [*headings[1:], None]):
         level, name = int(heading.group(1)), _clean(heading.group(2)).lower().rstrip(":").strip()
-        body = content_html[heading.end():following.start() if following else None]
+        part = content_html[heading.end():following.start() if following else None]
         if name in _SECTION_ALIASES:
             current, current_level = _SECTION_ALIASES[name], level
-            bodies[current] = body
-        elif current and name and level > current_level:
+        elif current and level > current_level:
             # 比板块标题低一级的，是板块里自己的小标题，正文留在这个板块
-            bodies[current] += f"<p>{heading.group(2)}</p>{body}"
+            part = f"<p>{heading.group(2)}</p>{part}"
         else:
             current = ""
             # BIS 改版新增/改名板块时要有声音，不能静默丢弃
-            if name and name != "summary":
+            if name != "summary":
                 log.warning(_("Skipped unknown section %r (BIS may have changed its layout)"), name)
+            continue
+        # 同一个小标题出现两次：接在后面。整段重复的不接，页面有时给手机另放一份
+        if _clean(part) not in _clean(bodies.setdefault(current, "")):
+            bodies[current] += part
 
     for key, body in bodies.items():
-        setattr(detail, key, _absorb_trailer(detail, body) if key == "abstract" else _clean(body))
+        setattr(detail, key, _absorb_trailer(detail, body))
 
     # JEL/Keywords 偶尔落在 Abstract 板块之外，兜底再扫一遍最后一段
     if not detail.jel_codes or not detail.keywords:
@@ -316,7 +332,7 @@ def _listing_date(text: str) -> str:
 def _teaser(card: Any) -> str:
     """列表卡片上约 250 字符的截断摘要。早年论文只有一句「Abstract of BIS Working Papers No. 04」，不算。"""
     node = card.select_one(".card-description")
-    return _excerpt(_plain_line(node.get_text(" ", strip=True))) if node else ""
+    return excerpt(node.get_text(" ", strip=True)) if node else ""
 
 
 def _same_host(url: str) -> bool:
@@ -342,7 +358,7 @@ def _read_card(card: Any, badges: list[str]) -> PaperStub | None:
     """列表上的一张卡片 -> 论文；附录返回 None。读不出来就报错，由调用方决定要不要紧。"""
     heading, link = card.select_one(".card-heading"), card.select_one("a.card-link[href]")
     # 标题里常混有连续空格和尾空格，不归一的话按原文搜索会漏
-    title = _plain_line(heading.get_text(" ", strip=True)) if heading else ""
+    title = plain_line(heading.get_text(" ", strip=True)) if heading else ""
     if not title:
         raise ValueError(_("A BIS listing entry has no title: {entry}").format(entry=link["href"] if link else ", ".join(badges)))
     number = next((m.group(1) for b in badges if (m := _SERIES_BADGE_RE.fullmatch(b))), None)
@@ -360,10 +376,7 @@ def _read_card(card: Any, badges: list[str]) -> PaperStub | None:
         path=f"/publ/work{number}",
         series=number,
         title=title,
-        authors=[
-            _WS_RE.sub(" ", a.get_text(" ", strip=True)).strip()
-            for a in card.select(".card-author__link")
-        ],
+        authors=[name for a in card.select(".card-author__link") if (name := plain_line(a.get_text(" ")))],
         pub_date=_listing_date(date_node.get_text(" ", strip=True)) if date_node else "",
         source_url=url,
         teaser=_teaser(card),
@@ -410,19 +423,14 @@ def parse_publications_page(
     return stubs, total, last_page, supplements
 
 
-def _plain_line(value: Any) -> str:
-    """一行干净的文字。BIS 的正文里混有 BOM 和零宽字符；控制字符会被终端当成指令，也去掉。"""
-    return _WS_RE.sub(" ", str(value or "").replace("\ufeff", "").replace("\u200b", "")).strip()
-
-
 def _sidebar_topics(soup: BeautifulSoup) -> list[str]:
     """侧栏「Topics」标题下面的标签，例如 Inflation、Monetary policy。"""
     for heading in soup.select(".publication-sidebar__heading"):
-        if _plain_line(heading.get_text(" ")).lower() != "topics":
+        if plain_line(heading.get_text(" ")).lower() != "topics":
             continue
         box = heading.find_next_sibling()
         badges = box.select(".badge, .tag__text") if box else []
-        return list(dict.fromkeys(t for b in badges if (t := _plain_line(b.get_text(" ")))))
+        return list(dict.fromkeys(t for b in badges if (t := plain_line(b.get_text(" ")))))
     return []
 
 
@@ -430,17 +438,17 @@ def parse_publication_detail(page_html: str) -> PaperDetail:
     """新站论文页 -> PaperDetail（四段正文、JEL、关键词、PDF 地址与页数）。"""
     soup = BeautifulSoup(page_html, "html.parser")
     detail = PaperDetail()
-    blocks = [_BOLD_HEADING_RE.sub(r"<h4>\2</h4>", str(node)) for node in soup.select(".text__component")]
+    blocks = [_BOLD_HEADING_RE.sub(r"<h4>\2</h4>", str(node)) for node in soup.select(".text__component")
+              if not node.find_parent(class_="text__component")]        # 外面那块已经包含它
     plain = [block for block in blocks if not _HEADING_RE.search(block)]
-    for block in blocks:
-        names = [_clean(h.group(2)).lower().rstrip(":").strip() for h in _HEADING_RE.finditer(block)]
-        if any(name in _SECTION_ALIASES for name in names):
-            detail = parse_sections(block)
-            break
-    else:
-        # 2018 年以前的论文只有一段摘要，没有小标题
-        if plain and len(_clean(longest := max(plain, key=len))) > 100:
-            detail = parse_sections(longest)
+    # 四段可能分在几块里；没有认识的小标题的那几块是别的内容，不收
+    known = [block for block in blocks if any(
+        _clean(h.group(2)).lower().rstrip(":").strip() in _SECTION_ALIASES for h in _HEADING_RE.finditer(block))]
+    if known:
+        detail = parse_sections("".join(known))
+    # 2018 年以前的论文只有一段摘要，没有小标题
+    elif plain and len(_clean(longest := max(plain, key=len))) > 100:
+        detail = parse_sections(longest)
     old_format = bool(detail.abstract) and not (detail.focus or detail.contribution or detail.findings)
     missing = [name for name in ("focus", "contribution", "findings", "abstract") if not getattr(detail, name)]
     if missing and not (old_format and plain):
@@ -449,7 +457,7 @@ def parse_publication_detail(page_html: str) -> PaperDetail:
     # 所以只当短摘要用；当成正文存下来的话，这篇就再也不会去补真正的摘要了
     meta = soup.select_one('meta[name="abstract"]')
     if meta:
-        detail.teaser = _excerpt(_clean(meta.get("content", "")))
+        detail.teaser = excerpt(_clean(meta.get("content", "")))
     # 侧栏的 JEL 链接最规整；没有侧栏时保留正文末尾那行解析出来的
     sidebar_jel = [a.get_text(" ", strip=True) for a in soup.select('a[href*="field_jel"]')]
     if sidebar_jel:
@@ -457,7 +465,7 @@ def parse_publication_detail(page_html: str) -> PaperDetail:
     detail.topics = _sidebar_topics(soup)
     # 作者和日期以列表为准，这里只备着给列表缺字段时用（见 pipeline.fetch_and_store_detail）
     detail.authors = [
-        name for m in soup.select('meta[name="citation_author"]') if (name := _plain_line(m.get("content")))
+        name for m in soup.select('meta[name="citation_author"]') if (name := plain_line(m.get("content")))
     ]
     date_meta = soup.select_one('meta[name="citation_publication_date"]')
     if date_meta and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_meta.get("content", "")):
@@ -468,23 +476,31 @@ def parse_publication_detail(page_html: str) -> PaperDetail:
         if match:
             detail.series = match.group(1)
             break
-    for a in soup.select('a[href$=".pdf"]'):
+    _read_pdf_link(soup, detail)
+    return detail
+
+
+def _read_pdf_link(soup: BeautifulSoup, detail: PaperDetail) -> None:
+    """论文的 PDF 地址和页数。页面上还可能有别的 PDF：附录、年报、使用条款。"""
+    found: list[tuple[tuple[bool, bool], str, int | None]] = []
+    for a in soup.select("a[href]"):
         url = urljoin(config.BIS_BASE, a["href"])
-        if not _same_host(url):
+        if not _same_host(url) or not (path := urlparse(url).path.lower()).endswith(".pdf"):
             continue
-        pages = _PDF_PAGES_RE.search(a.get("title", "") or a.get_text(" ", strip=True))
+        label = a.get("title", "") or a.get_text(" ", strip=True)
+        pages = int(count.group(1)) if (count := _PDF_PAGES_RE.search(label)) else None
+        named = _PDF_SERIES_RE.search(path)
         # 新站有后台残留的坏链接：WP1287 的页面上挂的是 working-paper-4444-test-cloned.pdf，
         # 标着「PDF (0 Pages)」，实际 404。宁可不要 PDF 地址，也不存一个死链
-        if pages and int(pages.group(1)) == 0:
+        if pages == 0 or (named and detail.series and named.group(1) != detail.series):
             continue
-        named = _PDF_SERIES_RE.search(urlparse(url).path)
-        if named and detail.series and named.group(1) != detail.series:
-            continue
-        detail.pdf_url = url
-        if pages:
-            detail.pdf_pages = int(pages.group(1))
-        break
-    return detail
+        # 名字里没有刊号的，要像论文那样标着「PDF (89 Pages)」或者「PDF」才算
+        if named or label.startswith("PDF"):
+            found.append(((bool(named), "appendix" not in path), url, pages))
+            # 侧栏没写刊号时以文件名为准，好核对这一页是不是这篇论文的
+            detail.series = detail.series or (named.group(1) if named else "")
+    if found:
+        _order, detail.pdf_url, detail.pdf_pages = max(found, key=lambda link: link[0])
 
 
 def parse_list_payload(payload: dict[str, Any]) -> list[PaperStub]:
@@ -769,10 +785,11 @@ class BisClient:
             except (httpx.HTTPError, ValueError) as exc:
                 log.warning(_("Could not fetch paper page %s: %s"), path, exc)
                 return PaperDetail()
-            # 地址来自列表卡片上的刊号，页面没写刊号时照样采用；写了却对不上，
-            # 或者被跳到了别处又没写刊号，就不要
+            # 地址来自列表卡片上的刊号，页面没写刊号时照样采用；写了却对不上，或者没写刊号
+            # 又被跳到了别处，就不要。连论文特有的小标题也没有的，可能是一张报错的页面，也不要
             moved = response.url.path.rstrip("/") != parsed.path.rstrip("/")
-            if expected and detail.series != expected and (detail.series or moved):
+            unlike_a_paper = not (detail.focus or detail.contribution or detail.findings)
+            if expected and detail.series != expected and (detail.series or moved or unlike_a_paper):
                 log.warning(_("Rejected paper page %s: it names WP%s, not %s"), response.url, detail.series or "?", path)
                 return PaperDetail()
             return detail

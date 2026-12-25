@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Sequence
 
 from . import config, ranking, search
-from .bis import PaperDetail, PaperStub
+from .bis import PaperDetail, PaperStub, excerpt, plain_line
 from .i18n import _
 from .search import Filters
 
@@ -208,6 +208,31 @@ def drop_placeholders(conn: sqlite3.Connection) -> int:
     ).rowcount
     conn.commit()
     return max(dropped, 0)
+
+
+def tidy_texts(conn: sqlite3.Connection) -> int:
+    """旧版本存下的文字按现在的规则再理一遍：摘要开头的刊号、只有作者名的「摘要」、看不见的字符。
+
+    光改抓取层不够：读不出摘要时，库里已有的会留着（见 insert_stub）。理过的不再变，每次启动跑一遍。
+    """
+    changed = 0
+    for row in conn.execute("SELECT path, title, authors, focus, contribution, findings, abstract, teaser FROM papers").fetchall():
+        tidy = {name: plain_line(row[name]) for name in ("title", "focus", "contribution", "findings", "abstract")}
+        tidy["teaser"] = excerpt(row["teaser"])
+        names = [name for given in _load(row["authors"]) if (name := plain_line(given))]
+        tidy["authors"] = json.dumps(names, ensure_ascii=False)
+        if any(tidy[name] != row[name] for name in tidy):
+            conn.execute(f"UPDATE papers SET {', '.join(f'{name} = ?' for name in tidy)} WHERE path = ?", (*tidy.values(), row["path"]))
+            changed += 1
+    conn.commit()
+    return changed
+
+
+def _load(value: str | None) -> list[Any]:
+    try:
+        return json.loads(value or "[]")
+    except (json.JSONDecodeError, TypeError):
+        return []
 
 
 @contextmanager

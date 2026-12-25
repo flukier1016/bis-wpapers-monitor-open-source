@@ -206,7 +206,7 @@ def test_a_repeated_card_means_the_listing_moved(naps, caplog) -> None:
 
 def test_a_redirect_to_an_unnumbered_page_is_not_trusted(naps) -> None:
     """列表给的地址被跳到别处、那一页又没写刊号：不能把别的出版物的摘要记到这篇名下。"""
-    other = '<div class="text__component"><p>' + "Annual report text. " * 20 + "</p></div>"
+    other = '<div class="text__component"><h4>Focus</h4><p>' + "Another text. " * 20 + "</p></div>"
 
     def handler(request):
         if request.url.path == "/publications/old-name":
@@ -219,6 +219,16 @@ def test_a_redirect_to_an_unnumbered_page_is_not_trusted(naps) -> None:
         direct = client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/annual-report")
     assert not moved.has_summary
     assert direct.has_summary, "没有跳转时，以列表卡片上的刊号为准"
+
+
+@pytest.mark.parametrize("link, accepted", [
+    ("", False), ('<a href="/publications/working-paper-1400-costs.pdf">PDF</a>', True), ('<a href="/publications/working-paper-999-costs.pdf">PDF</a>', False)])
+def test_a_page_without_any_sign_of_the_paper_is_not_its_abstract(naps, link, accepted) -> None:
+    """状态码是 200 的报错页面也是一大段文字。存成摘要的话，这篇就再也不会去补真正的摘要了。"""
+    text = '<div class="text__component"><p>' + "We are experiencing technical difficulties. " * 5 + f"</p></div>{link}"
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=text)))
+    with session, bis.BisClient(session) as client:
+        assert client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs").has_summary is accepted
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:

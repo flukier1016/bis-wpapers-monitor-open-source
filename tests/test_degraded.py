@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -398,3 +399,21 @@ def test_placeholder_sentences_are_not_abstracts(older) -> None:
     assert db.drop_placeholders(older) == 1 and db.drop_placeholders(older) == 0
     assert (_stored(older, "0162")["abstract"], _stored(older, "0162")["detail_fetched"]) == ("", 0)
     assert "financial expansions" in _stored(older, "0411")["abstract"], "后面还有正文的，补齐之前先留着"
+
+
+def test_stored_texts_are_tidied_up(conn) -> None:  # noqa: F811
+    """光改抓取层不够：读不出摘要时，库里已有的会留着。"""
+    wrong = {
+        "453": ("BIS Working Papers No 453: Monetary policymakers would benefit from a measure of inflation.", "Monetary policymakers would benefit from a measure of inflation."),
+        "430": (". Asymmetric effects of central bank intervention have not been studied much.", "Asymmetric effects of central bank intervention have not been studied much."),
+        "249": ("by Alain Chaboud, Benjamin Chiquoine, Erik Hjalmarsson and Mico Loretan", ""),
+        "1396": ("A plain excerpt that has been stored by this version of the program.",) * 2,
+    }
+    for series, (teaser, _expected) in wrong.items():
+        db.insert_stub(conn, replace(make_stub(series), teaser=teaser), baseline=True)
+    db.insert_stub(conn, replace(make_stub("1268"), title="Decentralized Fi\x02nance", authors=["", "\ufeffN. New", "J.\u200b Doe"]), baseline=True)
+    db.update_detail(conn, "/publ/work1268", PaperDetail(abstract="Fi\x02nance without banks.", focus="F."))
+    assert db.tidy_texts(conn) == 4 and db.tidy_texts(conn) == 0
+    assert {series: _stored(conn, series)["teaser"] for series in wrong} == {series: expected for series, (_teaser, expected) in wrong.items()}
+    paper = _stored(conn, "1268")
+    assert (paper["title"], paper["authors"], paper["abstract"], paper["focus"]) == ("Decentralized Finance", ["N. New", "J. Doe"], "Finance without banks.", "F.")

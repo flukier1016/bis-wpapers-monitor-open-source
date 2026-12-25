@@ -472,6 +472,16 @@ def test_the_service_starts_where_folders_cannot_be_locked(service, monkeypatch,
     assert ("cannot be locked" in caplog.text) is (without == "locks")
 
 
+def test_texts_of_an_older_version_are_tidied_at_the_start(service) -> None:
+    with db.session() as conn:
+        db.insert_stub(conn, PaperStub("/publ/work249", "249", "Paper", teaser="An excerpt that stays the way it is stored."), baseline=True)
+        conn.execute("UPDATE papers SET teaser = 'by Alain Chaboud, Benjamin Chiquoine, Erik Hjalmarsson and Mico Loretan'")
+    with service():
+        pass
+    with db.session() as conn:
+        assert db.get_paper(conn, "/publ/work249")["teaser"] == ""
+
+
 @pytest.mark.parametrize("enabled, sender, reported", [(True, "", True), (True, "m@example.org", False), (False, "", False)])
 def test_a_missing_sender_is_named_at_the_start(service, monkeypatch, caplog, enabled, sender, reported) -> None:
     """有些服务的登录名是 apikey：以前日志说「邮件已开启」，周一才发不出去。"""
