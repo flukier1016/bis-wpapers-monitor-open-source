@@ -90,11 +90,9 @@ BIS_LISTING_URL = (
 BIS_SOURCE_PAGE = f"{BIS_BASE}/publications/working-paper"   # 给人看的系列首页
 # 以下是旧站接口，已于 2026-08 停用（404）。只为兼容老记录和旧测试保留：
 # 新站的论文页拿不到时，fetch_detail 才会退回到这里。
-BIS_LIST_URL = f"{BIS_BASE}/api/document_lists/wppubls.json"
 BIS_DOC_JSON = f"{BIS_BASE}/api/documents{{path}}.json"   # path 形如 /publ/work1369
 BIS_ABSTRACT_URL = f"{BIS_BASE}{{path}}.htm"
 BIS_PDF_URL = f"{BIS_BASE}{{path}}.pdf"
-BIS_MENU_ID = 161                                          # Working Papers
 
 USER_AGENT = _str("USER_AGENT", site_defaults.USER_AGENT)
 if not re.fullmatch(r"[ -~]+", USER_AGENT):          # 请求头里只能写英文字符，写中文的话一个页面都抓不到

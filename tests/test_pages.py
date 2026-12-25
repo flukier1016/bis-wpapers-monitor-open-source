@@ -477,8 +477,6 @@ def test_review_note_is_visible_not_only_tooltip(client, lang) -> None:
 
     这条决定读者敢不敢引用一篇总结，藏在 tooltip 里等于没有。
     """
-    import json
-
     conn = db.connect()
     summaries.upsert(conn, {
         "series": "1366", "title_zh": "有问题的一篇",

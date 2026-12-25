@@ -23,7 +23,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -797,6 +797,3 @@ class BisClient:
         except (httpx.HTTPError, ValueError) as exc:
             log.warning(_("Could not fetch metadata %s: %s"), path, exc)
         return detail
-
-    def fetch_details(self, paths: Iterable[str]) -> dict[str, PaperDetail]:
-        return {path: self.fetch_detail(path) for path in paths}

@@ -6,8 +6,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from typing import Any, Sequence
 
-from . import config, i18n, render, scoring
-from .i18n import _
+from . import config, i18n, render
 
 CONTENT_TYPE = "application/atom+xml"
 

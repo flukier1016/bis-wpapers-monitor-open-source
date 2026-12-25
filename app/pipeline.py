@@ -33,7 +33,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from . import config, db, exporter, i18n, mailer, ranking, scoring, search
+from . import config, db, exporter, mailer, ranking, scoring, search
 from .bis import BisClient, PaperDetail, PaperStub
 from .i18n import _, _n
 

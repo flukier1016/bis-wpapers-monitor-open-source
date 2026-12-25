@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
-from typing import Iterable
 
 import pytest
 
@@ -51,9 +50,6 @@ class FakeClient:
                 authors=["A. Author"],
             ),
         )
-
-    def fetch_details(self, paths: Iterable[str]) -> dict[str, PaperDetail]:
-        return {p: self.fetch_detail(p) for p in paths}
 
 
 def make_stub(series: str, date: str = "2026-07-16") -> PaperStub:
