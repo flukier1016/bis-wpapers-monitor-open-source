@@ -390,6 +390,11 @@ def _check(
             # 这个进程不发信，也就不能替代发方宣布「已送达」
             result.delivered = False
             result.email_status = _("skipped (the external mailer sends the digest; papers remain unreported)")
+        elif config.MAIL_MISSING:
+            # 漏填了变量，和不要邮件不是一回事：论文留着，补上之后一起发
+            result.delivered = False
+            result.email_status = _("not sent ({names} is not set; papers remain unreported)").format(
+                names=", ".join(config.MAIL_MISSING))
         elif not config.EMAIL_ENABLED:
             # 未配邮箱：归档 + 仪表盘即为投递渠道，允许打戳
             result.delivered = True

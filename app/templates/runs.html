@@ -11,7 +11,8 @@
     {{ _("Email delivery") }}
     {% if external_mailer %}
       <span class="ok">{{ _("Sent by GitHub Actions") }}</span>
-      {%- if recipients %} · {{ _n("{count} recipient", "{count} recipients", recipients) }}{% endif %}
+      · {% if recipients %}{{ _n("{count} recipient", "{count} recipients", recipients) }}
+      {%- else %}<span class="bad">{{ _("MAIL_TO is not set") }}</span>{% endif %}
       · <a href="/admin">{{ _("Open admin console") }}</a>
     {% elif email_enabled %}
       <span class="ok">{{ _("Sent by the application") }}</span> · {{ _n("{count} recipient", "{count} recipients", recipients) }}

@@ -412,6 +412,7 @@ CATALOG: dict[str, str] = {
     "failed: not confirmed by the external mailer": "failed：外部代发没有确认",
     "skipped (SMTP not configured; the archive is the delivery)": "skipped（未配置 SMTP，以归档作为投递）",
     "skipped (SMTP not configured)": "skipped（未配置 SMTP）",
+    "not sent ({names} is not set; papers remain unreported)": "未发信（没有设置 {names}，论文保持未报告）",
     "sent to {count} recipient": "sent（{count} 位收件人）",
     "sent to {count} recipients": "sent（{count} 位收件人）",
     "The baseline listing has only {count} papers (minimum {minimum}). BIS probably returned a partial listing, so nothing was stored.":
@@ -425,7 +426,7 @@ CATALOG: dict[str, str] = {
         "进程在发信窗口内被终止，按已送达处理以避免重复发送",
 
     # ---------------------------------------------------------------- mail
-    "SMTP_USER or SMTP_PASSWORD is not set": "未配置 SMTP_USER / SMTP_PASSWORD",
+    "Not set: {names}": "未设置：{names}",
     "Error 535 usually means that the account password was used instead of an app password, that the app password still contains spaces, or that it was revoked.":
         "535 通常意味着：用了账号登录密码而非应用专用密码，或应用专用密码里残留了空格，或该密码已被撤销。",
     "Login failed: {code}": "认证失败：{code}",
@@ -458,7 +459,7 @@ CATALOG: dict[str, str] = {
     "Scheduler started: %s %02d:%02d (%s)": "调度已启动：%s %02d:%02d (%s)",
     "Waiting up to %.0f s for the running check to finish": "等待在途的检查完成（最多 %.0f 秒）…",
     "The running check did not finish in time; the next start will reconcile it": "在途检查未能在超时内结束，启动时将由对账逻辑处理",
-    "Unknown time zone %r; using %s. Check the TIMEZONE variable.": "时区 %r 无法解析，回退到 %s。请检查 TIMEZONE 环境变量。",
+    "%s=%s is not a valid value; using %s": "%s=%s 不是有效的取值，改用 %s",
     "Added columns to table %s: %s": "为表 %s 补充字段：%s",
     "Decoded HTML entities in %d records": "已解码 %d 条记录里的 HTML 实体",
     "Could not load the Chinese note %s: %s": "载入中文总结失败 %s：%s",
@@ -522,6 +523,11 @@ CATALOG: dict[str, str] = {
     "Reconciled at startup: %d runs marked as interrupted, %d papers treated as delivered": "启动对账：%d 次运行标记为 interrupted，%d 篇论文按已送达处理",
     "ADMIN_TOKEN is not set; the /admin endpoints are disabled": "未设置 ADMIN_TOKEN，/admin/* 端点已停用",
     "PUBLIC_URL is not set; digests do not link to this website": "未设置 PUBLIC_URL，简报里不会有本站的链接",
+    "%s is not set, so digests cannot be sent; new papers wait until it is set": "没有设置 %s，简报发不出去；新论文先留着，设好之后一起发",
+    "SMTP_PASSWORD is not set, so no email is sent; new papers count as reported once they are in the archive":
+        "没有设置 SMTP_PASSWORD，不会发邮件；新论文写进归档就算已报告",
+    "MAIL_TO is not set on this service, so the digest has no recipients.": "这个服务没有设置 MAIL_TO，简报没有收件人。",
+    "MAIL_TO is not set": "没有设置 MAIL_TO",
     "SMTP_PASSWORD was entered in Gmail's grouped format; its spaces were removed": "SMTP_PASSWORD 是按 Gmail 分组格式填写的（含空格），已自动去除空格后使用",
     "Email is on: %s:%d, %d recipients": "邮件已启用：%s:%d，%d 位收件人",
     "Email is off": "邮件未启用",

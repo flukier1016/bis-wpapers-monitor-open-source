@@ -13,14 +13,14 @@ cp .env.example .env
 ./run_local.sh
 ```
 
-Open <http://127.0.0.1:8099>. The site is empty until the first check, which stores the papers that exist today and mails nothing. It reads about 140 listing pages from BIS and takes a few minutes. Start it on the page `/admin`, after setting `ADMIN_TOKEN` in `.env`, or run:
+Open <http://127.0.0.1:8099>. The site is empty until the first check, which stores the papers that exist today and mails nothing. It reads about 140 listing pages from BIS and takes a few minutes. `run_local.sh` does not start it by itself. Set `ADMIN_TOKEN` in `.env`, restart the app, and start the check on the page `/admin` or with:
 
 ```sh
 export ADMIN_TOKEN=...    # the same value as in .env
 curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" 'http://127.0.0.1:8099/admin/run?send_email=false'
 ```
 
-Without `ADMIN_TOKEN`, the admin functions are off.
+The app reads `.env` only when it starts. Without `ADMIN_TOKEN`, the admin functions are off.
 
 ## Deploy step by step
 
@@ -153,7 +153,7 @@ These decide how a check behaves:
 | Variable | Default | Meaning |
 |---|---|---|
 | `UI_LANG` | `en` | Language of the interface and the digest: `en` or `zh` |
-| `CHECK_BUDGET_SECONDS` | `3600`, or `600` with `EXTERNAL_MAILER=true` | Time limit for one check; `0` means no limit. Papers that were not reached wait for the next check |
+| `CHECK_BUDGET_SECONDS` | `3600`, or `600` with `EXTERNAL_MAILER=true` | Time limit in seconds for one check; `0` means no limit. New papers whose page was not reached in time are mailed without an abstract, and the site gets it at the next check |
 | `FETCH_RETRIES` | `3` | Extra attempts after a timeout, 429 or 5xx |
 | `FETCH_MAX_WAIT_SECONDS` | `60` | Longest wait before another attempt. If BIS asks for a longer pause, the check stops sending requests |
 | `RETRY_REPORTED` | `20` | How many older papers to complete after each check: those mailed without an abstract, then those stored by an earlier version |
@@ -226,9 +226,9 @@ To see a digest without sending anything:
 
 The app walks the paginated BIS publications listing and queries paper pages, stores identifiers in SQLite, and compares each list with the existing baseline. Minimum-list-size checks help detect incomplete responses. Priorities combine JEL classifications, topics, abstract completeness and page count; see [Change the ranking](#change-the-ranking). Rankings express system rules, not the authors' views.
 
-**Delivery.** Papers count as reported only after a digest was sent; if that fails, they are part of the next one. Without a mail account, the archive and the website count as the delivery. A check without email marks nothing as reported. If the process dies while a mail is being sent, nobody can tell whether it arrived, so exactly one delivery cannot be guaranteed.
+**Delivery.** Papers count as reported only after a digest was sent; if that fails, they are part of the next one. Without a mail account, the archive and the website count as the delivery; with an incomplete one, such as a password but no `MAIL_TO`, new papers wait until it is complete. A check without email marks nothing as reported. If the process dies while a mail is being sent, nobody can tell whether it arrived, so exactly one delivery cannot be guaranteed.
 
-The BIS website can change without notice, which may break retrieval. A full check currently requests about 140 listing pages, using a configurable delay; if the advertised total changes or the parsed count is incomplete, the check fails without changing the baseline. BIS also lists supplemental appendices without a working-paper number; those are counted for completeness but are not treated as separate papers. Duplicate series numbers are combined only when dates match and either titles or author sets agree; ambiguous conflicts stop the check. Tests use saved page fixtures; they detect regressions against those snapshots but do **not** detect an upstream change by themselves. Review service logs and verify live behavior separately.
+The BIS website can change without notice, which may break retrieval. A full check currently requests about 140 listing pages, using a configurable delay. If the total changes on the way, the app reads the list once more; if the count still does not match, the check fails and nothing is stored. BIS also lists supplemental appendices without a working-paper number; those are counted for completeness but are not treated as separate papers. Duplicate series numbers are combined only when dates match and either titles or author sets agree; ambiguous conflicts stop the check. Tests use saved page fixtures; they detect regressions against those snapshots but do **not** detect an upstream change by themselves. Review service logs and verify live behavior separately.
 
 The optional `/thesis` collection contains existing **Chinese-language research notes**. Their review statuses describe the project's checks, not a guarantee of accuracy. Verify figures and attribution against the original paper before citing. Notes are unofficial, not BIS translations, and the BIS does not guarantee their accuracy or completeness. Each note links to its original source when the corresponding paper is available.
 

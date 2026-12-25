@@ -379,8 +379,12 @@ async def lifespan(app: FastAPI):
         log.info(
             _("SMTP_PASSWORD was entered in Gmail's grouped format; its spaces were removed")
         )
-    if config.EMAIL_ENABLED:
+    if config.MAIL_MISSING:
+        log.error(_("%s is not set, so digests cannot be sent; new papers wait until it is set"), ", ".join(config.MAIL_MISSING))
+    elif config.EMAIL_ENABLED:
         log.info(_("Email is on: %s:%d, %d recipients"), config.SMTP_HOST, config.SMTP_PORT, len(config.MAIL_TO))
+    elif config.SMTP_USER:
+        log.warning(_("SMTP_PASSWORD is not set, so no email is sent; new papers count as reported once they are in the archive"))
     else:
         log.info(_("Email is off"))
     scheduler.start(on_startup=_startup_check if config.RUN_ON_STARTUP else None)
@@ -696,7 +700,9 @@ def _freshness(conn: Any) -> dict[str, Any]:
         delivery["status"] == "failed"
         # 外部代发一小时还没回来确认
         or (delivery["status"] == "sending" and now - db.parse_utc(delivery["created_at"]) > timedelta(hours=1))
-    )
+    ) and db.has_unreported(conn, delivery)
+    if config.MAIL_MISSING and not scheduler.is_running():
+        undelivered = bool(db.unreported(conn))         # 漏填了变量，根本没有去发
     return {
         "last_success": last or None,
         "days_since_success": age.days if age else None,
@@ -869,8 +875,15 @@ def admin_refresh_pdf_links(
 #   1) prepare-digest —— 跑检查、开一条 external 投递记录、返回邮件内容
 #   2) confirm-delivery —— 代发方确认发出后才标记为已报告
 # 若第 2 步没来，启动对账会把这条 external 记录判为失败，下次重试。
+def _require_recipients() -> None:
+    """没有收件人时，代发方拿到的是一封发不出去的信，报错又只会说「返回的内容不对」。"""
+    if not config.MAIL_TO:
+        raise HTTPException(status_code=503, detail=_("MAIL_TO is not set on this service, so the digest has no recipients."))
+
+
 @app.post("/admin/prepare-digest", response_class=JSONResponse)
 def admin_prepare_digest(admin: None = Depends(require_admin)) -> dict[str, Any]:
+    _require_recipients()
     result = scheduler.run_locked("external-relay", send_email=False)
     if result.status == "error":
         raise HTTPException(status_code=500, detail=result.error)
@@ -911,6 +924,8 @@ def admin_preview_digest(
     这些论文早已被标记为已报告，这里只是借它们的内容排版，
     不会开投递记录，也不会影响去重。
     """
+    if config.EXTERNAL_MAILER:
+        _require_recipients()
     rows = db.list_papers(conn, limit=limit)
     if not rows:
         raise HTTPException(status_code=404, detail=_("No papers are indexed yet."))

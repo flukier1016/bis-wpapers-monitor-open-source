@@ -141,6 +141,55 @@ def test_undelivered_digest_is_visible(client, status, channel, hours, bad) -> N
     assert ("latest digest was not delivered" in client.get("/").text) is bad
 
 
+def test_the_warning_ends_when_nothing_waits_any_more(client) -> None:  # noqa: F811
+    """发信失败之后停用邮箱、改由归档算送达：论文都已报告，不能一直警告「没有送到」。"""
+    _run_finished(0)
+    with db.session() as store:
+        db.settle_delivery(store, db.open_delivery(store, 1, ["/publ/work1366", "/publ/work1369"]), "failed")
+    assert client.get("/healthz?strict=1").status_code == 503
+    with db.session() as store:
+        db.mark_reported(store, ["/publ/work1366"])
+    assert client.get("/healthz?strict=1").status_code == (503 if _waiting() else 200)
+    with db.session() as store:
+        db.mark_reported(store, _waiting())
+    assert client.get("/healthz?strict=1").status_code == 200
+    assert "latest digest was not delivered" not in client.get("/").text
+
+
+def _waiting() -> list[str]:
+    with db.session() as store:
+        return [row["path"] for row in db.unreported(store)]
+
+
+def test_a_forgotten_recipient_does_not_lose_the_digest(client, monkeypatch, lang) -> None:  # noqa: F811
+    """填了密码却漏了 MAIL_TO：以前当成「没配邮箱」，论文直接标成已报告，简报没人收到，以后也不会再发。"""
+    from app import pipeline
+    from test_pipeline import FakeClient, make_stub, use_client
+
+    use_client(monkeypatch, FakeClient([make_stub("1366")]))
+    monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)
+    monkeypatch.setattr(config, "SMTP_USER", "me@example.org")
+    monkeypatch.setattr(config, "SMTP_PASSWORD", "x")
+    monkeypatch.setattr(config, "MAIL_MISSING", ["MAIL_TO"])
+    with db.session() as store:
+        result = pipeline.run_check(store)
+    assert (result.delivered, result.email_status) == (False, lang(
+        "not sent (MAIL_TO is not set; papers remain unreported)", "未发信（没有设置 MAIL_TO，论文保持未报告）"))
+    assert _waiting() == result.new_paths != []
+    assert client.get("/healthz?strict=1").json()["status"] == "undelivered"
+    monkeypatch.setattr(mailer, "probe_egress", lambda: {})
+    login = client.post("/admin/check-smtp", headers=ADMIN).json()
+    assert (login["ok"], login["result"]) == (False, lang("Not set: MAIL_TO", "未设置：MAIL_TO")), "登录成功但没有收件人，不能说一切正常"
+
+    monkeypatch.setattr(config, "MAIL_MISSING", [])
+    monkeypatch.setattr(config, "MAIL_TO", ["me@example.org"])
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(mailer, "send_digest", lambda papers: (True, f"sent {len(papers)}"))
+    with db.session() as store:
+        assert pipeline.run_check(store).email_status == f"sent {result.new_count}", "补上之后一起发"
+    assert _waiting() == [] and client.get("/healthz?strict=1").status_code == 200
+
+
 def test_latest_digest_ignores_failed_checks(client) -> None:  # noqa: F811
     _run_finished(8, paths=("/publ/work1366",))
     _run_finished(1, status="error", paths=("/publ/work1369",))
@@ -195,6 +244,20 @@ def relay(client, monkeypatch):  # noqa: F811
     with db.session() as store:
         db.mark_reported(store, [r["path"] for r in db.unreported(store)])
     return client
+
+
+def test_the_relay_is_told_that_the_recipients_are_missing(relay, monkeypatch, lang) -> None:
+    """以前返回空的收件人列表，工作流只会说「返回的内容不对，接口可能变了」。"""
+    monkeypatch.setattr(config, "MAIL_TO", [])
+    runs = relay.get("/runs").text
+    assert lang("MAIL_TO is not set", "没有设置 MAIL_TO") in runs
+    for path in ("/admin/prepare-digest", "/admin/preview-digest"):
+        answer = relay.post(path, headers=ADMIN)
+        assert answer.status_code == 503 and "MAIL_TO" in answer.json()["detail"]
+    with db.session() as store:
+        assert db.last_run(store) is None and db.last_delivery(store) is None, "没有白跑一次检查"
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", False)
+    assert relay.post("/admin/preview-digest", headers=ADMIN).status_code == 200, "没配邮件的站也能看样张"
 
 
 def _status(client) -> str:  # noqa: F811

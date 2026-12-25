@@ -108,7 +108,9 @@ case "$code" in
     if [ -n "$edge_msg" ]; then
       fail "Service not responding" "Railway answered HTTP ${code} (${edge_msg}): the deployment exists, but the app is not up or has crashed. See the deployment logs."
     fi
-    fail "Service unavailable" "${path} returned HTTP ${code}: ${msg:-$snippet}"
+    # The app itself answers 503 only when one of its settings is missing, and names it
+    [ "$code" = 503 ] && [ -n "$msg" ] && fail "Service not configured" "$msg"
+    fail "Service unavailable" "${path} returned HTTP ${code}: $snippet"
     ;;
   *)
     fail "Request failed" "${path} returned HTTP ${code}: ${msg:-$snippet}"

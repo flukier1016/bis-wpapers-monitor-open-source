@@ -205,6 +205,13 @@ def probe_egress() -> dict[str, str]:
     return results
 
 
+def _not_set() -> str:
+    """发信要用、却还空着的变量。收件人也算：登录没问题而没有收件人，简报一样发不出去。"""
+    needed = {"SMTP_USER": config.SMTP_USER, "SMTP_PASSWORD": config.SMTP_PASSWORD, "MAIL_TO": config.MAIL_TO}
+    names = [name for name, value in needed.items() if not value]
+    return _("Not set: {names}").format(names=", ".join(names)) if names else ""
+
+
 def check_login() -> tuple[bool, str]:
     """只验证 SMTP 能否登录，**不发送任何邮件**。
 
@@ -213,8 +220,8 @@ def check_login() -> tuple[bool, str]:
     Gmail 最常见的失败是 535 —— 多半是把网页上分四组显示的应用专用密码
     连空格一起复制了，或者用了账号登录密码而非应用专用密码。
     """
-    if not (config.SMTP_USER and config.SMTP_PASSWORD):
-        return False, _("SMTP_USER or SMTP_PASSWORD is not set")
+    if missing := _not_set():
+        return False, missing
 
     used_ipv4 = False
     try:
@@ -243,8 +250,8 @@ def check_login() -> tuple[bool, str]:
 
 def send_test() -> tuple[bool, str]:
     """/admin/test-email 用：验证 SMTP 配置是否可用。"""
-    if not config.EMAIL_ENABLED:
-        return False, _("skipped (SMTP not configured)")
+    if missing := _not_set():
+        return False, missing
     first = _("This is a test email from bis-wpapers-monitor.")
     second = _("Sent at {time}").format(time=render.stamp())
     return _send(_build(_("Test email"), f"{first}\n{second}\n", f"<p>{first}</p><p>{second}</p>"))

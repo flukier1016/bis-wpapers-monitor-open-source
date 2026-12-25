@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -112,3 +113,58 @@ def test_a_failed_weekly_check_is_tried_again_the_same_day(monkeypatch, caplog) 
         assert waiting() is None, "没配邮箱时没有信可补"
     finally:
         scheduler.shutdown()
+
+
+def test_a_check_that_crashes_is_tried_again_too(monkeypatch, caplog) -> None:
+    """例如数据库正被备份程序锁着。异常漏出去的话，当天就不会再试。"""
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", False)
+
+    def locked(trigger: str) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(scheduler, "run_locked", locked)
+    running = scheduler.start()
+    try:
+        scheduler._job()
+        assert running.get_job("retry-bis-check").args == (1,)
+        assert "database is locked" in caplog.text
+    finally:
+        scheduler.shutdown()
+
+
+@pytest.mark.parametrize("missing, user, enabled, level, text", [
+    (["MAIL_TO"], "me@example.org", False, "ERROR", "MAIL_TO is not set, so digests cannot be sent"),
+    ([], "me@example.org", False, "WARNING", "SMTP_PASSWORD is not set, so no email is sent"),
+    ([], "", False, "INFO", "Email is off"),
+    ([], "me@example.org", True, "INFO", "Email is on"),
+])
+def test_the_log_says_whether_mail_will_be_sent(tmp_path, monkeypatch, caplog, missing, user, enabled, level, text) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    for name, value in (("DATA_DIR", tmp_path), ("DB_PATH", tmp_path / "t.db"), ("RUN_ON_STARTUP", False), ("MAIL_MISSING", missing),
+                        ("SMTP_USER", user), ("EMAIL_ENABLED", enabled)):
+        monkeypatch.setattr(config, name, value)
+    with caplog.at_level("INFO"), TestClient(app):
+        pass
+    assert [r.levelname for r in caplog.records if text in r.getMessage()] == [level]
+
+
+def test_two_processes_may_upgrade_the_same_database(tmp_path) -> None:
+    """另一个进程在「看有哪些列」和「补列」之间抢先补上了：以前会报 duplicate column name，启动失败。"""
+    class Slower(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.startswith("ALTER TABLE"):
+                super().execute(sql, *args)
+            return super().execute(sql, *args)
+
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as store:
+        store.execute("CREATE TABLE papers (path TEXT PRIMARY KEY, pub_date TEXT, reported_at TEXT, detail_fetched INTEGER)")
+    store = sqlite3.connect(path, factory=Slower)
+    store.row_factory = sqlite3.Row
+    db.init(store)
+    assert {"teaser", "topics", "parser"} <= {row["name"] for row in store.execute("PRAGMA table_info(papers)")}
+    with pytest.raises(sqlite3.OperationalError):
+        db.ensure_columns(store, "papers", {"broken": "TEXT PRIMARY KEY"})     # 别的错误照样报出来

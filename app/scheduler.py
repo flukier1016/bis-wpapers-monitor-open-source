@@ -58,7 +58,11 @@ def is_running() -> bool:
 
 def _job(retry: int = 0) -> None:
     """定时检查。没成功就安排当天再试；下一次尝试会把没报告的论文一并带上，不会漏也不会重。"""
-    result = run_locked("retry" if retry else "schedule")
+    try:
+        result = run_locked("retry" if retry else "schedule")
+    except Exception:           # 例如库正被别的进程锁着：和检查失败一样，过一会儿再试
+        log.exception(_("The check failed"))
+        result = pipeline.RunResult(status="error")
     unsent = config.EMAIL_ENABLED and result.new_count > 0 and not result.delivered
     if (result.status == "ok" and not unsent) or _scheduler is None or not _scheduler.running:
         return

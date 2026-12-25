@@ -158,7 +158,12 @@ def ensure_columns(
     added: list[str] = []
     for name, ddl in columns.items():
         if name not in existing:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc):
+                    raise
+                continue            # 同时打开这份库的另一个进程刚补上
             added.append(name)
     if added:
         log.info(_("Added columns to table %s: %s"), table, ", ".join(added))
@@ -693,6 +698,14 @@ def settle_delivery(
 
 def last_delivery(conn: sqlite3.Connection) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM deliveries ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def has_unreported(conn: sqlite3.Connection, delivery: sqlite3.Row) -> bool:
+    """这次投递里还有没有没报告的论文。发信失败之后停用了邮箱、改由归档算送达的话，就没有了。"""
+    return conn.execute(
+        "SELECT 1 FROM papers WHERE reported_at IS NULL"
+        " AND path IN (SELECT value FROM json_each(?)) LIMIT 1", (delivery["paths"] or "[]",)
+    ).fetchone() is not None
 
 
 def set_email_status(conn: sqlite3.Connection, run_id: int, status: str) -> None:

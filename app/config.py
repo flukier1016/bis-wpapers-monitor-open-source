@@ -24,18 +24,33 @@ def _bool(name: str, default: bool = False) -> bool:
     return _str(name, str(default)).lower() in {"1", "true", "yes", "on"}
 
 
-def _float(name: str, default: float) -> float:
-    try:
-        return float(_str(name) or default)
-    except ValueError:
-        return default
+def _wrong(name: str, value: str, default: object) -> None:
+    """写错的值退回默认值，不让整个服务起不来；但要留下日志，否则没人知道自己写的没生效。"""
+    logging.getLogger(__name__).error(_("%s=%s is not a valid value; using %s"), name, value, default)
 
 
-def _int(name: str, default: int) -> int:
+def _float(name: str, default: float, low: float = float("-inf"), high: float = float("inf")) -> float:
+    raw = _str(name)
     try:
-        return int(_str(name) or default)
+        value = float(raw or default)
+        if low <= value <= high:
+            return value
     except ValueError:
-        return default
+        pass
+    _wrong(name, raw, default)
+    return default
+
+
+def _int(name: str, default: int, low: int = 0, high: int = 1_000_000) -> int:
+    raw = _str(name)
+    try:
+        value = int(raw or default)
+        if low <= value <= high:
+            return value
+    except ValueError:
+        pass
+    _wrong(name, raw, default)
+    return default
 
 
 def _list(name: str) -> list[str]:
@@ -99,7 +114,7 @@ STALE_AFTER_DAYS = _int("STALE_AFTER_DAYS", 8)
 MIN_BASELINE_PAPERS = _int("MIN_BASELINE_PAPERS", 500)
 # 增量检查时，列表长度不得低于上次成功运行的这个比例，否则视为残缺响应。
 # 若不设防，一次部分响应会让大量已知论文"消失"，下次再被当成新论文重发一遍。
-MIN_LIST_RATIO = _float("MIN_LIST_RATIO", 0.9)
+MIN_LIST_RATIO = _float("MIN_LIST_RATIO", 0.9, 0, 1)
 
 # ---------------------------------------------------------------- 调度
 def _timezone(name: str, default: str = "Asia/Shanghai") -> str:
@@ -109,16 +124,38 @@ def _timezone(name: str, default: str = "Asia/Shanghai") -> str:
         ZoneInfo(raw)
         return raw
     except Exception:
-        logging.getLogger(__name__).error(
-            _("Unknown time zone %r; using %s. Check the TIMEZONE variable."), raw, default
-        )
+        _wrong(name, raw, default)
         return default
 
 
+_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _weekday(name: str, default: str = "mon") -> str:
+    """mon 到 sun，也可以写成 mon,thu 或 mon-fri。
+
+    全称（Monday）照样认。数字换成名字：APScheduler 里 0 是周一，cron 里 1 才是周一，
+    换过之后，日志和 /runs 页面上一眼就能看出到底是哪天。
+    """
+    raw = _str(name, default)
+    value = re.sub(r"\b(mon|tue|wed|thu|fri|sat|sun)(?:s|nes|rs|ur)?day\b", r"\1", raw.lower())
+    if re.fullmatch(r"[0-6](?:[-,][0-6])*", value):
+        value = re.sub(r"\d", lambda digit: _DAYS[int(digit.group())], value)
+    if value != default:
+        from apscheduler.triggers.cron import CronTrigger
+
+        try:
+            CronTrigger(day_of_week=value)
+        except ValueError:
+            _wrong(name, raw, default)
+            return default
+    return value
+
+
 TIMEZONE = _timezone("TIMEZONE")
-CRON_DAY_OF_WEEK = _str("CRON_DAY_OF_WEEK", "mon")
-CRON_HOUR = _int("CRON_HOUR", 9)
-CRON_MINUTE = _int("CRON_MINUTE", 0)
+CRON_DAY_OF_WEEK = _weekday("CRON_DAY_OF_WEEK")
+CRON_HOUR = _int("CRON_HOUR", 9, 0, 23)
+CRON_MINUTE = _int("CRON_MINUTE", 0, 0, 59)
 # 服务启动时是否立刻跑一次（首次部署用来播种基线）
 RUN_ON_STARTUP = _bool("RUN_ON_STARTUP", True)
 
@@ -178,6 +215,24 @@ MAIL_SUBJECT_PREFIX = _str("MAIL_SUBJECT_PREFIX", "[BIS Working Papers]")
 MAIL_ON_EMPTY = _bool("MAIL_ON_EMPTY", False)
 
 EMAIL_ENABLED = bool(SMTP_USER and SMTP_PASSWORD and MAIL_TO)
+
+
+def _mail_missing() -> list[str]:
+    """想发信、却漏填了的变量。
+
+    填了密码，或者由外部代发，就是要发信的。这时把漏填的也当成「没配邮箱」的话，
+    论文会直接标成已报告：简报没人收到，以后补上了也不会再发。
+    """
+    if EXTERNAL_MAILER:
+        needed = {"MAIL_TO": MAIL_TO}
+    elif SMTP_PASSWORD:
+        needed = {"SMTP_USER": SMTP_USER, "MAIL_TO": MAIL_TO}
+    else:
+        needed = {}
+    return [name for name, value in needed.items() if not value]
+
+
+MAIL_MISSING = _mail_missing()
 
 # ---------------------------------------------------------------- 站点
 def _address(name: str) -> str:

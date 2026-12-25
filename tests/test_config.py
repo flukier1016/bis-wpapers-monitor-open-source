@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import importlib
+import re
+from pathlib import Path
 
 import pytest
 
@@ -173,3 +175,48 @@ def test_a_site_address_without_a_scheme_is_completed(monkeypatch) -> None:
     for raw, expected in (("papers.example.org/", "https://papers.example.org"), ("http://10.0.0.5:8099", "http://10.0.0.5:8099"),
                           ("HTTPS://papers.example.org", "HTTPS://papers.example.org"), ("", "")):
         assert _reload(monkeypatch, PUBLIC_URL=raw).PUBLIC_URL == expected
+
+
+@pytest.mark.parametrize("raw, day", [
+    ("Monday", "mon"), ("wednesday", "wed"), ("Thursday,saturday", "thu,sat"), ("mon-fri", "mon-fri"), ("tue", "tue"), ("*", "*"),
+    ("1", "tue"), ("0-4", "mon-fri"), ("", "mon"),
+])
+def test_the_day_of_the_week_may_be_written_in_several_ways(monkeypatch, raw, day) -> None:
+    """数字按 APScheduler 的算法，0 是周一；换成名字之后，日志和 /runs 上看得出是哪天。"""
+    assert _reload(monkeypatch, CRON_DAY_OF_WEEK=raw).CRON_DAY_OF_WEEK == day
+
+
+@pytest.mark.parametrize("name, raw, default", [
+    ("CRON_DAY_OF_WEEK", "someday", "mon"), ("CRON_DAY_OF_WEEK", "fri-mon", "mon"), ("CRON_HOUR", "25", 9), ("CRON_HOUR", "9am", 9),
+    ("CRON_MINUTE", "60", 0), ("TIMEZONE", "Peking", "Asia/Shanghai"), ("MIN_LIST_RATIO", "90", 0.9), ("MIN_LIST_RATIO", "nan", 0.9),
+    ("FETCH_DELAY_MS", "-1", 400), ("SMTP_PORT", "ssl", 587),
+])
+def test_a_wrong_value_is_reported_and_replaced(monkeypatch, caplog, name, raw, default) -> None:
+    """以前有的让服务起不来，有的悄悄换成默认值。"""
+    from apscheduler.triggers.cron import CronTrigger
+
+    cfg = _reload(monkeypatch, **{name: raw})
+    assert getattr(cfg, name) == default
+    assert f"{name}={raw} is not a valid value; using {default}" in caplog.text
+    CronTrigger(day_of_week=cfg.CRON_DAY_OF_WEEK, hour=cfg.CRON_HOUR, minute=cfg.CRON_MINUTE, timezone=cfg.TIMEZONE)
+
+
+@pytest.mark.parametrize("env, missing", [
+    ({}, []), ({"MAIL_TO": "a@example.org"}, []), ({"SMTP_USER": "a@example.org", "MAIL_TO": "a@example.org"}, []),
+    ({"SMTP_USER": "a@example.org", "SMTP_PASSWORD": "x"}, ["MAIL_TO"]),
+    ({"SMTP_PASSWORD": "x"}, ["SMTP_USER", "MAIL_TO"]),
+    ({"EXTERNAL_MAILER": "true"}, ["MAIL_TO"]), ({"EXTERNAL_MAILER": "true", "MAIL_TO": "a@example.org"}, []),
+    ({"SMTP_USER": "a@example.org", "SMTP_PASSWORD": "x", "MAIL_TO": "a@example.org"}, []),
+])
+def test_an_incomplete_mail_account_is_not_the_same_as_none(monkeypatch, env, missing) -> None:
+    assert _reload(monkeypatch, **env).MAIL_MISSING == missing
+
+
+def test_every_variable_is_in_the_example_file() -> None:
+    """README 说 .env.example 里列着全部变量。"""
+    root = Path(__file__).resolve().parent.parent
+    code = "".join((root / "app" / name).read_text(encoding="utf-8") for name in ("config.py", "i18n.py"))
+    used = set(re.findall(r'(?:_[a-z]+|getenv)\(\s*"([A-Z][A-Z_]+)"', code))
+    example = re.findall(r"^(?:# )?([A-Z][A-Z_]+)=", (root / ".env.example").read_text(encoding="utf-8"), re.M)
+    assert {"UI_LANG", "SMTP_PASSWORD", "MAIL_TO", "CRON_HOUR", "TIMEZONE", "PUBLIC_URL"} <= used
+    assert set(example) == used and len(example) == len(set(example))
