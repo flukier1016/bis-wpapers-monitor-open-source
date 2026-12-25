@@ -12,7 +12,7 @@
   <div class="stat"><b>{{ stats.with_detail }}</b><span>{{ _("Abstracts fetched") }}</span></div>
   <div class="stat"><b><a href="/thesis">{{ zh_count }}</a></b><span>{{ _("Chinese research notes") }}</span></div>
   <div class="stat"><b>{{ stats.latest_date }}</b><span>{{ _("Latest publication") }}</span></div>
-  <div class="stat"><b style="font-size:var(--t-sm);line-height:1.5">{{ next_run }}</b><span>{{ _("Next check") }}</span></div>
+  <div class="stat"><b class="stat-text">{{ next_run }}</b><span>{{ _("Next check") }}</span></div>
 </div>
 
 {% if running %}
@@ -45,7 +45,7 @@
 
 <form class="search" method="get" action="/" role="search">
   <input type="search" name="q" value="{{ filters.q }}" data-search-input
-         placeholder="{{ _("Search titles, authors, abstracts or keywords… (press / to focus)") }}"
+         placeholder="{{ _("Title, author, abstract or keyword") }}" title="{{ _("Press / to search") }}"
          aria-label="{{ _("Search papers") }}">
   <input type="text" name="jel" value="{{ filters.jel }}" placeholder="{{ _("JEL, e.g. E52") }}"
          aria-label="{{ _("Filter by JEL classification") }}" class="search-jel">
@@ -60,7 +60,7 @@
     <select name="tier" aria-label="{{ _("Priority") }}">
       <option value="">{{ _("Any priority") }}</option>
       {% for name in ("high", "medium", "low") %}
-      <option value="{{ name }}"{{ " selected" if name == filters.tier }}>{{ tier_label(name) }}</option>
+      <option value="{{ name }}"{{ " selected" if name == filters.tier }}>{{ _("{level} priority").format(level=tier_label(name)) }}</option>
       {% endfor %}
     </select>
     {% if options.topics or filters.topic %}
@@ -106,7 +106,7 @@
       <th scope="col">{{ _("Number") }}</th>
       <th scope="col">{{ _("Title") }}</th>
       <th scope="col">{{ _("Authors") }}</th>
-      <th scope="col">{{ _("Publication date") }}</th>
+      <th scope="col">{{ _("Published") }}</th>
       <th scope="col">{{ _("Length") }}</th>
     </tr>
   </thead>

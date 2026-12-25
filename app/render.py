@@ -417,7 +417,7 @@ h1{font-size:21px;margin:0 0 6px;}
 h2{font-size:17px;margin:0 0 10px;color:#111;}
 h3{font-size:14px;margin:18px 0 4px;color:#0b4f6c;text-transform:none;}
 .meta{font-size:13px;color:#6b7280;margin:0 0 4px;}
-.prov{font-size:12px;color:#8a94a3;font-style:italic;margin:0 0 6px;}
+.prov{font-size:12px;color:#5f6673;font-style:italic;margin:0 0 6px;}
 p{margin:0 0 10px;}
 table{border-collapse:collapse;width:100%;font-size:13px;}
 th,td{border:1px solid #e3e5e8;padding:7px 9px;text-align:left;vertical-align:top;}
@@ -430,7 +430,10 @@ th{background:#f7f8fa;font-weight:600;}
 .b-lo{background:#eef2f6;color:#4b5563;}
 a{color:#0b63ce;text-decoration:none;}
 ul{margin:0 0 12px;padding-left:20px;font-size:13px;}
-.foot{font-size:12px;color:#8a94a3;text-align:center;padding:6px 0 20px;}
+.foot{font-size:12px;color:#5f6673;text-align:center;padding:6px 0 20px;}
+.scroll{overflow-x:auto;}
+.no{white-space:nowrap;}
+@media (max-width:600px){.wrap{padding:12px 8px;}.card{padding:14px;}.more{display:none;}}
 """
 
 _TIER_CLASS = {"high": "b-hi", "medium": "b-mid", "low": "b-lo"}
@@ -483,10 +486,11 @@ def to_html(papers: Sequence[dict[str, Any]], *, title: str = "", checked: str =
         return "".join(out)
 
     if len(papers) > 1:
-        add(f"<div class='card'><h2>{_h(_('Summary (ranked by reading priority)'))}</h2><table>")
-        add("<tr><th>#</th>" + "".join(f"<th>{_h(name)}</th>" for name in (
-            _("Priority"), _("Number"), _("Title"), _("Authors"), _("Publication date"), _("Ranking rationale"),
-        )) + "</tr>")
+        add(f"<div class='card'><h2>{_h(_('Summary (ranked by reading priority)'))}</h2><div class='scroll'><table>")
+        # 手机上放不下的几列（class=more）收起来，下面每篇里都有
+        add("<tr><th>#</th>" + "".join(f"<th>{_h(name)}</th>" for name in (_("Priority"), _("Number"), _("Title")))
+            + "".join(f"<th class='more'>{_h(name)}</th>" for name in (_("Authors"), _("Publication date"), _("Ranking rationale")))
+            + "</tr>")
         for i, p in enumerate(papers, 1):
             score = int(p.get("relevance") or 0)
             tier = scoring.tier(score)
@@ -496,11 +500,11 @@ def to_html(papers: Sequence[dict[str, Any]], *, title: str = "", checked: str =
             add(
                 f"<tr><td>{i}</td>"
                 f"<td><span class='badge {_TIER_CLASS[tier]}'>{_h(scoring.tier_label(tier))} {score}</span></td>"
-                f"<td>No {_h(p['series'])}</td><td>{title}</td>"
-                f"<td>{_h(_authors(p))}</td><td>{_h(p.get('pub_date') or '—')}</td>"
-                f"<td>{_h(p.get('relevance_why') or '—')}</td></tr>"
+                f"<td class='no'>No {_h(p['series'])}</td><td>{title}</td>"
+                f"<td class='more'>{_h(_authors(p))}</td><td class='more'>{_h(p.get('pub_date') or '—')}</td>"
+                f"<td class='more'>{_h(p.get('relevance_why') or '—')}</td></tr>"
             )
-        add("</table>")
+        add("</table></div>")
         add(f"<div class='note'>{_h(ranking_note())}</div></div>")
 
     add(f"<div class='card'><div class='note'>{_h(coverage_note())}</div></div>")

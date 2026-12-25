@@ -47,7 +47,7 @@ def _found(conn, **filters) -> list[str]:
     ("hordahl", ["1404"]), ("HÖRDAHL peter", ["1404"]), ("jorgensen", ["1403"]), ("data set", ["1404", "1403", "1310"]),
     ("100%", ["1403"]), ("%", ["1403"]), ("_", []), ("capital & weights", ["1403"]), ("e52", ["1310"]),
     ("1404", ["1404"]), ("No 1404", ["1404"]), ("wp1404", ["1404"]), ("#1404", ["1404"]), ("Working Paper No. 42", ["42"]),
-    ("no 0042", ["42"]), ("no 4", []), ("", ["1404", "1403", "1310", "42"]), (" \u00a0\u200b ", ["1404", "1403", "1310", "42"]),
+    ("no 0042", ["42"]), ("no 4", []), ("42", ["42"]), ('"data set text"', []), ("", ["1404", "1403", "1310", "42"]), (" \u00a0\u200b ", ["1404", "1403", "1310", "42"]),
     ("dollar\u00a0fun\u200bding", ["1404", "1310"]), ("'; DROP TABLE papers; --", []),
 ])
 def test_words_match_in_any_order(conn, query, expected) -> None:
@@ -62,7 +62,7 @@ def test_typographic_variants_do_not_matter(conn) -> None:
 
 @pytest.mark.parametrize("jel, expected", [
     ("E52", ["1310"]), ("e5", ["1310"]), ("E", ["1404", "1310"]), ("e43 f31", ["1404"]), ("E43, E52", []),
-    ("G21 - Banks; Mortgages", ["1403"]), ("mortgages", ["1403"]), ("5", ["1310"]), ("F3 ", ["1404"]), ("100%", []),
+    ("G21 - Banks; Mortgages", ["1403"]), ("mortgages", ["1403"]), ("5", ["1310"]), ("F3 ", ["1404"]), ("100%", []), ("%", []), ("_", []),
 ])
 def test_jel_filter_matches_the_start_of_a_code(conn, jel, expected) -> None:
     assert _found(conn, jel=jel) == expected
@@ -116,6 +116,7 @@ def test_the_form_keeps_what_was_chosen(site, lang) -> None:
                    'name="view" value="scored"', 'name="sort" value="relevance"'):
         assert chosen in form
     assert f'href="/?sort=relevance">{lang("Clear", "清除")}</a>' in form
+    assert re.search(lang(r"1 matching result\b", r"共 1 条匹配结果"), body)
     assert "Debt & <credit>" not in body and '<a href="/paper/1366">' in body
 
 

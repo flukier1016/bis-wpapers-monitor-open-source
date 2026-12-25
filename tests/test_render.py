@@ -170,3 +170,13 @@ def test_an_abstract_is_not_passed_off_as_findings() -> None:
         assert text.count("Whole abstract.") == 1 and "Key Takeaway" not in text
     for text in (render.to_markdown([paper | {"findings": "Result."}]), render.to_html([paper | {"findings": "Result."}])):
         assert "Key Takeaway" in text and text.count("Result.") == 2
+
+
+def test_the_summary_table_fits_a_phone() -> None:
+    """七列的表在手机上会把整封邮件撑宽；收起的三列在下面每篇里都有。"""
+    page = render.to_html([PAPER, {**PAPER, "series": "1368"}])
+    assert re.search(r"@media \(max-width:600px\)\{[^@]*\.more\{display:none;\}", page)
+    assert page.count("<th class='more'>") == 3 and page.count("<td class='more'>") == 6
+    summary, papers = page.split("</table>")
+    for detail in ("Stefan Avdjiev, Bryan Hardy", "2026-07-16", "JEL matches F3"):
+        assert detail in summary and detail in papers

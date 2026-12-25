@@ -119,7 +119,7 @@ def shutdown(timeout: float = 25.0) -> None:
 
 def next_run_time() -> str:
     if config.EXTERNAL_MAILER:
-        return _("Driven by GitHub Actions (see the workflow schedule)")
+        return _("Set by GitHub Actions")
     if not _scheduler:
         return _("Not started")
     job = _scheduler.get_job("weekly-bis-check")

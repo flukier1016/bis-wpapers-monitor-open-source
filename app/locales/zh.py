@@ -82,8 +82,8 @@ CATALOG: dict[str, str] = {
     "Listed {count}": "列表 {count} 篇",
     "New papers": "新论文",
     "(baseline, no digest sent)": "（基线播种，不发简报）",
-    "Search titles, authors, abstracts or keywords… (press / to focus)":
-        "搜索标题 / 作者 / 摘要 / 关键词…（按 / 聚焦）",
+    "Title, author, abstract or keyword": "标题、作者、摘要或关键词",
+    "Press / to search": "按 / 开始搜索",
     "Search papers": "搜索论文",
     "JEL, e.g. E52": "JEL，如 E52",
     "Filter by JEL classification": "按 JEL 分类筛选",
@@ -227,7 +227,7 @@ CATALOG: dict[str, str] = {
     "Baseline": "基线播种",
     "An error occurred; check private server logs.": "运行出错，详情见服务器日志。",
     "No runs yet.": "还没有运行记录。",
-    "Driven by GitHub Actions (see the workflow schedule)": "由 GitHub Actions 驱动（时间见工作流）",
+    "Set by GitHub Actions": "由 GitHub Actions 安排",
     "Not started": "未启动",
     "Not scheduled": "未排程",
 
@@ -359,10 +359,10 @@ CATALOG: dict[str, str] = {
     "{file} is not used: {error}. The built-in rules apply.": "没有采用 {file}：{error}。目前用的是内置规则。",
     "These rules come from {file}.": "规则来自 {file}。",
     "{score} or more": "{score} 分及以上",
-    "less than that": "其余",
+    "below {score}": "不到 {score}",
     "The longest matching code counts. Codes such as E43 and E44 form one group; the best {groups} groups add up to {points} points at most.":
         "按最具体的代码计分。E43、E44 这样的算同一组，只取分数最高的 {groups} 组，合计最多 {points} 分。",
-    "Points count {title} times in the title, {keywords} times in the keywords and {text} times in the text; each topic counts once.":
+    "Points are multiplied by {title} in the title, by {keywords} in the keywords and by {text} in the text. Each topic counts once.":
         "出现在标题里按 {title} 倍计，关键词里按 {keywords} 倍，正文里按 {text} 倍；每个主题词只计一次。",
     "Skipped phrases: {phrases}": "不计入的说法：{phrases}",
     "Structure and length": "结构和篇幅",

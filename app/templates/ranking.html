@@ -17,7 +17,7 @@
   <p>
     <span class="badge t-high">{{ tier_label("high") }}</span> {{ _("{score} or more").format(score=rules.high) }} ·
     <span class="badge t-medium">{{ tier_label("medium") }}</span> {{ _("{score} or more").format(score=rules.medium) }} ·
-    <span class="badge t-low">{{ tier_label("low") }}</span> {{ _("less than that") }}
+    <span class="badge t-low">{{ tier_label("low") }}</span> {{ _("below {score}").format(score=rules.medium) }}
   </p>
 </div>
 
@@ -33,7 +33,7 @@
 
 <div class="card">
   <h2>{{ _("Topics") }}</h2>
-  <p class="muted">{{ _("Points count {title} times in the title, {keywords} times in the keywords and {text} times in the text; each topic counts once.").format(title="%g" | format(rules.in_title), keywords="%g" | format(rules.in_keywords), text="%g" | format(rules.in_text)) }}</p>
+  <p class="muted">{{ _("Points are multiplied by {title} in the title, by {keywords} in the keywords and by {text} in the text. Each topic counts once.").format(title="%g" | format(rules.in_title), keywords="%g" | format(rules.in_keywords), text="%g" | format(rules.in_text)) }}</p>
   <div class="rule-grid">
     {% for term, weight, _pattern in rules.terms() %}
     <span>{{ term }} <b>{{ "%+d" | format(weight) }}</b></span>

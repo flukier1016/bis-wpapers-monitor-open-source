@@ -4,6 +4,7 @@ from __future__ import annotations
 import email
 import email.policy
 import socket
+import sqlite3
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -175,6 +176,7 @@ def test_wrapping_chinese_text() -> None:
     lines = render._wrap(text).splitlines()
     assert "".join(lines) == text and len(lines) == 4
     assert all(render._columns(line) <= 76 for line in lines)
+    assert render._wrap("字" * 38 + "，" + "后") == "字" * 37 + "\n字，后", "句读不能落到行首"
     assert render._wrap("one two", "  ") == "one two" and render._wrap("") == ""
     assert render._wrap("a\n\nb") == "a\n\nb", "分段保留"
 
@@ -240,3 +242,11 @@ def test_the_tool_without_a_database(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "none.db")
     assert digest_tool.main([]) == 2
     assert "Run a check first" in capsys.readouterr().err and not (tmp_path / "none.db").exists()
+
+
+def test_the_tools_cannot_write_to_the_database(site) -> None:
+    conn = db.connect_read_only(config.DB_PATH)
+    assert db.count_papers(conn) == 3
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        conn.execute("DELETE FROM papers")
+    conn.close()

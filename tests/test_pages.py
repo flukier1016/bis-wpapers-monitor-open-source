@@ -770,3 +770,50 @@ def test_pages_do_not_rely_on_global_functions(client) -> None:
     """脚本都包在函数里，写在标签上的 onclick 就找不到它们了。"""
     for path in ("/", "/paper/1366", "/thesis", "/runs", "/ranking", "/admin"):
         assert not re.search(r"<[^>]+\son(click|submit|change)=", client.get(path).text), path
+
+
+def _palettes() -> dict[str, dict[str, str]]:
+    css = (Path(__file__).resolve().parent.parent / "app/static/style.css").read_text(encoding="utf-8")
+    blocks = {
+        "light": r"\n:root \{(.*?)\n\}", "light, chosen": r':root\[data-theme="light"\] \{(.*?)\n\}',
+        "dark": r"prefers-color-scheme: dark\) \{\s+:root \{(.*?)\n  \}", "dark, chosen": r':root\[data-theme="dark"\] \{(.*?)\n\}',
+    }
+    colors = {name: dict(re.findall(r"--([\w-]+):\s*(#[0-9a-f]{3,6})\b", re.search(block, css, re.S).group(1))) for name, block in blocks.items()}
+    return {name: {key: "#" + "".join(c * 2 for c in value[1:]) if len(value) == 4 else value for key, value in found.items()}
+            for name, found in colors.items()}
+
+
+def _contrast(first: str, second: str) -> float:
+    def luminance(color: str) -> float:
+        parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        red, green, blue = (part / 12.92 if part <= 0.03928 else ((part + 0.055) / 1.055) ** 2.4 for part in parts)
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    high, low = sorted((luminance(first), luminance(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_colors_are_readable_by_day_and_by_night() -> None:
+    palettes = _palettes()
+    assert palettes["light"] == palettes["light, chosen"] and palettes["dark"] == palettes["dark, chosen"], "手动切换和跟随系统要一样"
+    for name, colors in palettes.items():
+        for text in ("ink", "ink-2", "muted", "accent", "ok", "danger-ink"):
+            for background in ("bg", "surface", "surface-2"):
+                assert _contrast(colors[text], colors[background]) >= 4.5, f"{name}: {text} on {background}"
+        for kind in ("accent", "warn", "danger"):
+            assert _contrast(colors[f"{kind}-ink"], colors[f"{kind}-soft"]) >= 4.5, f"{name}: {kind}"
+
+
+def test_run_history_shows_only_what_applies(client, monkeypatch, lang) -> None:
+    from app import config
+
+    with db.session() as store:
+        db.finish_run(store, db.start_run(store, "schedule"), status="ok")
+    body = client.get("/runs").text
+    schedule = lang("Schedule", "调度")
+    assert f"{schedule} <b>" in body
+    assert re.search(r'<td data-label="[^"]+" class="muted"></td>', body), "空备注在手机上要能收起"
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", True)
+    body = client.get("/runs").text
+    assert f"{schedule} <b>" not in body, "进程内的定时器关着，不该显示它的时间"
+    assert lang("Set by GitHub Actions", "由 GitHub Actions 安排") in body

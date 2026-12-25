@@ -4,7 +4,9 @@
 
 <div class="card">
   <h1>{{ _("Run history") }}</h1>
-  <p class="muted">{{ _("Schedule") }} <b>{{ cron }}</b> · {{ _("Next check") }} <b>{{ next_run }}</b></p>
+  <p class="muted">
+    {# 由 GitHub Actions 代发时，进程内的定时器是关着的，不显示它的时间 #}
+    {%- if not external_mailer %}{{ _("Schedule") }} <b>{{ cron }}</b> · {% endif %}{{ _("Next check") }} <b>{{ next_run }}</b></p>
   <p class="muted">
     {{ _("Email delivery") }}
     {% if external_mailer %}
@@ -47,9 +49,10 @@
       <td data-label="{{ _("Listed") }}" class="num">{{ r.listed_count }}</td>
       <td data-label="{{ _("New") }}" class="num"><b>{{ r.new_count }}</b></td>
       <td data-label="{{ _("Email") }}" class="muted">{{ r.email_status or '—' }}</td>
+      {# 没有备注时要是真正的空格子，手机上才会收起这一行 #}
       <td data-label="{{ _("Notes") }}" class="muted">
-        {%- if r.is_baseline %}{{ _("Baseline") }} {% endif %}
-        {%- if r.error %}<span class="bad">{{ r.error }}</span>{% endif %}
+        {%- if r.is_baseline %}{{ _("Baseline") }}{% endif %}
+        {%- if r.error %}<span class="bad">{{ r.error }}</span>{% endif -%}
       </td>
     </tr>
   {% else %}
