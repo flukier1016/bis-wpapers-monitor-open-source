@@ -13,10 +13,10 @@ cp .env.example .env
 ./run_local.sh
 ```
 
-Open <http://127.0.0.1:8099>. The site is empty until the first check, which stores the papers that exist today and mails nothing. It reads about 140 listing pages from BIS and takes a few minutes. `run_local.sh` does not start it by itself. Set `ADMIN_TOKEN` in `.env`, restart the app, and start the check on the page `/admin` or with:
+Open <http://127.0.0.1:8099>. The site is empty until the first check, which stores the papers that exist today and mails nothing. It reads about 140 listing pages from BIS and takes a few minutes. `run_local.sh` does not start it by itself. Set `ADMIN_TOKEN` in `.env`, restart the app, and start the check on the page `/admin`, or with this, where the token is the same as in `.env`:
 
 ```sh
-export ADMIN_TOKEN=...    # the same value as in .env
+export ADMIN_TOKEN=...
 curl -X POST -H "X-Admin-Token: $ADMIN_TOKEN" 'http://127.0.0.1:8099/admin/run?send_email=false'
 ```
 
@@ -168,6 +168,7 @@ The digest is planned for Mondays at 01:07 UTC. To change that, edit `cron` in [
 
 - **One process.** Run the app once per data folder, without `--workers`. Two copies would check at the same time and send the digest twice, so a second one waits for 30 seconds and then refuses to start. On Windows and on network drives without file locks, nothing stops it.
 - **PDF links of an old database.** BIS moved its files in August 2026. If you ran the monitor before that, repeat `curl -X POST -H "X-Admin-Token: YOUR_TOKEN" YOUR_SITE/admin/refresh-pdf-links` until it answers `"refreshed": 0`.
+- **Older papers.** The first check reads the pages of the newest 60 papers (`BACKFILL_RECENT`). The others have a title, authors and a date, but no abstract, JEL codes, topics or priority, so those filters leave them out. To read 100 more, newest first, which takes a few minutes: `curl -X POST -H "X-Admin-Token: YOUR_TOKEN" "YOUR_SITE/admin/backfill?limit=100"`.
 - **Secrets.** Use HTTPS for remote access, and send the admin token as a header, never in an address, because addresses end up in logs. Do not commit `.env`, the database or recipient lists.
 
 ## Settings
@@ -214,6 +215,8 @@ The built-in rules favor fixed income, FX and monetary policy. The page `/rankin
 
 4. Restart the app. Stored papers are scored again once.
 
+On Railway, the data directory is a volume that you cannot edit. Put the file into your copy of the repository instead, set `RANKING_FILE` to its name on the service, and look at the result on `/ranking`.
+
 A file with a mistake is not used: the built-in rules stay in place, and `/ranking` and the log say what is wrong.
 
 ## Pages, feed and formats
@@ -241,12 +244,12 @@ The home page, the feed and the JSON take the same filters:
 
 To follow only some papers, subscribe to a filtered list, for example `/feed.atom?tier=high` or `/feed.atom?jel=E5`.
 
-To see a digest without sending anything:
+To see a digest without sending anything: the latest one as plain text, one of papers that you choose (useful before the first digest), and the complete email for a mail client.
 
 ```sh
-.venv/bin/python tools/digest.py                             # the latest digest as plain text
-.venv/bin/python tools/digest.py --papers 1404 1403          # these papers; useful before the first digest
-.venv/bin/python tools/digest.py --format eml > digest.eml   # the complete email, for a mail client
+.venv/bin/python tools/digest.py
+.venv/bin/python tools/digest.py --papers 1404 1403
+.venv/bin/python tools/digest.py --format eml > digest.eml
 ```
 
 ## How it works

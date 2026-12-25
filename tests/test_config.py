@@ -254,3 +254,10 @@ def test_every_variable_is_in_the_example_file() -> None:
     example = re.findall(r"^(?:# )?([A-Z][A-Z_]+)=", (root / ".env.example").read_text(encoding="utf-8"), re.M)
     assert {"UI_LANG", "SMTP_PASSWORD", "MAIL_TO", "CRON_HOUR", "TIMEZONE", "PUBLIC_URL"} <= used
     assert set(example) == used and len(example) == len(set(example))
+
+
+def test_commands_in_the_readme_can_be_pasted() -> None:
+    """zsh（Mac 默认）在命令行里不认 # 注释，后半句会被当成参数。"""
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    blocks = re.findall(r"^ *```(?:sh|bash)\n(.*?)^ *```", readme, re.S | re.M)
+    assert blocks and [line for block in blocks for line in block.splitlines() if re.search(r"(^|\s)#", line)] == []
