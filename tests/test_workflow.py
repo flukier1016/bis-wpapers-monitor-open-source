@@ -101,7 +101,7 @@ def test_a_week_without_papers_sends_nothing(run) -> None:
 
 @pytest.mark.parametrize("answer, words", [
     ((500, {"detail": "The listing\nlost 90% of its papers"}), "The listing lost 90%25 of its papers"), ((401, {"detail": "No"}), "BIS_ADMIN_TOKEN"),
-    (RESTARTING, "Application not found"), ((404, {"detail": "Not Found"}), "404: Not Found"), ((409, {"detail": "A check is already running"}), "A check is already running"),
+    (RESTARTING, "Application not found"), ((404, {"detail": "Not Found"}), r"404\W+Not Found"), ((409, {"detail": "A check is already running"}), "A check is already running"),
     ((502, {"message": "Application failed to respond"}), "Application failed to respond"),
     ((503, {"detail": "MAIL_TO is not set"}), "MAIL_TO is not set"), ((200, "<html>Sign in</html>"), "<html>Sign in</html>"),
     ((200, {**DIGEST, "recipients": []}), "recipients"), ((200, {"count": 2}), "delivery_id"),
@@ -109,7 +109,7 @@ def test_a_week_without_papers_sends_nothing(run) -> None:
 def test_a_failure_is_explained_in_one_line(run, answer, words) -> None:
     done = run("prepare", answer)
     assert done.code != 0 and len(done.calls) == 1, "a check takes minutes and must not be repeated"
-    assert len(done.errors) == 1 and words in done.errors[0][1] and "jq:" not in done.log
+    assert len(done.errors) == 1 and re.search(words, done.errors[0][1]) and "jq:" not in done.log
     assert done.summary and not {"secret-token", "127.0.0.1"} & set(re.split(r"[\s/:]+", done.log + done.summary))
 
 

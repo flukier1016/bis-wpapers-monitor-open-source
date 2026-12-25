@@ -183,7 +183,7 @@ These decide how a check behaves:
 | `CHECK_BUDGET_SECONDS` | `3600`, or `600` with `EXTERNAL_MAILER=true` | Time limit in seconds for one check; `0` means no limit. New papers whose page was not reached in time are mailed without an abstract, and the site gets it at the next check |
 | `FETCH_RETRIES` | `3` | Extra attempts after a timeout, 429 or 5xx |
 | `FETCH_MAX_WAIT_SECONDS` | `60` | Longest wait before another attempt. If BIS asks for a longer pause, the check stops sending requests |
-| `RETRY_REPORTED` | `20` | How many older papers to complete after each check: those mailed without an abstract, then those stored by an earlier version |
+| `RETRY_REPORTED` | `20` | How many older papers to complete after each check: those of the last two months that still lack a section, the PDF link or JEL codes, and those stored by an earlier version |
 | `STALE_AFTER_DAYS` | `8` | Days without a successful check before the site warns |
 
 ### Change the ranking
