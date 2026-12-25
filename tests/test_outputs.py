@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import email
 import email.policy
+import re
 import socket
 import sqlite3
 import sys
@@ -35,6 +36,7 @@ def site(client, monkeypatch):  # noqa: F811
             db.insert_stub(store, PaperStub(f"/publ/work{series}", series, title, [], date), baseline=baseline)
             store.execute("UPDATE papers SET first_seen_at = ? WHERE series = ?", (seen, series))
         store.execute("UPDATE papers SET first_seen_at = '2026-07-13T08:00:00+00:00', relevance = 50 WHERE series = '1366'")
+        store.execute("UPDATE papers SET detail_at = first_seen_at WHERE detail_fetched = 1")
     return client
 
 
@@ -66,6 +68,40 @@ def test_the_feed_lists_new_arrivals_first(site) -> None:
     whole = ET.fromstring(answer.content)
     assert _text(whole, "updated") == "2026-12-21T08:00:00Z"
     assert whole.find("a:link[@rel='self']", ATOM).get("href") == "https://papers.example.org/feed.atom" == _text(whole, "id")
+
+
+def test_an_abstract_that_comes_later_updates_the_entry(site) -> None:
+    """阅读器靠 updated 判断要不要重新读。检查刚开始时读到的条目还没有摘要。"""
+    def updated(series: str) -> str:
+        return next(_text(e, "updated") for e in _entries(site.get("/feed.atom")) if _text(e, "id").endswith(f"work{series}.htm"))
+
+    with db.session() as conn:
+        conn.execute("UPDATE papers SET detail_fetched = 0, detail_at = '', first_seen_at = '2026-12-20T08:00:00+00:00'")
+        conn.execute("UPDATE papers SET is_baseline = (series != '1366')")
+    assert (updated("1366"), updated("1300")) == ("2026-12-20T08:00:00Z", "2025-01-15T00:00:00Z")
+    with db.session() as conn:
+        for series in ("1366", "1300"):
+            db.update_detail(conn, f"/publ/work{series}", PaperDetail(abstract="Now it is here."))
+        first = conn.execute("SELECT detail_at FROM papers WHERE series = '1366'").fetchone()[0]
+        conn.execute("UPDATE papers SET detail_at = '2026-12-21T09:00:00+00:00'")
+        db.update_detail(conn, "/publ/work1366", PaperDetail(abstract="Read once more."))
+    assert first[:4] >= "2026"
+    assert updated("1366") == updated("1300") == "2026-12-21T09:00:00Z", "再读一遍不算新消息"
+    with db.session() as conn:
+        conn.execute("UPDATE papers SET detail_at = '2026-12-20T08:05:00+00:00'")
+    assert updated("1300") == "2025-01-15T00:00:00Z", "和基线同一天补上的摘要不算新消息"
+
+
+def test_papers_without_a_score_are_not_called_unimportant(site, lang) -> None:
+    with db.session() as conn:
+        conn.execute("UPDATE papers SET detail_fetched = 0, relevance = 0, relevance_why = '' WHERE series = '1300'")
+        papers = [db.row_to_dict(db.get_paper(conn, f"/publ/work{series}")) for series in ("1300", "1366")]
+    entry = next(e for e in _entries(site.get("/feed.atom")) if _text(e, "id").endswith("work1300.htm"))
+    low = lang("Low (0)", "低（0）")
+    assert low not in _text(entry, "content") and lang("System score", "系统评分") not in _text(entry, "content")
+    for draw in (render.to_text, render.to_markdown, render.to_html):
+        text = draw(papers)
+        assert low not in text and lang("Low 0", "低 0") not in text and lang("Pending", "待抓取") in text
 
 
 def test_every_entry_has_what_the_standard_requires(site) -> None:
@@ -171,6 +207,20 @@ def test_plain_text_has_no_markup_and_short_lines(lang) -> None:
     assert lang("not the authors", "非作者观点") in text
 
 
+def test_an_address_is_followed_by_a_blank(lang) -> None:
+    """中文的全角括号紧贴网址时，邮件客户端会把括号也当成网址的一部分。"""
+    text = render.to_text([{**PAPER, "pdf_url": "https://www.bis.org/publ/work1404.pdf", "pdf_pages": 89, "pdf_size_kb": 1}])
+    assert "https://www.bis.org/publ/work1404.pdf" + lang(" (89 pages, 1 KB)", " （89 页、1 KB）") in text
+    assert not re.search(r"https?://\S*（", text)
+
+
+def test_the_web_digest_is_readable_on_a_phone() -> None:
+    page = render.to_html([PAPER, PAPER])
+    assert "<meta name='viewport' content='width=device-width,initial-scale=1'>" in page
+    title = re.search("<title>(.+?)</title>", page).group(1)
+    assert f"<h1>{title}</h1>" in page
+
+
 def test_wrapping_chinese_text() -> None:
     text = "排序为系统自动计算，" * 12
     lines = render._wrap(text).splitlines()
@@ -189,6 +239,20 @@ def test_the_email_contains_plain_text_and_html(monkeypatch) -> None:
     assert (plain.get_content_type(), page.get_content_type()) == ("text/plain", "text/html")
     assert plain.get_content() == render.to_text([PAPER], checked="that day")
     assert "that day" in page.get_content()
+
+
+@pytest.mark.parametrize("sender, expected", [
+    ("monitor@example.org", ("Papers", "monitor@example.org")),
+    ("BIS Digest <monitor@example.org>", ("BIS Digest", "monitor@example.org")),
+    ('"Digest, weekly" <monitor@example.org>', ("Digest, weekly", "monitor@example.org")),
+])
+def test_the_sender_may_have_a_name(monkeypatch, sender, expected) -> None:
+    monkeypatch.setattr(config, "SITE_TITLE", "Papers")
+    monkeypatch.setattr(config, "MAIL_FROM", sender)
+    monkeypatch.setattr(config, "MAIL_TO", ["reader@example.org"])
+    message = email.message_from_bytes(mailer.build_digest([PAPER]).as_bytes(), policy=email.policy.default)
+    (address,) = message["From"].addresses
+    assert (address.display_name, address.addr_spec) == expected
 
 
 def test_the_relay_gets_the_text_version(site) -> None:
@@ -236,6 +300,16 @@ def test_the_tool_can_pick_papers(with_digest, capsys) -> None:
     with db.session() as store:
         db.mark_reported(store, [row["path"] for row in db.unreported(store)])
     assert digest_tool.main(["--waiting"]) == 1
+
+
+def test_the_tool_counts_a_paper_once_and_reports_a_broken_database(with_digest, tmp_path, monkeypatch, capsys) -> None:
+    assert digest_tool.main(["--papers", "1366", "1366"]) == 0
+    assert capsys.readouterr().out.count("Assessing the effects") == 1
+    broken = tmp_path / "broken.db"
+    broken.write_bytes(b"SQLite format 3\0" + b"nonsense" * 600)
+    monkeypatch.setattr(config, "DB_PATH", broken)
+    assert digest_tool.main([]) == 2, "1 的意思是没有论文"
+    assert "Cannot read the database" in capsys.readouterr().err
 
 
 def test_the_tool_without_a_database(tmp_path, monkeypatch, capsys) -> None:

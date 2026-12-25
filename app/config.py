@@ -180,8 +180,14 @@ MAIL_ON_EMPTY = _bool("MAIL_ON_EMPTY", False)
 EMAIL_ENABLED = bool(SMTP_USER and SMTP_PASSWORD and MAIL_TO)
 
 # ---------------------------------------------------------------- 站点
+def _address(name: str) -> str:
+    """网址漏写 https:// 时补上：没有它，邮件和订阅源里的链接会点不开。"""
+    raw = _str(name).rstrip("/")
+    return raw if not raw or re.match("https?://", raw, re.IGNORECASE) else f"https://{raw}"
+
+
 SITE_TITLE = _str("SITE_TITLE", site_defaults.SITE_TITLE)
-PUBLIC_URL = _str("PUBLIC_URL").rstrip("/")
+PUBLIC_URL = _address("PUBLIC_URL")
 # 只读仪表盘无需登录；/admin/* 要在 X-Admin-Token 请求头里带上这个值，不设就整个停用
 ADMIN_TOKEN = _str("ADMIN_TOKEN")
 

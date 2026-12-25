@@ -214,9 +214,9 @@ CATALOG: dict[str, str] = {
     "(set SMTP_USER, SMTP_PASSWORD and MAIL_TO)": "（需设置 SMTP_USER / SMTP_PASSWORD / MAIL_TO）",
     "GitHub Actions sends the mail; collection, deduplication and archives stay in this service.":
         "发信放在 GitHub Actions 上；抓取、去重与归档仍在本服务，状态只有一份。",
-    "Listed is the number of papers BIS returned; new is how many of them were unknown. A paper is marked as reported only after delivery is confirmed, so a failed delivery is retried at the next check.":
-        "「列表」是 BIS 返回的论文总数，「新增」是与库中已知记录求差集后真正的新增数。"
-        "只有确认送达之后才打「已报告」标记，发信失败会保持未报告并在下次运行重试。",
+    "Listed is the number of papers BIS returned; new is how many were still to be reported. A paper is marked as reported only after delivery is confirmed, so the papers of a failed delivery are counted and sent again at the next check.":
+        "「列表」是 BIS 返回的论文总数，「新增」是当时还没报告过的篇数。"
+        "只有确认送达之后才打「已报告」标记，所以发信失败的那几篇会在下次检查时再算一次、再发一次。",
     "Started ({zone})": "开始时间（{zone}）",
     "Trigger": "触发",
     "Status": "状态",
@@ -523,6 +523,7 @@ CATALOG: dict[str, str] = {
     "The startup check failed": "启动自检失败",
     "Reconciled at startup: %d runs marked as interrupted, %d papers treated as delivered": "启动对账：%d 次运行标记为 interrupted，%d 篇论文按已送达处理",
     "ADMIN_TOKEN is not set; the /admin endpoints are disabled": "未设置 ADMIN_TOKEN，/admin/* 端点已停用",
+    "PUBLIC_URL is not set; digests do not link to this website": "未设置 PUBLIC_URL，简报里不会有本站的链接",
     "SMTP_PASSWORD was entered in Gmail's grouped format; its spaces were removed": "SMTP_PASSWORD 是按 Gmail 分组格式填写的（含空格），已自动去除空格后使用",
     "Email is on: %s:%d, %d recipients": "邮件已启用：%s:%d，%d 位收件人",
     "Email is off": "邮件未启用",

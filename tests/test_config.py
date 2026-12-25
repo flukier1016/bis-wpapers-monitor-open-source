@@ -166,3 +166,10 @@ def test_a_relay_gets_a_shorter_time_budget(monkeypatch) -> None:
     assert _reload(monkeypatch).CHECK_BUDGET_SECONDS == 3600
     assert _reload(monkeypatch, EXTERNAL_MAILER="true").CHECK_BUDGET_SECONDS + 60 < 840
     assert _reload(monkeypatch, CHECK_BUDGET_SECONDS="0").CHECK_BUDGET_SECONDS == 0, "0 是不限，不是没写"
+
+
+def test_a_site_address_without_a_scheme_is_completed(monkeypatch) -> None:
+    """只写域名时，邮件里的链接会变成 <a href='papers.example.org'>，点不开。"""
+    for raw, expected in (("papers.example.org/", "https://papers.example.org"), ("http://10.0.0.5:8099", "http://10.0.0.5:8099"),
+                          ("HTTPS://papers.example.org", "HTTPS://papers.example.org"), ("", "")):
+        assert _reload(monkeypatch, PUBLIC_URL=raw).PUBLIC_URL == expected

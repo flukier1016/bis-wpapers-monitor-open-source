@@ -372,6 +372,8 @@ async def lifespan(app: FastAPI):
             )
     if not config.ADMIN_TOKEN:
         log.warning(_("ADMIN_TOKEN is not set; the /admin endpoints are disabled"))
+    if not config.PUBLIC_URL:
+        log.info(_("PUBLIC_URL is not set; digests do not link to this website"))
     if config.SMTP_PASSWORD_NORMALISED:
         log.info(
             _("SMTP_PASSWORD was entered in Gmail's grouped format; its spaces were removed")
@@ -735,8 +737,7 @@ def api_papers(
     items = [db.row_to_dict(row) for row in db.list_papers(conn, filters, limit=limit, offset=offset)]
     for item in items:
         # 没评过分的是 null，不是「低」
-        scored = item["detail_fetched"] or item["relevance_why"]
-        item["tier"] = scoring.tier(item["relevance"]) if scored else None
+        item["tier"] = scoring.tier(item["relevance"]) if scoring.scored(item) else None
     return {"total": db.count_papers(conn, filters), "items": items}
 
 

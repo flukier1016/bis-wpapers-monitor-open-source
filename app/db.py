@@ -97,6 +97,7 @@ PAPER_ADDED_COLUMNS = {
     "teaser": "TEXT NOT NULL DEFAULT ''",
     "topics": "TEXT NOT NULL DEFAULT '[]'",
     "relevance_parts": "TEXT NOT NULL DEFAULT '[]'",
+    "detail_at": "TEXT NOT NULL DEFAULT ''",       # 摘要是什么时候补上的；空：升级之前就有，不知道
 }
 
 
@@ -278,7 +279,8 @@ def update_detail(
             authors = CASE WHEN authors IN ('', '[]') THEN ? ELSE authors END,
             pub_date = CASE WHEN pub_date = '' THEN ? ELSE pub_date END,
             pdf_url = CASE WHEN ? != '' THEN ? ELSE pdf_url END,
-            relevance = ?, relevance_why = ?, relevance_parts = '[]', detail_fetched = 1
+            relevance = ?, relevance_why = ?, relevance_parts = '[]',
+            detail_at = CASE WHEN detail_fetched = 0 THEN ? ELSE detail_at END, detail_fetched = 1
         WHERE path = ?
         """,
         (
@@ -298,6 +300,7 @@ def update_detail(
             detail.pdf_url,
             relevance,
             relevance_why,
+            utcnow(),
             path,
         ),
     )

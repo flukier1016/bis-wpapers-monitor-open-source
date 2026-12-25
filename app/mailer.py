@@ -16,7 +16,7 @@ import smtplib
 import socket
 import ssl
 from email.message import EmailMessage
-from email.utils import formataddr, formatdate
+from email.utils import formataddr, formatdate, parseaddr
 from typing import Any, Sequence
 
 from . import config, render
@@ -113,7 +113,8 @@ def _connect_with_fallback() -> tuple[smtplib.SMTP, bool]:
 def _build(subject: str, text_body: str, html_body: str) -> EmailMessage:
     msg = EmailMessage()
     msg["Subject"] = f"{config.MAIL_SUBJECT_PREFIX} {subject}".strip()
-    msg["From"] = formataddr((config.SITE_TITLE, config.MAIL_FROM))
+    name, address = parseaddr(config.MAIL_FROM)          # 也可以写成「BIS Digest <monitor@example.org>」
+    msg["From"] = formataddr((name or config.SITE_TITLE, address or config.MAIL_FROM))
     msg["To"] = ", ".join(config.MAIL_TO)
     msg["Date"] = formatdate(localtime=True)
     msg.set_content(text_body)

@@ -76,7 +76,9 @@ def _pdf_note(paper: dict[str, Any]) -> str:
 
 
 def _score(paper: dict[str, Any]) -> str:
-    """例如 High (45)。"""
+    """例如 High (45)。只有标题的旧论文没有评过分，不能写成 Low (0)。"""
+    if not scoring.scored(paper):
+        return _("Pending")
     score = int(paper.get("relevance") or 0)
     return scoring.tier_label(scoring.tier(score)) + _(" ({note})").format(note=score)
 
@@ -95,12 +97,13 @@ def _facts(paper: dict[str, Any]) -> list[tuple[str, str, str]]:
     for label, key in ((_("JEL classification"), "jel_codes"), (_("Topics"), "topics"), (_("Keywords"), "keywords")):
         if paper.get(key):
             facts.append((label, ", ".join(paper[key]), ""))
-    facts.append((
-        _("System score"),
-        f"{_score(paper)} · {paper.get('relevance_why') or '—'} "
-        + _("(calculated by the system, not the authors)"),
-        "",
-    ))
+    if scoring.scored(paper):
+        facts.append((
+            _("System score"),
+            f"{_score(paper)} · {paper.get('relevance_why') or '—'} "
+            + _("(calculated by the system, not the authors)"),
+            "",
+        ))
     return facts
 
 
@@ -276,7 +279,8 @@ def to_text(papers: Sequence[dict[str, Any]], *, title: str = "", checked: str =
     for i, p in enumerate(papers, 1):
         out += ["", "-" * _TEXT_WIDTH, _wrap(f"{i}. {p['title']}", "   "), "-" * _TEXT_WIDTH]
         for label, text, url in _facts(p):
-            value = url + (_(" ({note})").format(note=text) if text else "") if url else text
+            # 网址后面一定空一格：中文的全角括号贴着网址时，邮件客户端会把它也认成网址
+            value = f"{url} {_(' ({note})').format(note=text).strip() if text else ''}".strip() if url else text
             add(_wrap(f"{label}{colon}{value}", "  "))
         sections = body_sections(p)
         for label, provenance, text in sections:
@@ -419,6 +423,7 @@ h3{font-size:14px;margin:18px 0 4px;color:#0b4f6c;text-transform:none;}
 .meta{font-size:13px;color:#6b7280;margin:0 0 4px;}
 .prov{font-size:12px;color:#5f6673;font-style:italic;margin:0 0 6px;}
 p{margin:0 0 10px;}
+p,li{overflow-wrap:anywhere;}
 table{border-collapse:collapse;width:100%;font-size:13px;}
 th,td{border:1px solid #e3e5e8;padding:7px 9px;text-align:left;vertical-align:top;}
 th{background:#f7f8fa;font-weight:600;}
@@ -468,10 +473,13 @@ def to_html(papers: Sequence[dict[str, Any]], *, title: str = "", checked: str =
     add = out.append
     colon = _(": ")
 
-    add(f"<!doctype html><html lang='{i18n.html_lang()}'><head><meta charset='utf-8'><style>{_CSS}</style>"
+    heading = _h(title or digest_title(len(papers)))
+    # 没有 viewport，手机会按 980 像素宽排版再整页缩小，字小到看不清
+    add(f"<!doctype html><html lang='{i18n.html_lang()}'><head><meta charset='utf-8'>"
+        f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{heading}</title><style>{_CSS}</style>"
         f"</head><body><div class='wrap'>")
     add("<div class='card'>")
-    add(f"<h1>{_h(title or digest_title(len(papers)))}</h1>")
+    add(f"<h1>{heading}</h1>")
     add(f"<p class='meta'>{_h(_('Checked'))}{colon}{_h(checked or stamp())}</p>")
     add(f"<p class='meta'>{_h(_('Source'))}{colon}<a href='{_h(config.BIS_SOURCE_PAGE)}'>"
         "BIS Working Papers</a></p>")
@@ -494,12 +502,13 @@ def to_html(papers: Sequence[dict[str, Any]], *, title: str = "", checked: str =
         for i, p in enumerate(papers, 1):
             score = int(p.get("relevance") or 0)
             tier = scoring.tier(score)
+            mark = f"{scoring.tier_label(tier)} {score}" if scoring.scored(p) else _("Pending")
             title = _h(p["title"])
             if p.get("abstract_url"):
                 title = f"<a href='{_h(p['abstract_url'])}'>{title}</a>"
             add(
                 f"<tr><td>{i}</td>"
-                f"<td><span class='badge {_TIER_CLASS[tier]}'>{_h(scoring.tier_label(tier))} {score}</span></td>"
+                f"<td><span class='badge {_TIER_CLASS[tier]}'>{_h(mark)}</span></td>"
                 f"<td class='no'>No {_h(p['series'])}</td><td>{title}</td>"
                 f"<td class='more'>{_h(_authors(p))}</td><td class='more'>{_h(p.get('pub_date') or '—')}</td>"
                 f"<td class='more'>{_h(p.get('relevance_why') or '—')}</td></tr>"

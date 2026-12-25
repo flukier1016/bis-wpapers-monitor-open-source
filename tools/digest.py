@@ -11,6 +11,7 @@ Reads the database of the monitor (DATA_DIR) and does not connect to BIS or a ma
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -43,8 +44,9 @@ def choose(conn, args: argparse.Namespace) -> tuple[list[dict], str]:
     if args.waiting:
         rows = db.unreported(conn)
     else:
-        rows = [db.get_paper(conn, f"/publ/work{number}") for number in args.papers]
-        if missing := [number for number, row in zip(args.papers, rows) if row is None]:
+        numbers = list(dict.fromkeys(args.papers))
+        rows = [db.get_paper(conn, f"/publ/work{number}") for number in numbers]
+        if missing := [number for number, row in zip(numbers, rows) if row is None]:
             raise SystemExit(f"Not in the database: {', '.join(missing)}")
     return sorted((db.row_to_dict(row) for row in rows), key=lambda paper: -paper["relevance"]), ""
 
@@ -60,11 +62,15 @@ def main(argv: list[str] | None = None) -> int:
     if not config.DB_PATH.is_file():
         print(f"There is no database at {config.DB_PATH}. Run a check first, or set DATA_DIR.", file=sys.stderr)
         return 2
-    conn = db.connect_read_only(config.DB_PATH)
     try:
-        papers, checked = choose(conn, args)
-    finally:
-        conn.close()
+        conn = db.connect_read_only(config.DB_PATH)
+        try:
+            papers, checked = choose(conn, args)
+        finally:
+            conn.close()
+    except sqlite3.Error as error:
+        print(f"Cannot read the database at {config.DB_PATH}: {error}", file=sys.stderr)
+        return 2
     if not papers:
         print("No papers to report.", file=sys.stderr)
         return 1

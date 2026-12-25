@@ -29,9 +29,15 @@ def _published(paper: dict[str, Any]) -> str:
 
 
 def _updated(paper: dict[str, Any]) -> str:
-    """When the paper turned up here. Papers from before the first check keep their publication date."""
-    seen = f"{str(paper.get('first_seen_at') or '')[:19]}Z"
-    return (_published(paper) or seen) if paper.get("is_baseline") else seen
+    """When the paper turned up here, or its abstract if that came later.
+
+    Papers from before the first check keep their publication date. Otherwise a new
+    subscriber would see all of them as news of the day the monitor was installed.
+    """
+    seen, abstract = (str(paper.get(name) or "")[:19] for name in ("first_seen_at", "detail_at"))
+    if paper.get("is_baseline") and abstract[:10] in ("", seen[:10]):
+        return _published(paper) or f"{seen}Z"
+    return f"{max(seen, abstract)}Z"
 
 
 def _entry(feed: ET.Element, paper: dict[str, Any], base: str) -> None:

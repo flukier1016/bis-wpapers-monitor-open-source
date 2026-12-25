@@ -37,6 +37,11 @@ class Score:
     parts: tuple[Part, ...] = ()
 
 
+def scored(paper: dict[str, Any]) -> bool:
+    """Papers of which only the title is known have no score. The 0 in the database is no verdict."""
+    return bool(paper.get("detail_fetched") or paper.get("relevance_why"))
+
+
 # ---------------------------------------------------------------- parts
 def _jel_parts(rules: ranking.Rules, codes: list[str]) -> list[Part]:
     """The best code of each group (E43 and E44 are both E4), for a limited number of groups.
