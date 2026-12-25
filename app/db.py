@@ -776,6 +776,7 @@ def reconcile_interrupted(conn: sqlite3.Connection) -> dict[str, int]:
             # 或者发了但确认失败。这里判为失败让下周重试：
             # 偶尔重复一封，远好过静默漏掉一整周。
             # 这与进程内发信相反——那边邮件很可能已经出去了。
+            # 如果只是确认来晚了（本服务恰好在中间重启），confirm-delivery 仍会照样标记
             external_failed += 1
             conn.execute(
                 "UPDATE deliveries SET status = 'failed', settled_at = ?, detail = ? WHERE id = ?",
@@ -783,6 +784,7 @@ def reconcile_interrupted(conn: sqlite3.Connection) -> dict[str, int]:
                  _("The external mailer did not confirm; treated as not delivered and retried at the next check"),
                  row["id"]),
             )
+            set_email_status(conn, row["run_id"] or 0, _("failed: not confirmed by the external mailer"))
             continue
 
         mark_reported(conn, paths)

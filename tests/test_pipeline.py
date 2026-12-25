@@ -322,6 +322,39 @@ def test_crash_in_send_window_is_reconciled_not_resent(conn, monkeypatch) -> Non
     assert sent == []
 
 
+def test_delivery_and_reported_mark_are_saved_together(conn, monkeypatch, tmp_path) -> None:
+    """分两次提交的话，进程死在中间就会把同一期再发一遍。"""
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(pipeline.mailer, "send_digest", lambda papers: (True, "sent"))
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn, trigger="baseline")
+    seen: list[tuple[bool, bool]] = []
+    settle = db.settle_delivery
+
+    def spy(connection, *args):
+        other = db.connect(tmp_path / "test.db")      # 另一个连接只看得到已提交的内容
+        seen.append((connection.execute("SELECT reported_at FROM papers WHERE series = '1370'").fetchone()[0] is not None,
+                     other.execute("SELECT reported_at FROM papers WHERE series = '1370'").fetchone()[0] is not None))
+        other.close()
+        settle(connection, *args)
+
+    monkeypatch.setattr(db, "settle_delivery", spy)
+    use_client(monkeypatch, FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")]))
+    pipeline.run_check(conn, trigger="test")
+    assert seen == [(True, False)], "结算时标记已经写好、但还没单独提交"
+
+
+def test_external_mode_never_marks_papers_by_itself(conn, monkeypatch) -> None:
+    """这个进程不发信，直接调 /admin/run 也不能把论文算作已报告。"""
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", True)
+    use_client(monkeypatch, FakeClient([make_stub("1369")]))
+    pipeline.run_check(conn, trigger="baseline")
+    use_client(monkeypatch, FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")]))
+    result = pipeline.run_check(conn, trigger="manual")
+    assert (result.new_count, result.delivered) == (1, False)
+    assert len(db.unreported(conn)) == 1
+
+
 def test_stuck_external_delivery_is_treated_as_failed(conn) -> None:
     """外部代发（GitHub Actions）未回调确认时，必须判为未送达并重试。
 

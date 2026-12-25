@@ -342,6 +342,11 @@ CATALOG: dict[str, str] = {
     "aborted (archive failed; it will be retried at the next check)": "aborted（归档失败，未发信，下次重试）",
     "Archive failed: {error}": "归档失败：{error}",
     "skipped (no email; papers remain unreported)": "skipped（本次不发信，未标记为已报告）",
+    "skipped (the external mailer sends the digest; papers remain unreported)":
+        "skipped（简报由外部代发，未标记为已报告）",
+    "waiting for the external mailer to confirm": "等外部代发确认",
+    "sent by the external mailer": "sent（外部代发已确认）",
+    "failed: not confirmed by the external mailer": "failed：外部代发没有确认",
     "skipped (SMTP not configured; the archive is the delivery)": "skipped（未配置 SMTP，以归档作为投递）",
     "skipped (SMTP not configured)": "skipped（未配置 SMTP）",
     "sent to {count} recipient": "sent（{count} 位收件人）",

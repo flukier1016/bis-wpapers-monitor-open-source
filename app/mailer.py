@@ -25,7 +25,10 @@ from .i18n import _, _n
 log = logging.getLogger(__name__)
 
 
-_ADDRESS_RE = re.compile(r"""[^\s@<>,;:'"(){}\[\]]+@[^\s@<>,;:'"(){}\[\]]+""")
+# 引号里的用户名（"a b"@x.org）和 IP 域名（a@[192.0.2.5]）也是合法写法
+_ADDRESS_RE = re.compile(
+    r"""(?:"[^"@]*"|[^\s@<>,;:'"(){}\[\]\\]+)@(?:\[[^\]\s]*\]|[^\s@<>,;:'"(){}\[\]\\]+)"""
+)
 
 
 def mask_email(address: str) -> str:
@@ -40,6 +43,23 @@ def mask_email(address: str) -> str:
 def mask_addresses(text: str) -> str:
     """遮住一段文字里的所有邮箱。发信状态会显示在公开的 /runs 页面上，SMTP 报错里也常带着收件人。"""
     return _ADDRESS_RE.sub(lambda m: mask_email(m.group()), text or "")
+
+
+def _sent(count: int) -> str:
+    return _n("sent to {count} recipient", "sent to {count} recipients", count)
+
+
+def public_status(text: str) -> str:
+    """runs 表里的发信状态 -> 可以放上公开页面的说法。
+
+    旧版本的记录里存着全部收件地址（sent -> a@x.org, b@y.org）和 SMTP 的原始回应
+    （带着服务器名、IP 和登录信息），这里只留人数和错误类别。
+    """
+    if text.startswith("sent -> "):
+        return _sent(text.count(",") + 1)          # 收件人存进去之前就是按逗号拆开的
+    if failed := re.match(r"failed: \w+(?: \d{3})?(?=$|:)", text):
+        return failed.group()
+    return mask_addresses(text)
 
 
 def _ipv4_for(host: str) -> str | None:
@@ -106,6 +126,8 @@ def _send(msg: EmailMessage) -> tuple[bool, str]:
 
     调用方必须依据布尔值决定要不要把论文标记为已报告 ——
     把失败藏在字符串里，是"发信失败却标记成功、论文永久消失"的根源。
+    任何异常都算没发出去：漏掉一种，投递记录就会停在 sending，下次启动会当成
+    「可能已送达」把论文标记掉（密码里混进不换行空格时抛的就是 UnicodeEncodeError）。
     """
     try:
         server, _used_ipv4 = _connect_with_fallback()
@@ -116,14 +138,13 @@ def _send(msg: EmailMessage) -> tuple[bool, str]:
                 server.quit()
             except Exception:
                 pass
-    except (smtplib.SMTPException, OSError, ssl.SSLError) as exc:
-        # 不打印 exc 的完整堆栈到 runs.error，避免把凭据相关内容落库
-        reason = mask_addresses(f"{type(exc).__name__}: {exc}")
-        log.error(_("Could not send the email: %s"), reason)
-        return False, f"failed: {reason}"
+    except Exception as exc:
+        # 状态会存进 runs 表、显示在公开页面上，所以只写错误类别；完整的回应只进日志，也不带堆栈
+        code = getattr(exc, "smtp_code", None)
+        log.error(_("Could not send the email: %s"), mask_addresses(f"{type(exc).__name__}: {exc}"))
+        return False, f"failed: {type(exc).__name__}" + (f" {code}" if isinstance(code, int) else "")
 
-    # 这句状态会存进 runs 表、显示在公开页面上，所以只写人数，不写地址
-    status = _n("sent to {count} recipient", "sent to {count} recipients", len(config.MAIL_TO))
+    status = _sent(len(config.MAIL_TO))
     log.info(_("Email %s"), status)
     return True, status
 

@@ -604,8 +604,7 @@ def runs(request: Request, conn=Depends(get_conn)) -> Response:
     rows = []
     for row in db.recent_runs(conn, 50):
         item = dict(row)
-        # 早期的记录里存着完整的收件地址
-        item["email_status"] = mailer.mask_addresses(item["email_status"])
+        item["email_status"] = mailer.public_status(item["email_status"])
         # 原始 traceback 可能带着配置细节，公开页面只保留一句话
         if item.get("error"):
             item["error"] = (
@@ -816,9 +815,8 @@ def admin_prepare_digest(admin: None = Depends(require_admin)) -> dict[str, Any]
 
         papers = [db.row_to_dict(r) for r in rows]
         paths = [p["path"] for p in papers]
-        delivery_id = db.open_delivery(
-            conn, run_id=0, paths=paths, channel="external"
-        )
+        delivery_id = db.open_delivery(conn, run_id=result.run_id, paths=paths, channel="external")
+        db.set_email_status(conn, result.run_id, _("waiting for the external mailer to confirm"))
 
     return {
         "delivery_id": delivery_id,
@@ -881,13 +879,17 @@ def admin_confirm_delivery(
         row = db.get_delivery(conn, delivery_id)
         if row is None:
             raise HTTPException(status_code=404, detail=_("Delivery not found."))
-        if row["status"] != "sending":
+        # 本服务若在代发期间重启过，启动对账会先把这条判成 failed。邮件其实已经发出，
+        # 迟到的确认照样要算数，否则下周会把同一期再发一遍
+        late = row["status"] == "failed" and row["channel"] == "external"
+        if row["status"] != "sending" and not late:
             return {"ok": True, "already": row["status"], "marked": 0}
 
         import json as _json
 
         paths = _json.loads(row["paths"] or "[]")
         db.mark_reported(conn, paths)
+        db.set_email_status(conn, row["run_id"] or 0, _("sent by the external mailer"))
         db.settle_delivery(conn, delivery_id, "sent", _("Delivery confirmed by the external mailer"))
         conn.commit()
     log.info(_("The external mailer confirmed delivery; %d papers marked as reported"), len(paths))

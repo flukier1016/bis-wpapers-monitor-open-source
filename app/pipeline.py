@@ -353,6 +353,10 @@ def _check(
         if not send_email:
             result.delivered = False
             result.email_status = _("skipped (no email; papers remain unreported)")
+        elif config.EXTERNAL_MAILER:
+            # 这个进程不发信，也就不能替代发方宣布「已送达」
+            result.delivered = False
+            result.email_status = _("skipped (the external mailer sends the digest; papers remain unreported)")
         elif not config.EMAIL_ENABLED:
             # 未配邮箱：归档 + 仪表盘即为投递渠道，允许打戳
             result.delivered = True
@@ -360,6 +364,9 @@ def _check(
         else:
             delivery_id = db.open_delivery(conn, run_id, result.new_paths)
             ok, status = mailer.send_digest(papers)
+            if ok:
+                # 和下面的结算同一个事务：分两次提交的话，进程恰好死在中间就会重发一遍
+                db.mark_reported(conn, result.new_paths)
             db.settle_delivery(conn, delivery_id, "sent" if ok else "failed", status)
             result.delivered = ok
             result.email_status = status

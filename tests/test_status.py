@@ -28,17 +28,61 @@ def test_send_status_never_contains_addresses(monkeypatch, caplog) -> None:
 
         monkeypatch.setattr(mailer, "_connect_with_fallback", refuse)
         ok, status = mailer._send(mailer._build("s", "t", "<p>t</p>"))
-    assert not ok and "SMTPRecipientsRefused" in status and "a***e@example.org" in status
-    assert "alice@" not in status + caplog.text and "bob@" not in status + caplog.text
+    assert (ok, status) == (False, "failed: SMTPRecipientsRefused"), "公开页面只写错误类别"
+    assert "a***e@example.org" in caplog.text, "完整的回应留在日志里，地址打码"
+    assert "alice@" not in caplog.text and "bob@" not in caplog.text
 
 
-def test_runs_page_masks_addresses_stored_by_older_versions(client) -> None:  # noqa: F811
+@pytest.mark.parametrize("error", [
+    UnicodeEncodeError("ascii", "ab\u00a0cd", 2, 3, "ordinal not in range(128)"),
+    TimeoutError("timed out"), ValueError("bad header"),
+    mailer.smtplib.SMTPAuthenticationError(535, b"5.7.8 smtp.example.org"),
+])
+def test_any_error_while_sending_counts_as_not_sent(tmp_path, monkeypatch, error) -> None:
+    """漏掉一种异常，投递就停在 sending；下次启动按「可能已送达」处理，论文再也不会发。"""
+    from app import pipeline
+    from test_pipeline import FakeClient, make_stub, use_client
+
+    monkeypatch.setattr(config, "BASELINE_MARKER", tmp_path / ".baselined")
+    monkeypatch.setattr(config, "EXPORT_DIR", tmp_path / "archive")
+    monkeypatch.setattr(config, "MIN_BASELINE_PAPERS", 1)
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(config, "MAIL_TO", ["alice@example.org"])
+
+    def fail():
+        raise error
+
+    monkeypatch.setattr(mailer, "_connect_with_fallback", fail)
+    with db.session(tmp_path / "t.db") as store:
+        use_client(monkeypatch, FakeClient([make_stub("1369")]))
+        pipeline.run_check(store, trigger="baseline")
+        use_client(monkeypatch, FakeClient([make_stub("1370", "2026-07-20"), make_stub("1369")]))
+        result = pipeline.run_check(store, trigger="test")
+        assert result.status == "ok" and result.email_status.startswith(f"failed: {type(error).__name__}")
+        assert "example" not in result.email_status and "\u00a0" not in result.email_status
+        assert db.last_delivery(store)["status"] == "failed"
+        db.reconcile_interrupted(store)
+        assert [r["series"] for r in db.unreported(store)] == ["1370"], "改好密码重启之后还要能发出去"
+
+
+@pytest.mark.parametrize("stored, shown", [
+    ("sent -> alice@example.org, 'bob'@example.org, \"a b\"@example.org", "sent to 3 recipients"),
+    ("sent -> alice@[192.0.2.5]", "sent to 1 recipient"),
+    ("failed: SMTPAuthenticationError: (535, b'5.7.8 smtp.example.org says no to alice@example.org')",
+     "failed: SMTPAuthenticationError"),
+    ("failed: SMTPDataError 550", "failed: SMTPDataError 550"),
+    ("failed: not confirmed by the external mailer", "failed: not confirmed by the external mailer"),
+    ("skipped (no new papers)", "skipped (no new papers)"),
+    (r"note: Rejected recipients:\nalice@example.org\nbob@example.org", "note: Rejected recipients:"),
+])
+def test_runs_page_shows_no_addresses_or_server_replies(client, stored, shown) -> None:  # noqa: F811
     with db.session() as store:
         run = db.start_run(store, "schedule")
-        db.finish_run(store, run, status="ok", email_status="sent -> alice@example.org, bob@example.org")
-    body = client.get("/runs").text
-    assert "alice@" not in body and "bob@" not in body
-    assert "a***e@example.org" in body
+        db.finish_run(store, run, status="ok", email_status=stored)
+    body = html.unescape(client.get("/runs").text)
+    assert shown in body
+    for secret in ("alice@", "bob@", "bob'", 'a b"', "192.0.2.5", "smtp.example.org", "5.7.8"):
+        assert secret not in body
 
 
 # ---------------------------------------------------------------- 长期失败要看得见
@@ -126,9 +170,78 @@ def test_times_are_shown_in_the_configured_zone(client, monkeypatch) -> None:  #
         run = db.start_run(store, "schedule")
         db.finish_run(store, run, status="ok")
         store.execute("UPDATE runs SET started_at = '2026-12-25T01:30:00+00:00' WHERE id = ?", (run,))
-    for path in ("/", "/runs"):
-        body = client.get(path).text
-        assert "2026-12-25 09:30" in body and "(Asia/Shanghai)" in body
+        store.execute("UPDATE papers SET first_seen_at = '2026-12-20T23:00:00+00:00' WHERE series = '1366'")
+    assert "Last check 2026-12-25 09:30 (Asia/Shanghai)" in client.get("/").text
+    runs = client.get("/runs").text
+    assert "2026-12-25 09:30" in runs
+    assert "Started (Asia/Shanghai)</th>" in runs and 'data-label="Started (Asia/Shanghai)"' in runs, "手机上没有表头"
+    paper = re.sub(r"\s+", " ", client.get("/paper/1366").text)
+    assert "First seen 2026-12-21 07:00" in paper and "times in Asia/Shanghai" in paper
+
+
+# ---------------------------------------------------------------- 外部代发
+ADMIN = {"X-Admin-Token": "test-token"}
+
+
+@pytest.fixture
+def relay(client, monkeypatch):  # noqa: F811
+    """一篇新论文，等着由 GitHub Actions 代发。"""
+    from test_pipeline import FakeClient, make_stub, use_client
+
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", True)
+    monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)
+    monkeypatch.setattr(config, "MAIL_TO", ["alice@example.org"])
+    use_client(monkeypatch, FakeClient([make_stub("1400", "2026-12-20")]))
+    with db.session() as store:
+        db.mark_reported(store, [r["path"] for r in db.unreported(store)])
+    return client
+
+
+def _status(client) -> str:  # noqa: F811
+    with db.session() as store:
+        return db.last_run(store)["email_status"]
+
+
+def test_a_confirmed_relay_shows_as_sent_on_the_run_page(relay) -> None:
+    prepared = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    assert prepared["count"] == 1 and prepared["recipients"] == ["alice@example.org"]
+    assert _status(relay) == "waiting for the external mailer to confirm"
+    done = relay.post(f"/admin/confirm-delivery?delivery_id={prepared['delivery_id']}", headers=ADMIN).json()
+    assert done["marked"] == 1
+    assert _status(relay) == "sent by the external mailer"
+    again = relay.post(f"/admin/confirm-delivery?delivery_id={prepared['delivery_id']}", headers=ADMIN).json()
+    assert again == {"ok": True, "already": "sent", "marked": 0}
+    assert relay.post("/admin/prepare-digest", headers=ADMIN).json()["count"] == 0
+
+
+def test_a_restart_before_the_confirmation_does_not_send_twice(relay) -> None:
+    """服务在代发期间重启：对账先判为失败；邮件其实已发出，迟到的确认照样要标记。"""
+    prepared = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    with db.session() as store:
+        assert db.reconcile_interrupted(store)["external_failed"] == 1
+    assert _status(relay) == "failed: not confirmed by the external mailer"
+    done = relay.post(f"/admin/confirm-delivery?delivery_id={prepared['delivery_id']}", headers=ADMIN).json()
+    assert done["marked"] == 1
+    assert relay.post("/admin/prepare-digest", headers=ADMIN).json()["count"] == 0
+
+
+def test_a_failed_smtp_delivery_cannot_be_confirmed(client) -> None:  # noqa: F811
+    with db.session() as store:
+        delivery = db.open_delivery(store, 1, ["/publ/work1366"])
+        db.settle_delivery(store, delivery, "failed")
+    answer = client.post(f"/admin/confirm-delivery?delivery_id={delivery}", headers=ADMIN).json()
+    assert answer == {"ok": True, "already": "failed", "marked": 0}
+
+
+def test_preview_is_not_headed_as_new_papers(client) -> None:  # noqa: F811
+    preview = client.post("/admin/preview-digest?limit=2", headers=ADMIN).json()
+    assert "new paper" not in preview["html"].split("</h1>")[0]
+    assert "[Preview]" in preview["html"] and preview["markdown"].startswith("# [Preview]")
+
+
+def test_a_token_with_other_characters_is_refused(client) -> None:  # noqa: F811
+    answer = client.post("/admin/check-smtp", headers={"X-Admin-Token": "密码".encode()})
+    assert answer.status_code == 401
 
 
 # ---------------------------------------------------------------- 归档
