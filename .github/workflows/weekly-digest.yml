@@ -22,8 +22,8 @@ name: Weekly digest
 
 on:
   schedule:
-    # Mondays at 01:07 UTC. Not on the hour, when GitHub is busiest and may delay or drop
-    # scheduled runs. For local time, add a line such as: timezone: "Europe/Berlin"
+    # Mondays at 01:07 UTC. Not on the hour, when GitHub is busiest. Runs can still start
+    # hours late. For local time, add a line such as: timezone: "Europe/Berlin"
     - cron: '7 1 * * 1'
   workflow_dispatch:
     inputs:
@@ -89,7 +89,7 @@ jobs:
       MODE: ${{ inputs.mode || 'digest' }}
     steps:
       # Only needed for .github/scripts/admin_api.sh, which explains failed admin calls
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Preview (changes nothing)
         id: preview
@@ -152,19 +152,20 @@ jobs:
         if: >-
           env.MODE == 'preview' ||
           (env.MODE == 'digest' && steps.prepare.outputs.count != '0')
-        uses: dawidd6/action-send-mail@v3
+        # This action gets the mail password. A tag could be moved to other code; a commit cannot
+        uses: dawidd6/action-send-mail@4226df7daafa6fc901a43789c49bf7ab309066e7  # v3
         with:
-          # TLS from the start on port 465, STARTTLS on any other port
           server_address: ${{ vars.SMTP_HOST || 'smtp.gmail.com' }}
-          server_port: ${{ vars.SMTP_PORT || '587' }}
+          # Encrypted from the start on 465. On any other port, only if the server offers it
+          server_port: ${{ vars.SMTP_PORT || '465' }}
           username: ${{ secrets.SMTP_USER }}
           password: ${{ secrets.SMTP_PASSWORD }}
           from: BIS Working Papers Monitor <${{ vars.MAIL_FROM || secrets.SMTP_USER }}>
           to: ${{ steps.preview.outputs.recipients || steps.prepare.outputs.recipients }}
           subject: ${{ steps.preview.outputs.subject || steps.prepare.outputs.subject }}
           body: file://digest.txt
+          # Leave out convert_markdown: any value turns it on, even "false"
           html_body: file://digest.html
-          convert_markdown: false
 
       - name: Confirm delivery (this marks the papers as reported)
         if: env.MODE == 'digest' && steps.prepare.outputs.count != '0' && steps.send.conclusion == 'success'
@@ -182,7 +183,7 @@ jobs:
       - name: Keep a copy of the email (may fail)
         if: hashFiles('digest.html') != ''
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: digest-${{ github.run_number }}
           path: |

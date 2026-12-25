@@ -52,7 +52,7 @@ The app runs its own weekly timer and sends the mail itself. If a check or a mai
    | `ADMIN_TOKEN` | A long random value: `openssl rand -hex 32` |
    | `PUBLIC_URL` | The address of the site, for the links in the mail |
    | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Your mail account. Gmail needs an [app password](https://support.google.com/accounts/answer/185833) |
-   | `MAIL_TO` | The recipients, separated by commas |
+   | `MAIL_TO` | The recipients, separated by commas. They see each other's addresses |
 
 3. Create `/etc/systemd/system/bis-monitor.service`:
 
@@ -129,11 +129,11 @@ The app runs its own weekly timer and sends the mail itself. If a check or a mai
    | Variable | `BIS_MONITOR_URL` | The same as `PUBLIC_URL` |
    | Secret | `BIS_ADMIN_TOKEN` | The same as `ADMIN_TOKEN` |
    | Secret | `SMTP_USER`, `SMTP_PASSWORD` | Your mail account. Gmail needs an [app password](https://support.google.com/accounts/answer/185833) |
-   | Variable | `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM` | Only for a provider other than Gmail |
+   | Variable | `SMTP_HOST`, `SMTP_PORT`, `MAIL_FROM` | Only for a provider other than Gmail. Use port 465 if it has one; `MAIL_FROM` is a plain address |
 
 7. Open **Actions → Weekly digest → Run workflow**. `dry-run` runs a check without mail; `preview` mails the three newest papers as a sample.
 
-From now on the digest goes out on Mondays at 01:07 UTC. To change that, edit `cron` in [`weekly-digest.yml`](.github/workflows/weekly-digest.yml). If something is missing or fails, the run says what to fix.
+The digest is planned for Mondays at 01:07 UTC. To change that, edit `cron` in [`weekly-digest.yml`](.github/workflows/weekly-digest.yml). GitHub often starts scheduled runs late: in November and December 2026, those of this repository began 6 to 14 hours after the planned time. Nothing is lost by that, but if the hour matters, choose way A. If something is missing or fails, the run says what to fix.
 
 ### Keep it running
 
