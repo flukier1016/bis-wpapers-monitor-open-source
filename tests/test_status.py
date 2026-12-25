@@ -33,6 +33,11 @@ def test_send_status_never_contains_addresses(monkeypatch, caplog) -> None:
     assert "alice@" not in caplog.text and "bob@" not in caplog.text
 
 
+def test_short_names_and_other_text_are_masked_too() -> None:
+    assert mailer.mask_addresses("ab@example.org, a@example.org and alice@example.org") == "a***@example.org, a***@example.org and a***e@example.org"
+    assert mailer.mask_email("nobody") == "***"
+
+
 def test_a_refused_recipient_is_not_counted_as_reached(monkeypatch, caplog) -> None:
     """服务器只拒收其中几位时，smtplib 不抛异常，只在返回值里说。"""
     class Server:
@@ -128,6 +133,15 @@ def test_checking_the_login_explains_what_is_wrong(client, monkeypatch, error, s
     for path in ("/admin/check-smtp", "/admin/test-email"):
         answer = client.post(path, headers=ADMIN)
         assert answer.status_code == 200 and not answer.json()["ok"] and "UnicodeEncodeError" in answer.json()["result"]
+
+
+def test_a_mail_that_was_not_sent_is_never_reported_as_sent(monkeypatch) -> None:
+    monkeypatch.setattr(config, "EMAIL_ENABLED", False)
+    for send in (mailer.send_empty_notice, lambda: mailer.send_digest([])):
+        assert send() == (False, "skipped (SMTP not configured)")
+    monkeypatch.setattr(mailer, "_ipv4_for", lambda host: None)
+    with pytest.raises(OSError, match="has no A record"):       # 不拦下来，smtplib 会去连本机
+        mailer._connect(force_ipv4=True)
 
 
 def test_mail_falls_back_to_ipv4_only_without_a_route(monkeypatch) -> None:

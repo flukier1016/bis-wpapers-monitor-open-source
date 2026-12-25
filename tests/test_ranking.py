@@ -119,6 +119,43 @@ def test_an_abstract_is_complete_only_with_all_four_parts(lang) -> None:
         assert label not in _score(**{**parts, name: ""}).why, name
 
 
+def test_the_best_code_of_a_group_counts_in_any_order() -> None:
+    rules = "[jel.weights]\nE43 = 5\nE44 = 9\nE45 = 0"
+    for codes in (["E43", "E44"], ["E44", "E43"], ["E45", "E43", "E44"]):
+        assert _points(_score(rules=rules, jel_codes=codes), "jel") == {"E44": 9}, codes
+    assert not _score(rules=rules, jel_codes=["E45"]).parts
+
+
+@pytest.mark.parametrize("pages, points, reason", [
+    (0, 0, None), (1, 3, ("concise (1 page", "篇幅适中（1 页）")), (40, 3, ("concise (40 pages)", "篇幅适中（40 页）")),
+    (41, 0, None), (80, 0, None), (81, -6, ("long (81 pages)", "篇幅偏长（81 页）")),
+])
+def test_page_counts_at_the_limits(lang, pages, points, reason) -> None:
+    score = _score("Bonds", pdf_pages=pages)
+    assert sum(_points(score, "length").values()) == points
+    if reason:
+        assert lang(*reason) in score.why
+    else:
+        assert "(" not in score.why and "（" not in score.why
+
+
+def test_a_score_on_the_threshold_gets_the_higher_label() -> None:
+    rules = _rules("[tiers]\nhigh = 45\nmedium = 22")
+    assert [scoring.tier(score, rules) for score in (0, 21, 22, 44, 45)] == ["low", "low", "medium", "medium", "high"]
+
+
+def test_reasons_mention_only_what_applies(lang) -> None:
+    little = lang("Little overlap", "关联较弱")
+    lowered, topics, codes = lang(("Lowered by", "Topics", "JEL matches"), ("减分项", "主题", "JEL"))
+    rules = '[topics.weights]\nbond = 8\ncoin = -5\n[jel.weights]\nE4 = 10\nG2 = -3'
+    for title, jel, there in (
+        ("Bonds", [], {topics}), ("Banks", ["E43"], {codes}), ("Banks", [], {little}), ("Coins", [], {little, lowered}),
+        ("Banks", ["G21"], {little, lowered}), ("Bonds and coins", ["E43", "G21"], {topics, codes, lowered}),
+    ):
+        why = _score(title, rules, jel_codes=jel).why
+        assert {words for words in (little, lowered, topics, codes) if words in why} == there, why
+
+
 def test_reasons_name_the_custom_focus(lang) -> None:
     assert lang("Little overlap with labor markets", "与labor markets关联较弱") in _score("X", 'description = "labor markets"').why
 
@@ -137,6 +174,8 @@ def test_a_partial_file_keeps_everything_else() -> None:
     ("[tiers]\nhigh = true", "must be a number"), ("[tiers]\nhigh = 50.5", "whole number"), ("[tiers]\nhigh = 10", "greater than medium"),
     ("[jel.weights]\nE432 = 5", "E432 is not a JEL code"), ("[jel]\nweights = 5", "must be a table"),
     ('[topics.weights]\n"*" = 5', "“*” has no letters"), ('[topics]\nignore = "x"', "list of phrases"), ("[topics]\ntitle = -1", "negative"),
+    ("[topics]\nignore = ['x', 3]", "list of phrases"),
+    ("[tiers]\nhigh = 22", "greater than medium"), ("[tiers]\nmedium = 0", "medium greater than 0"),
     ("[length]\nlong_pages = 10", "long_pages"), ("description = 5", "text in quotes"), ("[topics.weights]\nbond = nan", "number"),
     ("[topics]\ntitle = inf", "number"),
     # 这几种以前能通过检查，然后让服务起不来
@@ -155,6 +194,14 @@ def test_a_file_with_a_mistake_is_rejected_with_a_reason(monkeypatch, tmp_path, 
     assert rules == _rules(""), "错一处就整份不用"
     assert message in ranking.error() and message in caplog.text
     assert not ranking.is_custom()
+
+
+def test_values_at_the_limit_are_accepted() -> None:
+    rules = _rules("[tiers]\nhigh = 10000\nmedium = 1\n[length]\nshort_pages = 60\nlong_pages = 60\n[topics]\ntext = 0\n[jel]\nmax_groups = -1")
+    assert (rules.high, rules.medium, rules.short_pages, rules.long_pages) == (10000, 1, 60, 60)
+    assert rules.in_text == 0 and rules.jel_max_groups == 0
+    score = scoring.score_paper("Bonds", PaperDetail(abstract="A swap.", jel_codes=["E43"]), rules=rules)
+    assert _points(score, "topic") == {"bond*": 16} and not _points(score, "jel"), "一处权重写 0 就是不看这一处"
 
 
 def test_examples_in_the_readme_work() -> None:

@@ -5,7 +5,10 @@
 """
 from __future__ import annotations
 
+import re
 import sqlite3
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -156,6 +159,48 @@ def test_a_check_missed_while_the_computer_slept_still_runs(monkeypatch) -> None
         scheduler.shutdown()
 
 
+def test_the_last_weekly_time_is_found_all_week(monkeypatch) -> None:
+    """往回看得不够久的话，周日启动就不知道周一那次错过了。"""
+    for name, value in (("TIMEZONE", "UTC"), ("CRON_DAY_OF_WEEK", "mon"), ("CRON_HOUR", 9), ("CRON_MINUTE", 0)):
+        monkeypatch.setattr(config, name, value)
+    monday = datetime(2026, 12, 21, 9, tzinfo=timezone.utc)
+    for hours in range(0, 7 * 24, 9):
+        assert scheduler.last_due(monday + timedelta(hours=hours)) == monday, hours
+    assert scheduler.last_due(monday - timedelta(seconds=1)) == monday - timedelta(days=7)
+
+
+def test_the_next_check_in_words(monkeypatch, lang) -> None:
+    monkeypatch.setattr(config, "EXTERNAL_MAILER", False)
+    assert scheduler.next_run_time() == lang("Not started", "未启动")
+    running = scheduler.start()
+    try:
+        assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d \S+", scheduler.next_run_time())
+        running.remove_all_jobs()
+        assert scheduler.next_run_time() == lang("Not scheduled", "未排程")
+        monkeypatch.setattr(config, "EXTERNAL_MAILER", True)
+        assert "GitHub Actions" in scheduler.next_run_time()
+    finally:
+        scheduler.shutdown()
+
+
+def test_stopping_waits_for_a_running_check_but_not_forever(caplog) -> None:
+    """不等的话，信发出去了、库里还没记上就被停掉。"""
+    late = "did not finish in time"
+    scheduler._running.set()
+    done = threading.Timer(0.5, scheduler._running.clear)
+    try:
+        done.start()
+        began = time.monotonic()
+        scheduler.shutdown(timeout=20)
+        assert 0.4 < time.monotonic() - began < 15 and late not in caplog.text
+        scheduler._running.set()
+        scheduler.shutdown(timeout=0.3)
+        assert late in caplog.text
+    finally:
+        done.cancel()
+        scheduler._running.clear()
+
+
 def test_every_check_logs_its_result(tmp_path, monkeypatch, caplog, lang) -> None:
     """首次部署的人盯着日志看，得知道检查跑完了没有、结果如何；以前只有定时触发的才写。"""
     from app import pipeline
@@ -164,10 +209,13 @@ def test_every_check_logs_its_result(tmp_path, monkeypatch, caplog, lang) -> Non
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
     results = [pipeline.RunResult(is_baseline=True, listed_count=1406), pipeline.RunResult(status="error", error="no answer")]
     monkeypatch.setattr(pipeline, "run_check", lambda conn, **_kwargs: results.pop(0))
-    monkeypatch.setattr(pipeline, "backfill_details", lambda conn, limit: 0)
+    filled: list[int] = []
+    monkeypatch.setattr(pipeline, "backfill_details", lambda conn, limit: filled.append(limit))
+    monkeypatch.setattr(config, "BACKFILL_RECENT", 12)
     with caplog.at_level("INFO"):
         scheduler.run_locked("startup-baseline")
         scheduler.run_locked("manual")
+    assert filled == [12], "只有建完基线才接着补最近几篇的摘要"
     assert lang("Check finished (startup-baseline): Baseline complete: 1406 existing papers",
                 "检查结束（startup-baseline）：") in caplog.text
     assert lang("Check finished (manual): Check failed: no answer", "检查结束（manual）：") in caplog.text
@@ -201,11 +249,16 @@ def test_a_failed_weekly_check_is_tried_again_the_same_day(monkeypatch, caplog) 
         assert waiting() == (1.0, [1, "schedule"]) and scheduler.next_run_time() != weekly, "首页的下次检查要显示重试的时间"
         scheduler._job(1)
         assert waiting() == (3.0, [2, "schedule"])
+        results[:] = [failed, failed, pipeline.RunResult(notice_failed=True)]
+        scheduler._job(2)
+        assert waiting() == (8.0, [3, "schedule"])
         running.remove_job("retry-bis-check")
-        results[:] = [failed]
         scheduler._job(3)
         assert waiting() is None and "failed 4 times" in caplog.text, "试够了就等下一周，不会没完没了"
-        assert triggers == ["schedule", "schedule", "schedule", "retry", "retry"]
+        assert triggers == ["schedule"] * 3 + ["retry"] * 3
+        scheduler._job()
+        assert waiting() == (1.0, [1, "schedule"]), "“没有新论文”的通知没发出去，也要再试"
+        running.remove_job("retry-bis-check")
 
         monkeypatch.setattr(config, "EMAIL_ENABLED", False)
         results[:] = [unsent]
