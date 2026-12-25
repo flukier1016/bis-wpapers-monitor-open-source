@@ -1,6 +1,8 @@
 """BIS 抖动时的抓取行为：重试、退避、列表中途变化。全部离线。"""
 from __future__ import annotations
 
+import gzip
+
 import httpx
 import pytest
 
@@ -140,6 +142,50 @@ def test_a_check_stops_when_its_time_is_used_up(naps, monkeypatch) -> None:
     assert clock[0] - 1000 <= 100 + 30, "最多超出一个请求的时长"
     with pytest.raises(bis.OutOfTime):
         client.fetch_list()
+
+
+class _Drip(httpx.SyncByteStream):
+    """每收到一小块，钟走 step 秒。块数有限：上限若失灵，测试要报失败，而不是一直停在这里。"""
+
+    def __init__(self, clock: list[float], step: float, size: int, pieces: int):
+        self.clock, self.step, self.size, self.pieces = clock, step, size, pieces
+
+    def __iter__(self):
+        for _piece in range(self.pieces):
+            self.clock[0] += self.step
+            yield b"x" * self.size
+
+
+@pytest.mark.parametrize("budget, most", [(0, bis.MAX_PAGE_SECONDS), (50, 50), (3600, bis.MAX_PAGE_SECONDS)])
+def test_a_page_that_never_ends_does_not_hold_the_check(naps, monkeypatch, budget, most) -> None:
+    """HTTP_TIMEOUT 只管两块数据之间隔多久。一直有数据来、又一直不完的话，检查以前会永远停在这一页。"""
+    clock = [1000.0]
+    monkeypatch.setattr(bis.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(config, "FETCH_RETRIES", 0)
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, stream=_Drip(clock, 5, 10, 1000))))
+    with session, bis.BisClient(session, budget=budget) as client:
+        with pytest.raises(httpx.ReadTimeout, match="did not arrive in time"):
+            client._get("https://www.bis.org/a")
+    assert clock[0] - 1000 <= most + 5
+
+
+def test_a_huge_page_is_not_read_to_the_end(naps, monkeypatch) -> None:
+    calls: list[str] = []
+    huge = _Drip([0.0], 0, 1_000_000, 40)
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: calls.append("x") or httpx.Response(200, stream=huge)))
+    with session, bis.BisClient(session) as client, pytest.raises(httpx.RequestError, match="larger than 20 MB"):
+        client._get("https://www.bis.org/a")
+    assert calls == ["x"], "再要一遍也还是这么大"
+
+
+@pytest.mark.parametrize("kind, charset", [("text/html; charset=utf-8", "utf-8"), ("text/html; charset=iso-8859-1", "latin-1"), ("text/html", "utf-8")])
+def test_a_compressed_page_is_read_as_text(naps, kind, charset) -> None:
+    body = gzip.compress("Hördahl à Bâle".encode(charset))
+    headers = {"content-type": kind, "content-encoding": "gzip"}
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, headers=headers, content=body)))
+    with session, bis.BisClient(session) as client:
+        answer = client._get("https://www.bis.org/a")
+    assert answer.text == "Hördahl à Bâle" and str(answer.url) == "https://www.bis.org/a"
 
 
 def test_a_repeated_card_means_the_listing_moved(naps, caplog) -> None:

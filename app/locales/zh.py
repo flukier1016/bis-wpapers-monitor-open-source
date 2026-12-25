@@ -517,6 +517,8 @@ CATALOG: dict[str, str] = {
         "重走之后 BIS 列表仍有 %d 条重复；被漏掉的新论文等它列出来时再报告",
     "BIS redirected to another site: {host}": "BIS 跳转到了别的网站：{host}",
     "this check has used up its time": "这次检查的时间用完了",
+    "The page is larger than {limit} MB": "页面超过 {limit} MB",
+    "The page did not arrive in time": "页面没能在时限内传完",
     "BIS asked for a pause of {seconds:.0f} s": "BIS 要求停 {seconds:.0f} 秒",
     "%s from %s; retry %d of %d in %.0f s": "%s，地址 %s；第 %d 次重试（共 %d 次），%.0f 秒后",
     "%s; reading it again from the first page": "%s；从第一页重新读",

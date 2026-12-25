@@ -548,6 +548,12 @@ def _retry_after(response: httpx.Response) -> float | None:
         return None
 
 
+# 一页最多读多少秒、多少字节。HTTP_TIMEOUT 只管两次收到数据之间的间隔：对方一点一点地发，请求就一直
+# 不结束，「检查在跑」的锁也一直占着，以后每周的检查都会被挡在外面。BIS 的页面不到 1 MB
+MAX_PAGE_SECONDS = 120
+MAX_PAGE_BYTES = 20_000_000
+
+
 # 整个列表最多放过几条读不出来的。一两条多半是 BIS 录入时的笔误（漏了刊号、刊号打重了），
 # 为它把整期简报停掉不值得，等 BIS 改好了那几篇自然会报；再多就是页面改版，要当失败处理
 MAX_UNREADABLE = 3
@@ -602,6 +608,24 @@ class BisClient:
     def _out_of_time(self, wait: float = 0) -> bool:
         return self._deadline is not None and time.monotonic() + wait >= self._deadline
 
+    def _read(self, url: str) -> httpx.Response:
+        """GET 并读完正文，总时长和大小都有上限，也不会超过这次检查的时限。"""
+        until = time.monotonic() + MAX_PAGE_SECONDS
+        if self._deadline is not None:
+            until = min(until, self._deadline)
+        body = bytearray()
+        with self._client.stream("GET", url) as response:
+            for chunk in response.iter_bytes():
+                body += chunk
+                if len(body) > MAX_PAGE_BYTES:
+                    raise httpx.RequestError(_("The page is larger than {limit} MB").format(limit=MAX_PAGE_BYTES // 1_000_000), request=response.request)
+                if time.monotonic() > until:
+                    raise httpx.ReadTimeout(_("The page did not arrive in time"), request=response.request)
+        # 正文已经解压，描述压缩和长度的头就不对了
+        headers = [(name, value) for name, value in response.headers.multi_items()
+                   if name.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
+        return httpx.Response(response.status_code, headers=headers, content=bytes(body), request=response.request)
+
     def _get(self, url: str) -> httpx.Response:
         """GET，对超时、断连、429 和 5xx 退避重试。
 
@@ -616,7 +640,7 @@ class BisClient:
             self._throttle()
             wait = config.FETCH_BACKOFF_SECONDS * 2 ** (attempt - 1)
             try:
-                response = self._client.get(url)
+                response = self._read(url)
                 if response.status_code not in _RETRY_STATUS:
                     self._failures = 0
                     response.raise_for_status()
