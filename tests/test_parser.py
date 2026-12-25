@@ -614,6 +614,46 @@ def test_a_listing_card_without_a_title_fails_the_check() -> None:
         bis.parse_publications_page(_listing(_card(title=" ")))
 
 
+def test_a_listing_page_without_papers_fails_the_check() -> None:
+    """卡片的结构变了：总数还在，论文却一篇都认不出来。只有附录的一页是正常的。"""
+    with pytest.raises(ValueError, match="No papers could be parsed"):
+        bis.parse_publications_page(_listing(total=1403))
+    assert bis.parse_publications_page(_listing(_card(series=None, title="Online appendix to Example"))) == ([], 1, 0, 1)
+
+
+@pytest.mark.parametrize("line, items", [
+    ("monetary policy, exchange rates.", ["monetary policy", "exchange rates"]),
+    ("banks; lending, borrowing", ["banks", "lending, borrowing"]),
+    ("bonds, the U.S.", ["bonds", "the U.S."]),
+    (" , ", []),
+])
+def test_the_last_keyword_loses_its_period_but_an_abbreviation_does_not(line, items) -> None:
+    assert bis._split_csv(line) == items
+
+
+def test_codes_below_the_last_section_are_found() -> None:
+    detail = bis.parse_sections("<h4>Abstract</h4><p>Body.</p><h4>Policy box</h4><p>More.</p>"
+                                "<p>JEL classification: E52</p><p>Keywords: banks, credit</p>")
+    assert (detail.abstract, detail.jel_codes, detail.keywords) == ("Body.", ["E52"], ["banks", "credit"])
+
+
+def test_a_notice_above_the_text_does_not_hide_it() -> None:
+    page = ('<div class="text__component"><h4>Update</h4><p>Revised in May 2026.</p></div>'
+            '<div class="text__component"><h4>Focus</h4><p>Q.</p><h4>Abstract</h4><p>Body.</p></div>')
+    detail = bis.parse_publication_detail(page)
+    assert (detail.focus, detail.abstract) == ("Q.", "Body.")
+
+
+def test_metadata_in_an_unexpected_form_is_not_stored() -> None:
+    page = (FIXTURES / "paper_wp1404.html").read_text(encoding="utf-8")
+    good = bis.parse_publication_detail(page)
+    assert re.fullmatch(r"2026-\d\d-\d\d", good.pub_date) and good.pdf_url.startswith("https://www.bis.org/")
+    changed = page.replace(f'content="{good.pub_date}"', 'content="Tuesday"').replace(good.pdf_url, "https://files.example.com/working-paper-1404.pdf")
+    assert changed.count("files.example.com") and changed.count("Tuesday")
+    detail = bis.parse_publication_detail(changed)
+    assert (detail.pub_date, detail.pdf_url, detail.pdf_pages) == ("", "", None), "PDF 只认 BIS 自己网站上的"
+
+
 def test_zero_page_pdf_is_skipped_whatever_its_name() -> None:
     page = (FIXTURES / "paper_wp1404.html").read_text(encoding="utf-8")
     pages = bis.parse_publication_detail(page).pdf_pages

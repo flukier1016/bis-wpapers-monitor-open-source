@@ -107,7 +107,7 @@ def test_placeholders_match(source: str, target: str) -> None:
 
 def test_chinese_text_does_not_use_em_dashes_or_mixed_brackets() -> None:
     for source, target in zh.CATALOG.items():
-        assert "——" not in target, source
+        assert not set("—「」") & set(target), source          # 引号统一用“”，不用破折号
 
 
 def test_unknown_language_falls_back_to_the_default() -> None:
