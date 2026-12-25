@@ -1,6 +1,8 @@
 """评分与渲染测试。"""
 from __future__ import annotations
 
+import re
+
 from app import render, scoring
 from app.bis import PaperDetail
 
@@ -91,6 +93,13 @@ def test_markdown_labels_provenance(lang) -> None:
     assert lang("BIS original: Findings", "BIS 官方 Findings 原文") in md
     assert lang("not the authors", "非作者观点") in md
     assert lang("not generated", "不做推测性补充") in md
+
+
+def test_markdown_has_no_accidental_html_tags(lang) -> None:
+    """`<BIS original: Focus>` 恰好是合法的 HTML 标签写法，渲染后来源标注会整段消失。"""
+    md = render.to_markdown([PAPER, {**PAPER, "series": "1368"}])
+    tags = [t for t in re.findall(r"<([^>\n]+)>", md) if not t.startswith("https://")]
+    assert not tags, tags
 
 
 def test_summary_table_only_when_multiple(lang) -> None:

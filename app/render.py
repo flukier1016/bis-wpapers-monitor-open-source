@@ -195,7 +195,7 @@ def to_markdown(papers: Sequence[dict[str, Any]], *, checked: str = "") -> str:
         sections = body_sections(p)
         for label, provenance, text in sections:
             add(f"### {label}")
-            add(f"*<{provenance}>*")
+            add(f"*{provenance}*")
             add("")
             add(text)
             add("")
@@ -204,7 +204,7 @@ def to_markdown(papers: Sequence[dict[str, Any]], *, checked: str = "") -> str:
             add("")
         if takeaway(p):
             add("### Key Takeaway")
-            add(f"*<{_('BIS original findings; no additional interpretation')}>*")
+            add(f"*{_('BIS original findings; no additional interpretation')}*")
             add("")
             add(takeaway(p))
             add("")
