@@ -352,6 +352,18 @@ def test_the_relay_is_told_that_the_recipients_are_missing(relay, monkeypatch, l
     assert relay.post("/admin/preview-digest", headers=ADMIN).status_code == 200, "没配邮件的站也能看样张"
 
 
+def test_the_relay_is_told_why_there_is_nothing_to_send(relay) -> None:
+    """工作流按这几个状态码说明原因。409 时不能开投递：那次检查自己会把论文带走。"""
+    assert relay.post("/admin/confirm-delivery?delivery_id=77", headers=ADMIN).status_code == 404
+    with scheduler._run_lock:
+        answer = relay.post("/admin/prepare-digest", headers=ADMIN)
+    assert (answer.status_code, answer.json()["detail"]) == (409, "A check is already running; try again later.")
+    with db.session() as store:
+        assert db.last_delivery(store) is None
+        store.execute("DELETE FROM papers")
+    assert relay.post("/admin/preview-digest", headers=ADMIN).status_code == 404
+
+
 def _status(client) -> str:  # noqa: F811
     with db.session() as store:
         return db.last_run(store)["email_status"]

@@ -227,6 +227,14 @@ def test_a_wrong_value_is_reported_and_replaced(monkeypatch, caplog, name, raw, 
     CronTrigger(day_of_week=cfg.CRON_DAY_OF_WEEK, hour=cfg.CRON_HOUR, minute=cfg.CRON_MINUTE, timezone=cfg.TIMEZONE)
 
 
+@pytest.mark.parametrize("name, raw, value", [
+    ("MIN_LIST_RATIO", "0.5", 0.5), ("MIN_LIST_RATIO", "0", 0), ("MIN_LIST_RATIO", "1", 1), ("CRON_HOUR", "0", 0), ("CRON_HOUR", "23", 23),
+    ("CRON_MINUTE", "59", 59), ("SMTP_PORT", "65535", 65535), ("HTTP_TIMEOUT", "1", 1), ("RETRY_REPORTED", "0", 0),
+])
+def test_values_at_the_edge_are_used(monkeypatch, caplog, name, raw, value) -> None:
+    assert getattr(_reload(monkeypatch, **{name: raw}), name) == value and caplog.text == ""
+
+
 @pytest.mark.parametrize("env, missing", [
     ({}, []), ({"MAIL_TO": "a@example.org"}, ["SMTP_USER", "SMTP_PASSWORD"]), ({"SMTP_USER": "a@example.org", "MAIL_TO": "a@example.org"}, ["SMTP_PASSWORD"]),
     ({"SMTP_USER": "a@example.org", "SMTP_PASSWORD": "x"}, ["MAIL_TO"]),

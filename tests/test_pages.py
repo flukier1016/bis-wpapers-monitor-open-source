@@ -176,6 +176,13 @@ def test_thesis_index_takeaway_is_visible_but_clamped(client, lang) -> None:
     assert body.count(lang(">Read notes</a>", ">读全文</a>")) >= 13
 
 
+def test_a_note_without_a_theme_is_listed_under_a_heading_of_its_own(client, lang) -> None:
+    with db.session() as conn:
+        summaries.upsert(conn, {"series": "1366", "title_zh": "没写主题的一篇"})
+    body = client.get("/thesis").text
+    assert lang("Uncategorized", "未归类") in body and "没写主题的一篇" in body and "银行监管与信贷风险" in body
+
+
 def test_mobile_table_labels_present(client, lang) -> None:
     """小屏幕下表头会被隐藏，每个单元格得自带标签才看得懂。"""
     body = client.get("/").text

@@ -70,6 +70,16 @@ def test_the_feed_lists_new_arrivals_first(site) -> None:
     assert whole.find("a:link[@rel='self']", ATOM).get("href") == "https://papers.example.org/feed.atom" == _text(whole, "id")
 
 
+def test_the_title_of_a_feed_names_its_filters(site, lang) -> None:
+    """阅读器里并排放着几个订阅时，只有标题能分清哪个是哪个。"""
+    def title(query: str) -> str:
+        return _text(ET.fromstring(site.get(f"/feed.atom{query}").content), "title")
+
+    assert title("") == config.SITE_TITLE
+    assert title("?jel=E5&year=2026&tier=high") == f"{config.SITE_TITLE} · " + lang("JEL E5 · 2026 · High priority", "JEL E5 · 2026 · 高优先级")
+    assert "JEL" not in title("?q=dollar&view=scored")
+
+
 def test_an_abstract_that_comes_later_updates_the_entry(site) -> None:
     """阅读器靠 updated 判断要不要重新读。检查刚开始时读到的条目还没有摘要。"""
     def updated(series: str) -> str:
