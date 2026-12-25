@@ -651,7 +651,7 @@ def last_run(conn: sqlite3.Connection) -> sqlite3.Row | None:
     """最近一次已结束的运行。
 
     注意 'interrupted' 也算已结束 —— 否则一次被杀掉的运行会永远隐身，
-    让启动补跑一直读到更早的那次记录，误判"距上次检查已超过 24 小时"。
+    启动时看不出上次只做了一半，进程反复重启时就会每次都把整份列表再抓一遍。
     """
     return conn.execute(
         "SELECT * FROM runs WHERE status != 'running' ORDER BY id DESC LIMIT 1"

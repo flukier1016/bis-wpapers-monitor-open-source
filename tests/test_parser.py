@@ -722,7 +722,7 @@ def test_a_listing_page_without_papers_fails_the_check() -> None:
 @pytest.mark.parametrize("line, items", [
     ("monetary policy, exchange rates.", ["monetary policy", "exchange rates"]),
     ("banks; lending, borrowing", ["banks", "lending, borrowing"]),
-    ("bonds, the U.S.", ["bonds", "the U.S."]),
+    ("bonds, the U.S.", ["bonds", "the U.S."]), ("banks, large; credit; prices.", ["banks, large", "credit", "prices"]),
     (" , ", []),
 ])
 def test_the_last_keyword_loses_its_period_but_an_abbreviation_does_not(line, items) -> None:

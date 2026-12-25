@@ -367,6 +367,8 @@ def test_a_confirmed_relay_shows_as_sent_on_the_run_page(relay) -> None:
     again = relay.post(f"/admin/confirm-delivery?delivery_id={prepared['delivery_id']}", headers=ADMIN).json()
     assert again == {"ok": True, "already": "sent", "marked": 0}
     assert relay.post("/admin/prepare-digest", headers=ADMIN).json()["count"] == 0
+    for wrong in ("0", str(2 ** 63), "x"):
+        assert relay.post(f"/admin/confirm-delivery?delivery_id={wrong}", headers=ADMIN).status_code == 422, wrong
 
 
 def test_a_restart_before_the_confirmation_does_not_send_twice(relay) -> None:
