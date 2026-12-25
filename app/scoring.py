@@ -154,9 +154,9 @@ def _why(rules: ranking.Rules, parts: list[Part], *, provisional: bool, complete
         reasons.append(_("Complete four-part abstract"))
     for part in parts:
         if part.kind == "length" and int(part.name) > rules.long_pages:
-            reasons.append(_("long ({count} pages)").format(count=part.name))
+            reasons.append(_n("Long ({count} page)", "Long ({count} pages)", int(part.name)))
         elif part.kind == "length":
-            reasons.append(_("concise ({count} pages)").format(count=part.name))
+            reasons.append(_n("Concise ({count} page)", "Concise ({count} pages)", int(part.name)))
     return _("; ").join(reasons)
 
 

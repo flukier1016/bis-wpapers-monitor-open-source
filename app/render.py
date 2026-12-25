@@ -366,9 +366,9 @@ def summary_to_markdown(
             for item in value:
                 anchor = item.get("anchor", "")
                 number = item.get("number", "")
-                head = f"**{anchor}**" + (f"　`{number}`" if number else "")
-                add(f"- {head}")
-                add(f"  {_protect_stars(item.get('detail', ''))}")
+                head = "　".join(filter(None, [anchor and f"**{anchor}**", number and f"`{number}`"]))
+                detail = _protect_stars(item.get("detail", ""))
+                lines += [f"- {head}", f"  {detail}"] if head else [f"- {detail}"]
             add("")
         else:
             add(_protect_stars(str(value)))

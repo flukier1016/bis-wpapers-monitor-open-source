@@ -392,8 +392,10 @@ CATALOG: dict[str, str] = {
     "[length] long_pages must not be less than short_pages": "[length] 的 long_pages 不能小于 short_pages",
     "[topics] {name} must not be negative; use a negative weight instead": "[topics] 的 {name} 不能是负数，要减分就把主题词的分数写成负数",
     "Complete four-part abstract": "四段式摘要完整",
-    "long ({count} pages)": "篇幅偏长（{count} 页）",
-    "concise ({count} pages)": "篇幅适中（{count} 页）",
+    "Long ({count} page)": "篇幅偏长（{count} 页）",
+    "Long ({count} pages)": "篇幅偏长（{count} 页）",
+    "Concise ({count} page)": "篇幅适中（{count} 页）",
+    "Concise ({count} pages)": "篇幅适中（{count} 页）",
 
     # ---------------------------------------------------------------- check results
     "A check is already running.": "已有一次检查正在运行，本次跳过。",

@@ -183,7 +183,7 @@
               {% for e in val %}
               <div class="evidence">
                 <div class="evidence-head">
-                  <span class="tag">{{ e.anchor }}</span>
+                  {% if e.anchor %}<span class="tag">{{ e.anchor }}</span>{% endif %}
                   {# 徽标显示的必须与「复制括注」是同一个数，否则读者以为复制错了 #}
                   {% set badge = e | evidence_badge %}
                   {% if badge %}<span class="evidence-num">{{ badge }}</span>{% endif %}

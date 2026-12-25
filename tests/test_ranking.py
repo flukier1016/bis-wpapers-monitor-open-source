@@ -127,8 +127,8 @@ def test_the_best_code_of_a_group_counts_in_any_order() -> None:
 
 
 @pytest.mark.parametrize("pages, points, reason", [
-    (0, 0, None), (1, 3, ("concise (1 page", "篇幅适中（1 页）")), (40, 3, ("concise (40 pages)", "篇幅适中（40 页）")),
-    (41, 0, None), (80, 0, None), (81, -6, ("long (81 pages)", "篇幅偏长（81 页）")),
+    (0, 0, None), (1, 3, ("Concise (1 page)", "篇幅适中（1 页）")), (40, 3, ("Concise (40 pages)", "篇幅适中（40 页）")),
+    (41, 0, None), (80, 0, None), (81, -6, ("Long (81 pages)", "篇幅偏长（81 页）")),
 ])
 def test_page_counts_at_the_limits(lang, pages, points, reason) -> None:
     score = _score("Bonds", pdf_pages=pages)

@@ -38,7 +38,7 @@ def test_score_explains_itself(lang) -> None:
 def test_off_topic_gets_honest_reason(lang) -> None:
     score = scoring.score_paper("Medieval land tenure", OFF_TOPIC)
     assert lang("Little overlap with fixed income", "与固收、外汇和货币政策关联较弱") in score.why
-    assert lang("long", "篇幅偏长") in score.why
+    assert lang("Long", "篇幅偏长") in score.why
 
 
 def test_same_jel_family_not_double_counted() -> None:
