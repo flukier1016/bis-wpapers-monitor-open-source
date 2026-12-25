@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from app import db, search, summaries
+from app import db, ranking, scoring, search, summaries
 from app.bis import PaperDetail, PaperStub
 from app.search import Filters
 
@@ -160,6 +160,26 @@ def test_other_filters_combine(conn) -> None:
     facets = db.facets(conn)
     assert list(facets["years"].items()) == [("2026", 2), ("2025", 1), ("1997", 1)]
     assert facets["topics"] == {"Banking": 1, "Exchange rates": 1, "exchange rates": 1}
+
+
+def test_labels_filters_and_counts_agree_on_the_threshold(conn) -> None:
+    rules = ranking.current()
+    points = {"1404": rules.high, "1403": rules.high - 1, "1310": rules.medium, "42": rules.medium - 1}
+    for series, score in points.items():
+        conn.execute("UPDATE papers SET relevance = ?, relevance_why = 'x', detail_fetched = 1 WHERE series = ?", (score, series))
+    assert {series: scoring.tier(score) for series, score in points.items()} == {"1404": "high", "1403": "medium", "1310": "medium", "42": "low"}
+    assert db.facets(conn)["tiers"] == {"high": 1, "medium": 2, "low": 1}
+    assert [_found(conn, tier=tier) for tier in ("high", "medium", "low")] == [["1404"], ["1403", "1310"], ["42"]]
+
+
+def test_equal_papers_are_listed_newest_first(conn) -> None:
+    """同一天的按刊号倒着排，而且按数字比：1000 在 999 前面。"""
+    for series, date, score in (("998", "2024-01-05", 12), ("999", "2024-01-05", 12), ("1000", "2024-01-05", 12), ("1001", "2023-01-05", 12)):
+        path = f"/publ/work{series}"
+        db.insert_stub(conn, PaperStub(path, series, "Twins", [], date), baseline=True)
+        conn.execute("UPDATE papers SET relevance = ?, relevance_why = 'x' WHERE path = ?", (score, path))
+    for sort in ("date", "relevance", "arrival"):
+        assert [row["series"] for row in db.list_papers(conn, Filters(q="twins", sort=sort))] == ["1000", "999", "998", "1001"], sort
 
 
 @pytest.mark.parametrize("filters", [

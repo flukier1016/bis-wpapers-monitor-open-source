@@ -297,6 +297,7 @@ def test_a_forgotten_recipient_does_not_lose_the_digest(client, monkeypatch, lan
 
 
 def test_latest_digest_ignores_failed_checks(client) -> None:  # noqa: F811
+    _run_finished(15, paths=("/publ/work1369",))
     _run_finished(8, paths=("/publ/work1366",))
     _run_finished(1, status="error", paths=("/publ/work1369",))
     text = client.get("/digest/latest.md").text

@@ -8,7 +8,6 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
-import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -186,16 +185,13 @@ def test_the_next_check_in_words(monkeypatch, lang) -> None:
 def test_stopping_waits_for_a_running_check_but_not_forever(caplog) -> None:
     """不等的话，信发出去了、库里还没记上就被停掉。"""
     late = "did not finish in time"
-    scheduler._running.set()
-    done = threading.Timer(0.5, scheduler._running.clear)
     try:
-        done.start()
-        began = time.monotonic()
-        scheduler.shutdown(timeout=20)
-        assert 0.4 < time.monotonic() - began < 15 and late not in caplog.text
-        scheduler._running.set()
-        scheduler.shutdown(timeout=0.3)
-        assert late in caplog.text
+        for check_takes, timeout, given_up in ((0.5, 20, False), (10, 0.3, True)):
+            scheduler._running.set()
+            done = threading.Timer(check_takes, scheduler._running.clear)
+            done.start()
+            scheduler.shutdown(timeout=timeout)
+            assert scheduler._running.is_set() is given_up and (late in caplog.text) is given_up
     finally:
         done.cancel()
         scheduler._running.clear()
