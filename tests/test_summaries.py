@@ -475,3 +475,11 @@ def test_real_markdown_keeps_all_stars(path: Path) -> None:
             escaped = m.group(1) + "".join("\\*" for _ in m.group(2))
             plain = m.group(0)
             assert escaped in md or plain in md, f"{plain} 在导出后丢失"
+
+
+@pytest.mark.parametrize("title, about", [
+    ("How do interest rate levels affect credit loss rates? A rule of thumb approach", True), ("How do interest rate levels affect credit loss rates", True),
+    ("How do interest rates affect credit loss rates", True), ("How do interest rate levels", True), ("How do", False), ("Gold and the dollar", False)])
+def test_the_title_in_the_citation_tells_whose_notes_they_are(title, about) -> None:
+    assert summaries.other_paper(SAMPLE, {"title": title}) == ("" if about else "How do interest rate levels affect credit loss rates")
+    assert summaries.other_paper({"citation": "Fandl, M. (2026)."}, {"title": title}) == "", "引用里没有标题就不下结论"

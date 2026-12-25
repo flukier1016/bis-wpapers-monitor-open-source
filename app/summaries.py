@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Callable
 
-from . import db
+from . import db, identity
 from .i18n import _
 
 log = logging.getLogger(__name__)
@@ -215,6 +216,23 @@ def get(conn: sqlite3.Connection, series: str) -> dict[str, Any] | None:
         "SELECT * FROM summaries WHERE series = ?", (str(series),)
     ).fetchone()
     return _row_to_dict(row) if row else None
+
+
+_CITED_TITLE = re.compile(r"\(\d{4}[^)]*\)\.?\s*(.+?)[.?!]*\s*BIS Working Paper")
+
+
+def other_paper(zh: dict[str, Any], paper: dict[str, Any]) -> str:
+    """笔记写的要是另一篇论文，返回那一篇的标题，否则是空串。
+
+    笔记按刊号对应论文，而 BIS 会更正刊号，那时笔记就到了别的论文名下。拿引用里的标题来认；
+    引用里读不出标题的，不下结论。
+    """
+    match = _CITED_TITLE.search(zh.get("citation") or "")
+    cited, title = match.group(1) if match else "", paper["title"]
+    shorter, longer = sorted((cited.casefold(), title.casefold()), key=len)
+    # 副标题有时一处写了、另一处没写
+    same = identity.alike(cited, title) or len(shorter) >= 20 and longer.startswith(shorter)
+    return "" if same else cited
 
 
 def list_all(conn: sqlite3.Connection) -> list[dict[str, Any]]:

@@ -51,6 +51,7 @@
       {% endif %}
     </div>
 
+    {% if it.other %}<p class="note note-warn" style="margin:var(--s-2) 0">⚠️ {{ it.other }}</p>{% endif %}
     {% if not it.review_ok %}
     {# 能不能引用全看这一条，不能只放在 title 属性里：手机上没有 hover #}
     <p class="note note-warn" style="margin:var(--s-2) 0"><span lang="zh-CN">{{ it.review_note }}</span>{{ _(". ") }}{{ _("Verify against the original paper before use.") }}</p>

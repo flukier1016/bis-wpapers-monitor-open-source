@@ -113,6 +113,7 @@
         {% if paper.abstract_url %}<a href="{{ paper.abstract_url }}" target="_blank" rel="noopener">{{ _("Original paper") }} ↗</a>{% endif %}
       </p>
 
+      {% if zh_other %}<div class="note note-warn">⚠️ {{ zh_other }}</div>{% endif %}
       {% if zh.review_ok %}
       <div class="note">
         {{ _("Core findings and evidence describe the authors’ results; limitations and implications include the note writer’s judgment. Numbers and attribution were checked against the PDF. Check the original tables before citing.") }}

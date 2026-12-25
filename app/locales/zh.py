@@ -428,6 +428,8 @@ CATALOG: dict[str, str] = {
     " ({count} refused)": "，另有 {count} 位被拒收",
     "The mail server refused some recipients: %s": "邮件服务器拒收了几位收件人：%s",
     "none": "无",
+    "These notes were written about another paper: {title}. BIS may have changed a number since.":
+        "这份笔记写的是另一篇论文：{title}。可能是 BIS 后来改了刊号。",
     "JEL codes, BIS topics and priorities are known only for papers whose page was read: {known} of {total}.":
         "JEL 代码、BIS 主题和优先级只有读过论文页的才有：{total} 篇里的 {known} 篇。",
     "MAIL_FROM needs an address, because SMTP_USER is not one": "SMTP_USER 不是邮箱地址，MAIL_FROM 里要写一个",

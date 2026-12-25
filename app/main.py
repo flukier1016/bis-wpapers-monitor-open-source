@@ -138,8 +138,8 @@ _PARA_SPLIT_RE = re.compile(r"(?:\r?\n){2,}")
 
 
 # APA 引用里的一位作者：「姓, 首字母.」
-# 姓可以含空格与连字符（Di Stefano、Gamboa-Estrada），首字母允许变音大写（Í.）
-_APA_AUTHOR_RE = re.compile(r"([^,&()]+?),\s*((?:[A-ZÀ-ÖØ-Þ]\.\s*)+)")
+# 姓可以含空格与连字符（Di Stefano、Gamboa-Estrada），首字母可以带变音符号，也可以用连字符相连（Serena, J.-M.）
+_APA_AUTHOR_RE = re.compile(r"([^,&()]+?),\s*((?:-?[^\W\d_]\.\s*)+)")
 _ASCII_RE = re.compile(r"[^A-Za-z]")
 # BibTeX/LaTeX 保留字符
 _LATEX_ESCAPES = {
@@ -258,8 +258,8 @@ def _bibtex(zh: dict[str, Any], paper: dict[str, Any]) -> str:
     """
     series = str(paper.get("series") or zh.get("series") or "")
 
-    # 优先用 APA 引用里的顺序（对着封面核过），接口返回的顺序不可信
-    authors = _authors_from_citation(zh.get("citation") or "")
+    # 优先用 APA 引用里的顺序（对着封面核过），接口返回的顺序不可信；笔记写的是别的论文时除外
+    authors = [] if summaries.other_paper(zh, paper) else _authors_from_citation(zh.get("citation") or "")
     if not authors:
         authors = [html_unescape(a) for a in (paper.get("authors") or [])]
 
@@ -638,6 +638,7 @@ def paper_detail(request: Request, series: str, conn=Depends(get_conn)) -> Respo
             coverage_note=render.coverage_note(),
             notes_first=site_defaults.NOTES_FIRST,
             zh=zh,
+            zh_other=(other := summaries.other_paper(zh, paper) if zh else "") and render.other_paper_note(other),
             zh_sections=summaries.sections(),
             bibtex=_bibtex(zh, paper) if zh else "",
             prev_doc=prev_doc,
@@ -671,6 +672,8 @@ def thesis(request: Request, conn=Depends(get_conn)) -> Response:
     for item in items:
         paper = db.get_paper(conn, f"/publ/work{item['series']}")
         item["paper"] = db.row_to_dict(paper) if paper else None
+        other = summaries.other_paper(item, item["paper"]) if paper else ""
+        item["other"] = render.other_paper_note(other) if other else ""
         by_theme.setdefault(item.get("theme") or _("Uncategorized"), []).append(item)
     return templates.TemplateResponse(
         request,

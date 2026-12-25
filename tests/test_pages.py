@@ -624,8 +624,12 @@ def test_real_bibtex_first_author_matches_citation(path: Path) -> None:
     data = _json.loads(path.read_text(encoding="utf-8"))
     parsed = _authors_from_citation(data["citation"])
     assert parsed, f"{path.stem} 的 citation 解析不出作者"
+    listed = data["citation"].split(" (")[0].replace("& ", "")
+    assert ", ".join(parsed) == listed, f"{path.stem} 的作者没有全部读出来"
 
-    entry = _bibtex(data, {"series": data["series"], "title": "T",
+    title = summaries._CITED_TITLE.search(data["citation"]).group(1)
+    assert f"{title}. BIS" in data["citation"] or f"{title}? BIS" in data["citation"]
+    entry = _bibtex(data, {"series": data["series"], "title": title,
                            "pub_date": "2026-01-01"})
     surname = parsed[0].split(",")[0]
     folded = unicodedata.normalize("NFKD", surname)
@@ -937,6 +941,23 @@ def test_the_state_of_a_check_is_shown_in_the_language_of_the_page(client, lang,
     assert f'<b class="{style}">{lang(status, word)}</b>' in body and lang("startup-catchup", "启动后补查") in body
 
 
+def test_notes_on_another_paper_are_marked(client, lang) -> None:
+    """笔记按刊号对应论文。BIS 改了刊号之后，它会出现在别的论文名下，引用里的作者也是别人的。"""
+    pages = ("/paper/1366", "/thesis", "/thesis/1366.md", "/thesis.md")
+    cited = "Assessing the effects of recent provisioning rules on consumer credit allocation in Colombia"
+    warning = lang(f"These notes were written about another paper: {cited}.", f"这份笔记写的是另一篇论文：{cited}。")
+    for title in ("Assessing the effects of recent provisioning rules", cited, "Assessing effects of the recent provisioning rules on credit allocation in Colombia"):
+        with db.session(config.DB_PATH) as conn:
+            conn.execute("UPDATE papers SET title = ?", (title,))
+        assert not [page for page in pages if warning in client.get(page).text], "少了副标题，或者改了几个字，还是这一篇"
+    assert "Gamboa-Estrada, F." in (own := client.get("/paper/1366").text)[own.index('id="bibtex-text"'):]
+    with db.session(config.DB_PATH) as conn:
+        conn.execute("""UPDATE papers SET title = 'Gold and the dollar', authors = '["N. New"]'""")
+    assert [page for page in pages if warning in client.get(page).text] == list(pages)
+    entry = (other := client.get("/paper/1366").text)[other.index('id="bibtex-text"'):][:400]
+    assert "N. New" in entry and "Gamboa" not in entry
+
+
 def test_the_way_back_leads_to_the_list_one_came_from(client) -> None:
     """用无头浏览器验证过行为；这里只防整段脚本被误删。"""
     body = client.get("/paper/1366").text
@@ -949,3 +970,8 @@ def test_dark_colors_are_not_printed() -> None:
     for match in re.finditer(r'prefers-color-scheme: dark|data-theme="dark"', css):
         before = css[:match.start()]
         assert "@media screen" in before[before.rfind("\n@media"):], css[match.start() - 60:match.end()]
+
+
+def test_initials_joined_by_a_hyphen_are_kept_together() -> None:
+    names = main._authors_from_citation("Banerjee, R., Gutiérrez, J. E., Şahin, Ç., & Serena, J.-M. (2026). Credit supply. BIS Working Papers No 1360.")
+    assert names == ["Banerjee, R.", "Gutiérrez, J. E.", "Şahin, Ç.", "Serena, J.-M."]

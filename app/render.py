@@ -313,6 +313,10 @@ def _protect_stars(text: str) -> str:
     return _SIG_STARS_RE.sub(lambda m: "\\*" * len(m.group(1)), text or "")
 
 
+def other_paper_note(title: str) -> str:
+    return _("These notes were written about another paper: {title}. BIS may have changed a number since.").format(title=title)
+
+
 def summary_to_markdown(
     zh: dict[str, Any], paper: dict[str, Any] | None = None
 ) -> str:
@@ -326,6 +330,9 @@ def summary_to_markdown(
     if paper:
         add(f"*{paper.get('title', '')}*")
         add("")
+        if other := summaries.other_paper(zh, paper):
+            add(f"> ⚠️ {other_paper_note(other)}")
+            add("")
     if zh.get("citation"):
         add(f"> **{_('Citation', 'markdown')}**{colon}{zh['citation']}")
         add("")
