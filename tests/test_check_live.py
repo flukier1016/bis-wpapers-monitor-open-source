@@ -62,7 +62,8 @@ def test_snapshots_shorten_the_text_but_keep_what_the_parser_reads() -> None:
 
 @pytest.mark.parametrize("old, new, message", [
     ("pager__item--last", "pager__end", "WRONG LAST PAGE"),
-    ('class="card-link"', 'class="card-anchor"', "UNREAD ENTRIES"),
+    ('class="card-link"', 'class="card-anchor"', "UNREADABLE: A BIS listing entry has no link: "),
+    ('class="card-header"', 'class="card-top"', "UNREAD ENTRIES: 10 cards on the page"),
     ("card-author__link", "card-person", "MISSING authors"),
     ("card-date", "card-day", "MISSING pub_date"),
 ])
@@ -70,7 +71,7 @@ def test_a_renamed_class_on_the_listing_fails_the_check(monkeypatch, capsys, tmp
     page = (FIXTURES / "listing_2026-12-25.html").read_text(encoding="utf-8")
     assert old in page
     drifted = tmp_path / "drifted.html"
-    drifted.write_text(page.replace(old, new, 1) if old == 'class="card-link"' else page.replace(old, new), encoding="utf-8")
+    drifted.write_text(page.replace(old, new, 1) if message.startswith("UNREAD") else page.replace(old, new), encoding="utf-8")
     assert _run(monkeypatch, "--html", str(drifted)) == 1
     assert message in capsys.readouterr().out
 

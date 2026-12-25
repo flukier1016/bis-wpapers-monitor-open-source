@@ -37,7 +37,8 @@ def _pdftext_site(monkeypatch, routes: dict[str, httpx.Response]) -> list[str]:
 def test_pdftext_finds_new_papers_without_an_old_address(monkeypatch, tmp_path) -> None:
     """换站之后的新论文没有 /publ/workNNNN.htm，要到最新列表里找。"""
     page = (FIXTURES / "paper_wp1404.html").read_text(encoding="utf-8")
-    listing = _listing(_card("1405", href="/publications/other"), _card("1404", href="/publications/term"))
+    listing = _listing(_card("1405", href="/publications/other"), _card(series=None, title="A slip on the BIS side"),
+                       _card("1404", href="/publications/term"))
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "none.db")
     asked = _pdftext_site(monkeypatch, {"/publications": httpx.Response(200, text=listing),
                                         "/publications/term": httpx.Response(200, text=page)})
@@ -45,6 +46,26 @@ def test_pdftext_finds_new_papers_without_an_old_address(monkeypatch, tmp_path) 
     assert asked == ["/publ/work1404.htm", "/publications", "/publications/term"]
     with pytest.raises(SystemExit, match="no page for this number"):
         pdftext.find_pdf_url("9999")
+
+
+def test_pdftext_reads_a_file_once_and_never_keeps_a_web_page(monkeypatch, tmp_path) -> None:
+    import io
+
+    from pypdf import PdfWriter
+
+    writer, file = PdfWriter(), io.BytesIO()
+    for _page in range(2):
+        writer.add_blank_page(width=200, height=200)
+    writer.write(file)
+    answers = iter([b"<html>moved</html>", file.getvalue()])
+    monkeypatch.setattr(pdftext, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(pdftext.httpx, "get", lambda url, **kw: httpx.Response(
+        200, content=next(answers), request=httpx.Request("GET", url)))
+    with pytest.raises(SystemExit, match="not a PDF"):
+        pdftext.fetch_text("1404", "https://www.bis.org/x.pdf")
+    for _again in range(2):
+        text = pdftext.fetch_text("1404", "https://www.bis.org/x.pdf")
+        assert "[PAGE 1]" in text and "[PAGE 2]" in text and "[PAGE 3]" not in text
 
 
 def test_pdftext_prefers_the_address_the_monitor_already_stored(monkeypatch, tmp_path) -> None:

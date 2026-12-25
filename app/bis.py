@@ -333,16 +333,19 @@ def _same_host(url: str) -> bool:
 
 def _read_card(card: Any, badges: list[str]) -> PaperStub | None:
     """列表上的一张卡片 -> 论文；附录返回 None。读不出来就报错，由调用方决定要不要紧。"""
+    heading, link = card.select_one(".card-heading"), card.select_one("a.card-link[href]")
     # 标题里常混有连续空格和尾空格，不归一的话按原文搜索会漏
-    title = _plain_line(card.select_one(".card-heading").get_text(" ", strip=True))
+    title = _plain_line(heading.get_text(" ", strip=True)) if heading else ""
     if not title:
-        raise ValueError(_("A BIS listing entry has no title; the page layout may have changed"))
+        raise ValueError(_("A BIS listing entry has no title: {entry}").format(entry=link["href"] if link else ", ".join(badges)))
     number = next((m.group(1) for b in badges if (m := _SERIES_BADGE_RE.fullmatch(b))), None)
     if not number:
         if _APPENDIX_RE.search(title):
             return None
         raise ValueError(_("A BIS listing entry has no series number: {title}").format(title=title[:80]))
-    url = urljoin(config.BIS_BASE, card.select_one("a.card-link[href]")["href"])
+    if not link:
+        raise ValueError(_("A BIS listing entry has no link: {title}").format(title=title[:80]))
+    url = urljoin(config.BIS_BASE, link["href"])
     if not _same_host(url):
         raise ValueError(_("A BIS listing entry links to another site: {url}").format(url=url))
     date_node = card.select_one(".card-date")
@@ -378,10 +381,8 @@ def parse_publications_page(
     last_page = int(last_match.group(1)) if last_match else 0
 
     stubs: list[PaperStub] = []
-    supplements = 0
+    supplements = failed = 0
     for card in soup.select(".card-wrapper"):
-        if not card.select_one(".card-heading") or not card.select_one("a.card-link[href]"):
-            continue
         badges = [b.get_text(" ", strip=True) for b in card.select(".card-header .badge")]
         if "BIS Working Paper" not in badges:
             continue
@@ -391,12 +392,13 @@ def parse_publications_page(
             if unreadable is None:
                 raise
             unreadable.append(str(exc))
+            failed += 1
             continue
         if stub is None:
             supplements += 1
         else:
             stubs.append(stub)
-    if total and not stubs and not supplements:
+    if total and not (stubs or supplements or failed):
         raise ValueError(_("No papers could be parsed from a BIS listing page; the page layout may have changed"))
     return stubs, total, last_page, supplements
 
@@ -662,6 +664,8 @@ class BisClient:
                 )
             stubs.extend(batch)
             supplements += page_supplements
+        if not stubs:
+            raise ValueError(_("No papers could be parsed from a BIS listing page; the page layout may have changed"))
         if len(stubs) + supplements + len(unreadable) != total:
             raise ValueError(
                 _("Incomplete BIS listing: parsed {papers} papers and {appendices} appendices, but the page reports {total} items")

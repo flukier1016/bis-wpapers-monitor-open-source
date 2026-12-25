@@ -53,7 +53,7 @@ def _listed_page(client: httpx.Client, series: str, pages: int = 5) -> str:
             time.sleep(max(config.FETCH_DELAY_MS / 1000, 1))
         page = client.get(f"{config.BIS_LISTING_URL}&page={number}")
         page.raise_for_status()
-        for stub in parse_publications_page(page.text)[0]:
+        for stub in parse_publications_page(page.text, [])[0]:
             if stub.series == series:
                 return stub.source_url
     return ""

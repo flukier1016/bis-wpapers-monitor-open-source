@@ -350,7 +350,11 @@ def test_fetch_list_fails_closed_on_incomplete_or_shifting_listing(monkeypatch, 
 # BIS 录入时的笔误：漏了刊号、刊号打重、标题空着、链到别处
 ODD_ENTRIES = {
     "no number": ([_card(series=None, title="A real paper")], "no series number: A real paper"),
-    "no title": ([_card("7", title=" ")], "has no title"),
+    "empty title": ([_card("7", title=" ", href="/publications/seven")], "has no title: /publications/seven"),
+    "no title": ([_card("7", href="/publications/seven").replace("card-heading", "x")], "has no title: /publications/seven"),
+    "no link": ([_card("7", title="One paper").replace(' href="/publications/example"', "")], "has no link: One paper"),
+    "neither": ([_card("7").replace(' href="/publications/example"', "").replace("card-heading", "x")],
+                "has no title: BIS Working Paper, No 7"),
     "elsewhere": ([_card("7", href="https://bis.example/x")], "links to another site: https://bis.example/x"),
     "taken number": ([_card("2", title="One paper"), _card("2", title="Another", authors="B. Other")],
                      "No 2 is listed for two different papers: One paper / Another"),
@@ -391,6 +395,16 @@ def test_many_odd_entries_mean_a_new_layout(monkeypatch) -> None:
             else:
                 assert len(client.fetch_list()) == 1 and len(client.unreadable) == 3
     with _client_for([_listing(*odd[:2])], monkeypatch) as session, bis.BisClient(session) as client:
+        with pytest.raises(ValueError, match="No papers could be parsed"):
+            client.fetch_list()
+
+
+def test_an_odd_entry_alone_on_the_last_page_is_still_one_entry(monkeypatch) -> None:
+    pages = [_listing(_card("2"), total=2, last_page=1), _listing(_card(series=None, title="First paper"), total=2, last_page=1)]
+    with _client_for(pages, monkeypatch) as session, bis.BisClient(session) as client:
+        assert [stub.series for stub in client.fetch_list()] == ["2"] and len(client.unreadable) == 1
+    empty = [pages[0], _listing(total=2, last_page=1)]
+    with _client_for(empty, monkeypatch) as session, bis.BisClient(session) as client:
         with pytest.raises(ValueError, match="No papers could be parsed"):
             client.fetch_list()
 

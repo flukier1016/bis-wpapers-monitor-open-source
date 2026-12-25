@@ -491,7 +491,7 @@ CATALOG: dict[str, str] = {
     "No react content field on the legacy abstract page": "旧站摘要页里没有找到 react content 字段",
     "Unrecognized date on a listing card: %r": "列表卡片上的日期认不出来：%r",
     "Paper page is missing sections: %s": "论文页缺少板块：%s",
-    "A BIS listing entry has no title; the page layout may have changed": "BIS 列表里有一条没有标题，页面结构可能变了",
+    "A BIS listing entry has no title: {entry}": "BIS 列表里有一条没有标题：{entry}",
     "The BIS listing repeated {count} entries, so others may be missing": "BIS 列表翻页时有 {count} 条重复出现，可能漏了别的论文",
     "The BIS listing still repeats %d entries; papers it left out will be reported once it lists them":
         "重走之后 BIS 列表仍有 %d 条重复；被漏掉的新论文等它列出来时再报告",
@@ -507,6 +507,7 @@ CATALOG: dict[str, str] = {
     "Could not fetch metadata %s: %s": "抓取元数据失败 %s：%s",
     "BIS listing has no recognizable 'Displaying ... of N' total; the page layout may have changed": "BIS 列表页里没有认得出的总数（Displaying ... of N），页面结构可能变了",
     "A BIS listing entry has no series number: {title}": "BIS 列表里有一条没有刊号：{title}",
+    "A BIS listing entry has no link: {title}": "BIS 列表里有一条没有链接：{title}",
     "A BIS listing entry links to another site: {url}": "BIS 列表里有一条指向了站外地址：{url}",
     "No papers could be parsed from a BIS listing page; the page layout may have changed": "BIS 列表页一篇论文都没解析出来，页面结构可能变了",
     "The BIS listing changed while it was being read ({before} -> {after} items)": "读取途中 BIS 列表的总数变了（{before} -> {after} 条）",
