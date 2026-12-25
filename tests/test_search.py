@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import signal
 from dataclasses import replace
 from urllib.parse import parse_qs, urlsplit
 
@@ -84,6 +85,8 @@ WORDS = [
     ("co-movement", ["comovement", "co-movement"], ["movement"]), ("cross-border", ["cross border flows"], ["cross the border"]),
     ("R&D", ["R&D"], ["red"]), ("O'Neill", ["O’Neill"], ["Neill"]), ("China's", ["China"], ["Chinchilla"]), ("Li", ["Li, Wei"], ["policy"]),
     ("*coin", ["stablecoins"], ["coincide"]), ("eur*", ["Eurosystem"], ["neuro"]), ("a**b", ["ab"], ["a b"]),
+    ("s*o*n", ["stabilisation"], ["so on"]), ("co-*", ["co-movement"], ["movement"]), ("*-*-*-basis", ["basis"], ["spread"]),
+    ('"rate * inflation"', ["rates and the rate of inflation"], ["rate inflation", "rate of low inflation"]),
     ('"interest rate"', ["interest rate", "interest-rate risk"], ["interest rates", "rate of interest"]),
     ('"bank"', ["a bank."], ["banks"]), ('"Bordier, Angelo"', ["Cara Bordier, Angelo Ranaldo"], ["Angelo Bordier"]),
     ("monetary/policy", ["monetary policy", "policy, monetary"], ["monetary"]), ("mone\u00adtary", ["monetary"], ["money"]),
@@ -166,6 +169,23 @@ def test_a_pasted_wall_of_letters_is_answered(conn) -> None:
     """最坏的输入：300 个字符全是单个字母。"""
     assert _found(conn, q=" ".join("abcdefghijklmnopqrstuvwxyz" * 6)[:300]) == []
     assert len(search.terms(" ".join("abc" * 50))) == 3
+
+
+@pytest.mark.parametrize("query", [
+    "*-" * 60 + "q", "* " * 60 + "q", '"' + "* " * 60 + 'q"', "*a-" * 45 + "q", "a*" * 90 + "q", '"' + "a* " * 60 + 'q"', "a-" * 90 + "q", "/work1" * 30 + " q",
+])
+def test_no_query_keeps_the_service_busy(query) -> None:
+    """正则回溯时 Python 不让出解释器：一个“*-*-*-*-*-*-q”曾让整个网站停住，只能强行结束进程。"""
+    def too_slow(*args):
+        raise AssertionError("这个搜索词用了两秒还没查完一篇论文")
+
+    before = signal.signal(signal.SIGVTALRM, too_slow)
+    signal.setitimer(signal.ITIMER_VIRTUAL, 2)          # 按占用的 CPU 时间算，机器忙的时候不会误报
+    try:
+        search._matches(query, "1", "a banana, an area - -- ... and aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa " * 20 + "q")
+    finally:
+        signal.setitimer(signal.ITIMER_VIRTUAL, 0)
+        signal.signal(signal.SIGVTALRM, before)
 
 
 def test_links_keep_the_other_filters() -> None:

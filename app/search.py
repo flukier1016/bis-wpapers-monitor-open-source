@@ -147,6 +147,18 @@ def _forms(word: str) -> tuple[str, str]:
     return word, f"(?:e?s|{double}(?:ed|ings?))?"                   # swap, swaps, swapped
 
 
+def _starred(word: str) -> str:
+    """A pattern for a word in which each * stands for any letters and digits.
+
+    The first place that fits is final for every * but the last. It is as good as any other,
+    and trying them all took so long for a query like a*a*a*a*a* that the whole service hung.
+    """
+    if word == "*":
+        return r"[a-z\d]+"
+    first, *rest = [re.escape(piece) for piece in word.split("*")]
+    return first + "".join(f"(?>{_REST}?{piece})" for piece in rest[:-1]) + "".join(_REST + piece for piece in rest[-1:])
+
+
 def _term(text: str, *, exact: bool, capitals: bool) -> Term | None:
     """One word of a query, or the words between two quotes."""
     if not any(char.isalnum() for char in text):
@@ -157,8 +169,12 @@ def _term(text: str, *, exact: bool, capitals: bool) -> Term | None:
     if not exact:
         parts = [re.sub("^([A-Z]{2,})s$", r"\1", part) for part in parts]       # SMEs, ETFs
     words = [fold(part) for part in parts]
+    while words[0] == "*":                  # any word before or after the others says nothing
+        words.pop(0)
+    while words[-1] == "*":
+        words.pop()
     literals = [max(word.split("*"), key=len) for word in words]
-    patterns = [re.escape(word).replace(r"\*", _REST) for word in words]
+    patterns = [_starred(word) for word in words]
     if not exact and "*" not in words[-1]:
         literals[-1], ending = _forms(words[-1])
         patterns[-1] = re.escape(literals[-1]) + ending
@@ -166,8 +182,9 @@ def _term(text: str, *, exact: bool, capitals: bool) -> Term | None:
         patterns[-1] += "(?:e?s)?"                                  # *coin: also stablecoins
     pattern = patterns[0]
     for before, word, after in zip(words, words[1:], patterns[1:]):
-        # "co-movement" is also written as one word, but 3.5 is not 35
-        together = not exact and not (before[-1:].isdigit() and word[:1].isdigit())
+        # "co-movement" is also written as one word, but 3.5 is not 35. And where a * ends
+        # has to be clear, or there are too many ways to divide a word among them
+        together = not exact and "*" not in (before[-1:], word[:1]) and not (before[-1:].isdigit() and word[:1].isdigit())
         pattern += _GAP + ("*" if together else "+") + after
     # Chinese is written without blanks, so a word can start and end anywhere
     start = _START if words[0][:1].isascii() else ""
