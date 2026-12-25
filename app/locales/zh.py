@@ -416,6 +416,9 @@ CATALOG: dict[str, str] = {
     "No react content field on the legacy abstract page": "旧站摘要页里没有找到 react content 字段",
     "Unrecognized date on a listing card: %r": "列表卡片上的日期认不出来：%r",
     "Paper page is missing sections: %s": "论文页缺少板块：%s",
+    "A BIS listing entry has no title; the page layout may have changed": "BIS 列表里有一条没有标题，页面结构可能变了",
+    "%d papers stored by an older parser are incomplete and will be fetched again":
+        "%d 篇论文是旧解析器存下的、内容不全，会重新抓取",
     "%s from %s; retry %d of %d in %.0f s": "%s，地址 %s；第 %d 次重试（共 %d 次），%.0f 秒后",
     "%s; reading it again from the first page": "%s；从第一页重新读",
     "BIS listing returned %d working papers (and %d appendices)": "BIS 列表返回 %d 篇工作论文（另有 %d 个附录）",

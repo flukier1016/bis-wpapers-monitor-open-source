@@ -39,25 +39,26 @@ _REACT_PROPS_RE = re.compile(r'data-react-props="([^"]*)"')
 # 允许标题标签带属性/多余空白（<h4 class="x">），否则 BIS 一加 class 就会解析出 0 段。
 # 同时接受 h2 到 h6：BIS 各期层级不一致，同一页里也会混用。2026-12 实测 WP1381 四个
 # 小标题全是 h2，WP1380 是三个 h2 加一个 h3；只认 h3/h4 时四段会静默丢掉三段。
-_HEADING_SPLIT_RE = re.compile(r"<h[2-6](?:\s[^>]*)?>\s*(.*?)\s*</h[2-6]>", re.S | re.I)
-_HAS_HEADING_RE = re.compile(r"<h[2-6](?:\s[^>]*)?>", re.I)
+_HEADING_RE = re.compile(r"<h([2-6])(?:\s[^>]*)?>\s*(.*?)\s*</h[2-6]>", re.S | re.I)
 # 小标题也可能只是加粗的单独一段（<p><strong>Focus</strong></p>），先归一成标题标签。
 # 只认已知的板块名，正文里的加粗词不受影响。
 _BOLD_HEADING_RE = re.compile(
     r"<p[^>]*>\s*<(strong|b)(?:\s[^>]*)?>\s*(focus|contributions?|findings?|abstract)\s*:?\s*</\1>\s*:?\s*</p>",
     re.I,
 )
-# JEL/Keywords 两行有时用 <br> 连在同一个 <p> 里，切段前先把 <br> 归一成段落分隔
 _BR_RE = re.compile(r"<br\s*/?>", re.I)
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 
 # content 尾部的两行元信息。
-# BIS 各期用词不统一，实际见过 "JEL Codes:" / "JEL classification:" / "JEL Classifications:"，
-# 三种都要认，否则会静默丢掉 JEL（进而影响优先级排序）。
+# BIS 各期用词不统一，实际见过 "JEL Codes:" / "JEL classification:" / "JEL Classifications:" /
+# "JEL classification numbers:"，都要认，否则会静默丢掉 JEL（进而影响优先级排序）。
 # "JEL:" 的裸写法也要认，否则整行会漏进 Abstract 正文
-_JEL_LINE_RE = re.compile(r"JEL(?:\s+(?:codes?|classifications?))?\s*:\s*(.+)", re.I)
+_JEL_LINE_RE = re.compile(r"JEL(?:\s+(?:codes?|classifications?))?(?:\s+(?:codes?|numbers?))?\s*:\s*(.+)", re.I)
 _KEYWORDS_LINE_RE = re.compile(r"Key\s*words?\s*:\s*(.+)", re.I)
+
+# 2013 年以前的论文，BIS 把这句放在摘要的位置；后面有时跟着真正的摘要，有时什么都没有
+_PLACEHOLDER_RE = re.compile(r"^Abstract of BIS Working Papers?\s+No\.?\s*\d+\s*", re.I)
 
 _SECTION_ALIASES = {
     "focus": "focus",
@@ -103,6 +104,7 @@ class PaperDetail:
     jel_codes: list[str] = field(default_factory=list)
     keywords: list[str] = field(default_factory=list)
     topics: list[str] = field(default_factory=list)   # 侧栏的 Topics；2026-08 改版后 BIS 不再给关键词
+    teaser: str = ""                # 页面元数据里的短摘要，正文读不到时顶上，不算抓到了摘要
     pub_date: str = ""              # 页面元数据里的日期，只在列表没给出日期时用
     pdf_pages: int | None = None
     pdf_size_kb: int | None = None
@@ -127,7 +129,19 @@ def _clean(fragment: str) -> str:
 
 
 def _split_csv(value: str) -> list[str]:
-    return [p.strip() for p in value.split(",") if p.strip()]
+    """逗号（个别论文用分号）分隔的一行。句末的句号不属于最后一项。"""
+    items = [p.strip() for p in re.split(r"[;]" if ";" in value else r"[,]", value) if p.strip()]
+    if items and items[-1].count(".") == 1:
+        items[-1] = items[-1].rstrip(".")
+    return items
+
+
+def _excerpt(text: str) -> str:
+    """短摘要去掉「Abstract of BIS Working Papers No 411」这类开头；剩下的不像摘要就返回空串。"""
+    text = _PLACEHOLDER_RE.sub("", text).strip()
+    # 有些卡片直接截自论文页正文，开头带着小标题
+    text = re.sub(r"^(?:Focus|Abstract)\s+(?=[A-Z])", "", text)
+    return "" if len(text) < 40 or re.match(r"Authors?\s*:", text) else text
 
 
 def _plain(value: Any) -> str:
@@ -184,7 +198,7 @@ def _find_content(node: Any, _depth: int = 0) -> str | None:
         if isinstance(n, dict):
             value = n.get("content")
             if isinstance(value, str) and value.strip():
-                if _HAS_HEADING_RE.search(value):
+                if _HEADING_RE.search(value):
                     return value
                 if best_fallback is None and len(value) > 200:
                     best_fallback = value
@@ -205,22 +219,25 @@ def _find_content(node: Any, _depth: int = 0) -> str | None:
 def _absorb_trailer(detail: PaperDetail, body: str) -> str:
     """从一段 HTML 里摘出 JEL / Keywords 两行，返回剩余的正文。
 
-    BIS 有时把两行放在各自的 <p> 里，有时用 <br> 挤在同一个 <p> 里，
-    所以先把 <br> 归一成段落分隔再逐段判断。
+    BIS 有时把两行放在各自的 <p> 里，有时用 <br> 挤在同一个 <p> 里。早年的页面还会在
+    一行写满时插 <br>，关键词因此断成两行，所以紧跟在后面的短行要接回去。
     """
     kept: list[str] = []
-    for para in re.split(r"</p>|<p[^>]*>", _BR_RE.sub("</p><p>", body), flags=re.I):
-        text = _clean(para)
-        if not text:
-            continue
-        jel = _JEL_LINE_RE.match(text)
-        kw = _KEYWORDS_LINE_RE.match(text)
-        if jel:
-            detail.jel_codes = _split_csv(jel.group(1))
-        elif kw:
-            detail.keywords = _split_csv(kw.group(1))
-        else:
-            kept.append(text)
+    for para in re.split(r"</p>|<p[^>]*>", body, flags=re.I):
+        name, value = "", ""
+        for text in filter(None, (_clean(line) for line in _BR_RE.split(para))):
+            jel, keywords = _JEL_LINE_RE.match(text), _KEYWORDS_LINE_RE.match(text)
+            if jel:
+                name, value = "jel_codes", jel.group(1)
+            elif keywords:
+                name, value = "keywords", keywords.group(1)
+            elif (name == "keywords" and len(text) < 100) or (name and re.match(r"[A-Z]\d{1,2}\b", text)):
+                value = f"{value} {text}"
+            else:
+                name = ""
+                kept.append(text)
+            if name:
+                setattr(detail, name, _split_csv(value))
     return " ".join(kept).strip()
 
 
@@ -228,38 +245,46 @@ def parse_sections(content_html: str) -> PaperDetail:
     """把 content HTML 切成 Focus / Contribution / Findings / Abstract。"""
     detail = PaperDetail()
     content_html = _BOLD_HEADING_RE.sub(r"<h4>\2</h4>", content_html)
-    parts = _HEADING_SPLIT_RE.split(content_html)
+    headings = list(_HEADING_RE.finditer(content_html))
 
     # 完全没有小标题：整段当 Abstract 处理，至少把摘要和 JEL/关键词救回来
-    if len(parts) < 3:
+    if not headings:
         detail.abstract = _absorb_trailer(detail, content_html)
         if detail.abstract:
             log.info(_("Body has no section headings; stored as the abstract"))
         return detail
 
     # 第一个小标题之前不该有正文；有就说明有标题没认出来，内容会丢
-    if len(_clean(parts[0])) > 80:
-        log.warning(_("Text before the first recognized heading was dropped: %.80s"), _clean(parts[0]))
+    preface = _clean(content_html[:headings[0].start()])
+    if len(preface) > 80:
+        log.warning(_("Text before the first recognized heading was dropped: %.80s"), preface)
 
-    # parts = [前言, 标题1, 正文1, 标题2, 正文2, ...]
-    for i in range(1, len(parts) - 1, 2):
-        raw_name = _clean(parts[i]).lower().rstrip(":").strip()
-        key = _SECTION_ALIASES.get(raw_name)
-        body = parts[i + 1]
-        if key is None:
-            # BIS 改版新增/改名板块时要有声音，不能静默丢弃
-            if raw_name and raw_name != "summary":
-                log.warning(_("Skipped unknown section %r (BIS may have changed its layout)"), raw_name)
-            continue
-
-        if key == "abstract":
-            detail.abstract = _absorb_trailer(detail, body)
+    bodies: dict[str, str] = {}
+    current, current_level = "", 0            # 正在收的板块，以及它的标题级别
+    for heading, following in zip(headings, [*headings[1:], None]):
+        level, name = int(heading.group(1)), _clean(heading.group(2)).lower().rstrip(":").strip()
+        body = content_html[heading.end():following.start() if following else None]
+        if name in _SECTION_ALIASES:
+            current, current_level = _SECTION_ALIASES[name], level
+            bodies[current] = body
+        elif current and name and level > current_level:
+            # 比板块标题低一级的，是板块里自己的小标题，正文留在这个板块
+            bodies[current] += f"<p>{heading.group(2)}</p>{body}"
         else:
-            setattr(detail, key, _clean(body))
+            current = ""
+            # BIS 改版新增/改名板块时要有声音，不能静默丢弃
+            if name and name != "summary":
+                log.warning(_("Skipped unknown section %r (BIS may have changed its layout)"), name)
 
-    # JEL/Keywords 偶尔落在 Abstract 板块之外，兜底再全局扫一遍
+    for key, body in bodies.items():
+        setattr(detail, key, _absorb_trailer(detail, body) if key == "abstract" else _clean(body))
+
+    # JEL/Keywords 偶尔落在 Abstract 板块之外，兜底再扫一遍最后一段
     if not detail.jel_codes or not detail.keywords:
-        _absorb_trailer(detail, parts[-1])
+        spare = PaperDetail()
+        _absorb_trailer(spare, content_html[headings[-1].end():])
+        detail.jel_codes = detail.jel_codes or spare.jel_codes
+        detail.keywords = detail.keywords or spare.keywords
     return detail
 
 
@@ -294,15 +319,16 @@ def _listing_date(text: str) -> str:
 def _teaser(card: Any) -> str:
     """列表卡片上约 250 字符的截断摘要。早年论文只有一句「Abstract of BIS Working Papers No. 04」，不算。"""
     node = card.select_one(".card-description")
-    text = _WS_RE.sub(" ", node.get_text(" ", strip=True)).strip() if node else ""
-    if re.match(r"Abstract of BIS Working Papers? No", text, re.I):
-        return ""
-    # 有些卡片直接截自论文页正文，开头带着小标题
-    return re.sub(r"^(?:Focus|Abstract)\s+(?=[A-Z])", "", text)
+    return _excerpt(_plain_line(node.get_text(" ", strip=True))) if node else ""
 
 
 def _same_host(url: str) -> bool:
-    return urlparse(url).hostname == urlparse(config.BIS_BASE).hostname
+    """是 BIS 自己的网页地址。协议也要核对：javascript://www.bis.org/ 的主机名同样对得上。"""
+    try:
+        parsed = urlparse(url)
+        return parsed.scheme in ("http", "https") and parsed.hostname == urlparse(config.BIS_BASE).hostname
+    except ValueError:
+        return False
 
 
 def parse_publications_page(page_html: str) -> tuple[list[PaperStub], int, int, int]:
@@ -331,7 +357,9 @@ def parse_publications_page(page_html: str) -> tuple[list[PaperStub], int, int, 
         if "BIS Working Paper" not in badges:
             continue
         # 标题里常混有连续空格和尾空格，不归一的话按原文搜索会漏
-        title = _WS_RE.sub(" ", heading.get_text(" ", strip=True)).strip()
+        title = _plain_line(heading.get_text(" ", strip=True))
+        if not title:
+            raise ValueError(_("A BIS listing entry has no title; the page layout may have changed"))
         number = next(
             (m.group(1) for b in badges if (m := _SERIES_BADGE_RE.fullmatch(b))), None
         )
@@ -382,20 +410,26 @@ def parse_publication_detail(page_html: str) -> PaperDetail:
     """新站论文页 -> PaperDetail（四段正文、JEL、关键词、PDF 地址与页数）。"""
     soup = BeautifulSoup(page_html, "html.parser")
     detail = PaperDetail()
-    for node in soup.select(".text__component"):
-        body = _BOLD_HEADING_RE.sub(r"<h4>\2</h4>", str(node))
-        headings = [_clean(h).lower().rstrip(":").strip() for h in _HEADING_SPLIT_RE.findall(body)]
-        if any(h in _SECTION_ALIASES for h in headings):
-            detail = parse_sections(body)
+    blocks = [_BOLD_HEADING_RE.sub(r"<h4>\2</h4>", str(node)) for node in soup.select(".text__component")]
+    plain = [block for block in blocks if not _HEADING_RE.search(block)]
+    for block in blocks:
+        names = [_clean(h.group(2)).lower().rstrip(":").strip() for h in _HEADING_RE.finditer(block)]
+        if any(name in _SECTION_ALIASES for name in names):
+            detail = parse_sections(block)
             break
-    if not detail.abstract:
-        # <head> 里的 abstract 元数据比版式稳定，正文认不出来时靠它兜底
-        meta = soup.select_one('meta[name="abstract"]')
-        if meta:
-            detail.abstract = _clean(meta.get("content", ""))
+    else:
+        # 2018 年以前的论文只有一段摘要，没有小标题
+        if plain and len(_clean(longest := max(plain, key=len))) > 100:
+            detail = parse_sections(longest)
+    old_format = bool(detail.abstract) and not (detail.focus or detail.contribution or detail.findings)
     missing = [name for name in ("focus", "contribution", "findings", "abstract") if not getattr(detail, name)]
-    if missing:
+    if missing and not (old_format and plain):
         log.warning(_("Paper page is missing sections: %s"), ", ".join(missing))
+    # <head> 里也有一段摘要，但它和正文不是一回事：现网 30 篇全都对不上，多数只有一两句。
+    # 所以只当短摘要用；当成正文存下来的话，这篇就再也不会去补真正的摘要了
+    meta = soup.select_one('meta[name="abstract"]')
+    if meta:
+        detail.teaser = _excerpt(_clean(meta.get("content", "")))
     # 侧栏的 JEL 链接最规整；没有侧栏时保留正文末尾那行解析出来的
     sidebar_jel = [a.get_text(" ", strip=True) for a in soup.select('a[href*="field_jel"]')]
     if sidebar_jel:

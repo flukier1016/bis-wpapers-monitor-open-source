@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -499,14 +500,17 @@ def test_bold_paragraphs_used_as_headings_also_split() -> None:
     assert detail.abstract == "The body."
 
 
-def test_missing_sections_are_reported_and_abstract_falls_back_to_metadata(caplog, lang) -> None:
-    page = ('<html><head><meta name="abstract" content="From the &amp; metadata."></head><body>'
+def test_missing_sections_are_reported_and_metadata_is_only_an_excerpt(caplog, lang) -> None:
+    summary = "We study banks &amp; their funding costs in a panel of advanced economies."
+    page = (f'<html><head><meta name="abstract" content="{summary}"></head><body>'
             '<div class="text__component"><h4>Focus</h4><p>Only this.</p></div></body></html>')
     with caplog.at_level("WARNING"):
         detail = bis.parse_publication_detail(page)
     assert detail.focus == "Only this."
-    assert detail.abstract == "From the & metadata."
-    assert lang("missing sections: contribution, findings", "缺少板块：contribution, findings") in caplog.text
+    assert detail.abstract == "", "元数据里的短摘要和正文不是一回事，存成摘要就再也不会去补真的了"
+    assert detail.teaser == "We study banks & their funding costs in a panel of advanced economies."
+    assert lang("missing sections: contribution, findings, abstract",
+                "缺少板块：contribution, findings, abstract") in caplog.text
 
 
 def test_body_before_the_first_known_heading_is_reported(caplog, lang) -> None:
@@ -538,3 +542,81 @@ def test_last_listing_page_reaches_the_first_paper() -> None:
     assert (total, last_page) == (1414, 0), "最后一页没有 Last 链接，页数只能看第一页"
     assert [s.series for s in stubs] == ["4", "3", "2", "1"]
     assert stubs[-1].pub_date == "1980-04-01"
+
+
+# ---------------------------------------------------------------- 2018 年以前的论文
+def test_papers_without_section_headings_keep_their_whole_abstract(caplog) -> None:
+    """WP163（2004 年）：没有小标题，元数据里只有「Abstract of BIS Working Papers No. 163」。"""
+    page = (FIXTURES / "paper_wp163.html").read_text(encoding="utf-8")
+    with caplog.at_level("WARNING"):
+        detail = bis.parse_publication_detail(page)
+    assert detail.abstract.startswith("Rating collateralised debt obligations (CDOs), which are based on tranched pools of credit")
+    assert detail.teaser == "", "占位句不是摘要"
+    assert detail.jel_codes == ["C15", "G11", "G15", "G20"], "「JEL classification numbers:」，句末的句号不算"
+    assert detail.keywords == ["Collateralised debt obligations", "credit risk modelling", "rating agencies"], (
+        "关键词在排版换行处断成了两行")
+    assert "Keywords" not in detail.abstract and "JEL" not in detail.abstract
+    assert not caplog.records, "旧格式本来就只有一段，不该报缺板块"
+
+
+def test_a_page_without_its_text_block_is_not_complete(caplog) -> None:
+    """元数据还在、正文没了：不能算抓到了摘要，否则再也不会去补。"""
+    page = (FIXTURES / "paper_wp1404.html").read_text(encoding="utf-8")
+    without = re.sub(r'<div class="text__component">.*?</div>', "", page, flags=re.S)
+    assert without != page
+    with caplog.at_level("WARNING"):
+        detail = bis.parse_publication_detail(without)
+    assert not detail.has_summary and len(detail.teaser) > 60
+    assert detail.pdf_url and detail.series == "1404"
+    assert "missing sections" in caplog.text
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Abstract of BIS Working Papers No 411 We examine how financial cycles affect the economy.",
+     "We examine how financial cycles affect the economy."),
+    ("Abstract of BIS Working Papers No. 162", ""),
+    ("Abstract of BIS Working Papers No. 162 Author: David Lebow and a colleague at the BIS", ""),
+    ("Focus Payment systems in emerging markets are changing fast.", "Payment systems in emerging markets are changing fast."),
+    ("Abstract reasoning is what we test in a laboratory experiment.", "Abstract reasoning is what we test in a laboratory experiment."),
+])
+def test_excerpts_drop_the_notice_bis_puts_in_front(text, expected) -> None:
+    assert bis._excerpt(text) == expected
+
+
+def test_sub_headings_stay_inside_their_section(caplog) -> None:
+    body = ("<h3>Summary</h3><h4>Focus</h4><p>Q.</p><h4>Findings</h4><p>First.</p><h5>Robustness</h5><p>Second.</p>"
+            "<h4>Policy box</h4><p>Dropped.</p><h4>Abstract</h4><p>Body.</p>")
+    with caplog.at_level("WARNING"):
+        detail = bis.parse_sections(body)
+    assert detail.findings == "First. Robustness Second."
+    assert (detail.focus, detail.abstract) == ("Q.", "Body.")
+    assert "policy box" in caplog.text, "同一级的陌生标题仍然要报，不能并进上一个板块"
+
+
+def test_text_after_the_jel_line_in_one_paragraph_is_kept() -> None:
+    detail = bis.parse_sections("<h4>Abstract</h4><p>One.<br>JEL Codes: E52,<br>F31<br>Two more sentences follow here.</p>")
+    assert (detail.jel_codes, detail.abstract) == (["E52", "F31"], "One. Two more sentences follow here.")
+
+
+# ---------------------------------------------------------------- 页面上的坏数据
+@pytest.mark.parametrize("url", [
+    "javascript://www.bis.org/%0aalert(1)", "https://www.bis.org.example.com/x", "//evil.example/x", "http://[www.bis.org/x",
+])
+def test_only_real_bis_addresses_are_accepted(url) -> None:
+    assert not bis._same_host(url)
+    with pytest.raises(ValueError):
+        bis.parse_publications_page(_listing(_card(href=url)))
+
+
+def test_a_listing_card_without_a_title_fails_the_check() -> None:
+    """标题的结构一变，1400 篇的标题会全部被空串盖掉。"""
+    with pytest.raises(ValueError, match="no title"):
+        bis.parse_publications_page(_listing(_card(title=" ")))
+
+
+def test_zero_page_pdf_is_skipped_whatever_its_name() -> None:
+    page = (FIXTURES / "paper_wp1404.html").read_text(encoding="utf-8")
+    pages = bis.parse_publication_detail(page).pdf_pages
+    broken = page.replace(f"({pages} Pages)", "(0 Pages)")
+    assert broken != page
+    assert bis.parse_publication_detail(broken).pdf_url == ""

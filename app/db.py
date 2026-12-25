@@ -84,6 +84,9 @@ CREATE TABLE IF NOT EXISTS deliveries (
     channel     TEXT NOT NULL DEFAULT 'smtp'   -- smtp（进程内发） | external（外部代发）
 );
 CREATE INDEX IF NOT EXISTS idx_deliveries_status ON deliveries(status);
+
+-- 这份库自己的状态，例如数据修补做到第几版
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 # 建表之后新增的列，靠 ensure_columns 补到老库上
@@ -92,6 +95,10 @@ PAPER_ADDED_COLUMNS = {
     "teaser": "TEXT NOT NULL DEFAULT ''",
     "topics": "TEXT NOT NULL DEFAULT '[]'",
 }
+
+
+# 解析器的版本。改进之后加一，旧解析器留下的残缺记录就会在下次打开库时重新排队
+PARSER_VERSION = "2"
 
 
 def utcnow() -> str:
@@ -137,7 +144,38 @@ def init(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     ensure_columns(conn, "deliveries", DELIVERY_ADDED_COLUMNS)
     ensure_columns(conn, "papers", PAPER_ADDED_COLUMNS)
+    if get_meta(conn, "parser") != PARSER_VERSION:
+        _requeue_incomplete(conn)
+        set_meta(conn, "parser", PARSER_VERSION)
     conn.commit()
+
+
+def get_meta(conn: sqlite3.Connection, key: str) -> str:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else ""
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?)"
+        " ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value),
+    )
+
+
+def _requeue_incomplete(conn: sqlite3.Connection) -> None:
+    """旧解析器留下的残缺记录重新标成「没抓到摘要」，由之后的检查或回填补齐。已有的内容先留着。
+
+    旧解析器只认 h3/h4 小标题，WP1380、WP1381 这样用 h2 的只存下了摘要一段；
+    2013 年以前的论文，存下来的是「Abstract of BIS Working Papers No. 162」这样一句占位文字。
+    """
+    broken = conn.execute(
+        "UPDATE papers SET detail_fetched = 0 WHERE detail_fetched = 1 AND ("
+        " (is_baseline = 0 AND '' IN (focus, contribution, findings))"
+        " OR abstract LIKE 'Abstract of BIS Working Paper%')"
+    ).rowcount
+    conn.execute("UPDATE papers SET abstract = '' WHERE abstract LIKE 'Abstract of BIS Working Paper%' AND length(abstract) < 60")
+    if broken > 0:
+        log.info(_("%d papers stored by an older parser are incomplete and will be fetched again"), broken)
 
 
 @contextmanager
@@ -174,7 +212,8 @@ def insert_stub(conn: sqlite3.Connection, stub: PaperStub, *, baseline: bool) ->
                             reported_at, teaser)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(path) DO UPDATE SET
-            title    = excluded.title,
+            title    = CASE WHEN excluded.title != ''
+                            THEN excluded.title ELSE papers.title END,
             authors  = CASE WHEN excluded.authors != '[]'
                             THEN excluded.authors ELSE papers.authors END,
             pub_date = CASE WHEN excluded.pub_date != ''
@@ -209,11 +248,15 @@ def update_detail(
     relevance: int = 0,
     relevance_why: str = "",
 ) -> None:
+    """存下一篇论文的摘要和元数据。页面这次没给的元数据保留原值：侧栏偶尔会缺。"""
     conn.execute(
         """
         UPDATE papers SET
             focus = ?, contribution = ?, findings = ?, abstract = ?,
-            jel_codes = ?, keywords = ?, topics = ?, pdf_pages = ?, pdf_size_kb = ?,
+            jel_codes = CASE WHEN ? != '[]' THEN ? ELSE jel_codes END,
+            keywords  = CASE WHEN ? != '[]' THEN ? ELSE keywords END,
+            topics    = CASE WHEN ? != '[]' THEN ? ELSE topics END,
+            pdf_pages = COALESCE(?, pdf_pages), pdf_size_kb = COALESCE(?, pdf_size_kb),
             authors = CASE WHEN authors IN ('', '[]') THEN ? ELSE authors END,
             pub_date = CASE WHEN pub_date = '' THEN ? ELSE pub_date END,
             pdf_url = CASE WHEN ? != '' THEN ? ELSE pdf_url END,
@@ -225,9 +268,8 @@ def update_detail(
             detail.contribution,
             detail.findings,
             detail.abstract,
-            json.dumps(detail.jel_codes, ensure_ascii=False),
-            json.dumps(detail.keywords, ensure_ascii=False),
-            json.dumps(detail.topics, ensure_ascii=False),
+            *[json.dumps(values, ensure_ascii=False)
+              for values in (detail.jel_codes, detail.keywords, detail.topics) for _twice in range(2)],
             detail.pdf_pages,
             detail.pdf_size_kb,
             # 作者和日期以列表为准，列表缺了才用论文页上的
@@ -246,7 +288,8 @@ def update_detail(
 def update_partial(conn: sqlite3.Connection, path: str, detail: PaperDetail) -> None:
     """论文页已经挂出来、正文却还没有：先存下 JEL、Topics 和 PDF 链接。
 
-    detail_fetched 保持 0，下次检查继续补正文。已有的值不会被空值盖掉。
+    detail_fetched 保持 0，下次检查继续补正文。已有的值不会被空值盖掉，
+    列表上的短摘要也优先于页面元数据里的。
     """
     found: dict[str, Any] = {
         "jel_codes": json.dumps(detail.jel_codes, ensure_ascii=False) if detail.jel_codes else "",
@@ -259,6 +302,8 @@ def update_partial(conn: sqlite3.Connection, path: str, detail: PaperDetail) -> 
     if found:
         assignments = ", ".join(f"{column} = ?" for column in found)
         conn.execute(f"UPDATE papers SET {assignments} WHERE path = ?", (*found.values(), path))
+    if detail.teaser:
+        conn.execute("UPDATE papers SET teaser = ? WHERE path = ? AND teaser = ''", (detail.teaser, path))
 
 
 def update_score(conn: sqlite3.Connection, path: str, relevance: int, why: str) -> None:
