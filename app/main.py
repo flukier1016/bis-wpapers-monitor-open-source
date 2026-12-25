@@ -410,8 +410,9 @@ def _prepare() -> None:
         log.info(_("Email is on: %s:%d, %d recipients"), config.SMTP_HOST, config.SMTP_PORT, len(config.MAIL_TO))
     else:
         log.info(_("Email is off"))
-    if odd := mailer.odd_recipient():
-        log.error("%s", mailer.mask_addresses(odd))
+    for problem in (mailer.odd_sender() if config.EMAIL_ENABLED else "", mailer.odd_recipient()):
+        if problem:
+            log.error("%s", mailer.mask_addresses(problem))
     scheduler.start(on_startup=_startup_check if config.RUN_ON_STARTUP else None)
     log.info(_("Started; data directory %s, time zone %s"), config.DATA_DIR, config.TIMEZONE)
 
@@ -529,8 +530,10 @@ def require_admin(
             detail=_("Admin endpoints are disabled; set ADMIN_TOKEN."),
         )
     supplied = request.headers.get("x-admin-token")
-    # 按字节比较：请求头里有非 ASCII 字符时，compare_digest 对字符串会抛 TypeError
-    if not supplied or not secrets.compare_digest(supplied.encode(), config.ADMIN_TOKEN.encode()):
+    # 按字节比较：请求头里有非 ASCII 字符时，compare_digest 对字符串会抛 TypeError。
+    # 这样的字符，浏览器按 Latin-1 发，curl 按 UTF-8 发，两种都认
+    sent = {supplied.encode(), supplied.encode("latin-1", "replace")} if supplied else set()
+    if not any(secrets.compare_digest(each, config.ADMIN_TOKEN.encode()) for each in sent):
         raise HTTPException(status_code=401, detail=_("A valid admin token is required."))
 
 

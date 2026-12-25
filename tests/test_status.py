@@ -8,8 +8,9 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi import HTTPException, Request
 
-from app import config, db, exporter, mailer, render, scheduler
+from app import config, db, exporter, mailer, main, render, scheduler
 
 from test_pages import client  # noqa: F401
 
@@ -38,6 +39,18 @@ def test_send_status_never_contains_addresses(monkeypatch, caplog) -> None:
 def test_short_names_and_other_text_are_masked_too() -> None:
     assert mailer.mask_addresses("ab@example.org, a@example.org and alice@example.org") == "a***@example.org, a***@example.org and a***e@example.org"
     assert mailer.mask_email("nobody") == "***"
+
+
+@pytest.mark.parametrize("coded", ["latin-1", "utf-8"])
+def test_an_admin_token_may_have_accents(monkeypatch, coded) -> None:
+    """浏览器按 Latin-1 发请求头，curl 按 UTF-8。测试客户端会把两种都改成 UTF-8，所以直接给原始字节。"""
+    def request(token: str) -> Request:
+        return Request({"type": "http", "headers": [(b"x-admin-token", token.encode(coded))]})
+
+    monkeypatch.setattr(config, "ADMIN_TOKEN", "clé")
+    main.require_admin(request("clé"))
+    with pytest.raises(HTTPException):
+        main.require_admin(request("cle"))
 
 
 def test_a_refused_recipient_is_not_counted_as_reached(monkeypatch, caplog) -> None:

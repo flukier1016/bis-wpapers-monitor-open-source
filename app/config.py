@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
-from . import site_defaults
+from . import i18n, site_defaults
 from .i18n import _
 
 load_dotenv()
@@ -68,9 +68,9 @@ def _recipients(name: str) -> list[str]:
 # ---------------------------------------------------------------- 存储
 # Railway Volume 挂载点；本地开发退回到仓库内 ./data
 _DATA_DIR_EXPLICIT = bool(os.getenv("DATA_DIR", "").strip())
-DATA_DIR = Path(_str("DATA_DIR", "/data" if Path("/data").is_dir() else "./data"))
-DB_PATH = Path(_str("DB_PATH", str(DATA_DIR / "bis.db")))
-EXPORT_DIR = Path(_str("EXPORT_DIR", str(DATA_DIR / "archive")))
+DATA_DIR = Path(_str("DATA_DIR", "/data" if Path("/data").is_dir() else "./data")).expanduser()
+DB_PATH = Path(_str("DB_PATH", str(DATA_DIR / "bis.db"))).expanduser()
+EXPORT_DIR = Path(_str("EXPORT_DIR", str(DATA_DIR / "archive"))).expanduser()
 
 # 显式配了 DATA_DIR（线上一定会配）却发现目录不存在，说明 Volume 没挂上。
 # 这时**必须直接崩掉**，而不是退回容器内的临时目录 —— 后者会让状态在每次
@@ -167,6 +167,9 @@ TIMEZONE = _timezone("TIMEZONE")
 CRON_DAY_OF_WEEK = _weekday("CRON_DAY_OF_WEEK")
 CRON_HOUR = _int("CRON_HOUR", 9, 0, 23)
 CRON_MINUTE = _int("CRON_MINUTE", 0, 0, 59)
+if not i18n.known(_str("UI_LANG", i18n.LANG)):
+    _wrong("UI_LANG", _str("UI_LANG"), i18n.LANG)
+
 # 服务启动时是否立刻跑一次（首次部署用来播种基线）
 RUN_ON_STARTUP = _bool("RUN_ON_STARTUP", True)
 
@@ -177,7 +180,10 @@ RUN_ON_STARTUP = _bool("RUN_ON_STARTUP", True)
 # 两次运行互相干扰，runs 表也会出现看不懂的失败记录。
 EXTERNAL_MAILER = _bool("EXTERNAL_MAILER", False)
 # 外部代发时，控制台需要给出「去哪里发信」的入口
-GITHUB_REPO = _str("GITHUB_REPO", site_defaults.GITHUB_REPO).strip("/ ")
+GITHUB_REPO = re.sub(r"^(?:https?://)?(?:www\.)?github\.com/|(?:\.git)?/*$", "", _str("GITHUB_REPO", site_defaults.GITHUB_REPO))
+if not re.fullmatch(r"[\w.-]+/[\w.-]+|", GITHUB_REPO):
+    _wrong("GITHUB_REPO", GITHUB_REPO, site_defaults.GITHUB_REPO or _("none"))
+    GITHUB_REPO = site_defaults.GITHUB_REPO
 WORKFLOW_FILE = _str("WORKFLOW_FILE", "weekly-digest.yml")
 
 # 一次检查最多用多少秒，0 表示不限。BIS 时好时坏时，逐页重试可能拖上几个小时；
@@ -221,7 +227,7 @@ SMTP_PASSWORD_NORMALISED = bool(
 )
 MAIL_FROM = _str("MAIL_FROM", SMTP_USER)
 MAIL_TO = _recipients("MAIL_TO")
-MAIL_SUBJECT_PREFIX = _str("MAIL_SUBJECT_PREFIX", "[BIS Working Papers]")
+MAIL_SUBJECT_PREFIX = os.getenv("MAIL_SUBJECT_PREFIX", "[BIS Working Papers]").strip()         # 留空就是不要
 # 没有发现新论文时是否也发一封"本次检查未发现新论文"
 MAIL_ON_EMPTY = _bool("MAIL_ON_EMPTY", False)
 

@@ -23,9 +23,14 @@ load_dotenv()
 LANGUAGES = {"en": "en", "zh": "zh-CN"}
 
 
-def _choose(value: str) -> str:
+def known(value: str) -> str:
+    """The code of the language that a value such as zh_CN stands for, or nothing."""
     code = value.strip().lower().replace("_", "-").split("-")[0]
-    return code if code in LANGUAGES else site_defaults.UI_LANG
+    return code if code in LANGUAGES else ""
+
+
+def _choose(value: str) -> str:
+    return known(value) or site_defaults.UI_LANG
 
 
 LANG = _choose(os.getenv("UI_LANG", "") or site_defaults.UI_LANG)

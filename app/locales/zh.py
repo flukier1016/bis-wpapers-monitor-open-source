@@ -427,6 +427,7 @@ CATALOG: dict[str, str] = {
     "sent to {count} recipients": "sent（{count} 位收件人）",
     " ({count} refused)": "，另有 {count} 位被拒收",
     "The mail server refused some recipients: %s": "邮件服务器拒收了几位收件人：%s",
+    "none": "无",
     "MAIL_FROM needs an address, because SMTP_USER is not one": "SMTP_USER 不是邮箱地址，MAIL_FROM 里要写一个",
     "MAIL_TO takes one address after another, separated by commas. This is not one address: {entry}": "MAIL_TO 里的地址要用逗号隔开，这一段不是一个地址：{entry}",
     "The mail server took the email but did not confirm it: %s": "邮件服务器收下了整封信，但没有确认：%s",

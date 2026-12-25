@@ -472,6 +472,16 @@ def test_the_service_starts_where_folders_cannot_be_locked(service, monkeypatch,
     assert ("cannot be locked" in caplog.text) is (without == "locks")
 
 
+@pytest.mark.parametrize("enabled, sender, reported", [(True, "", True), (True, "m@example.org", False), (False, "", False)])
+def test_a_missing_sender_is_named_at_the_start(service, monkeypatch, caplog, enabled, sender, reported) -> None:
+    """有些服务的登录名是 apikey：以前日志说「邮件已开启」，周一才发不出去。"""
+    for name, value in (("SMTP_USER", "apikey"), ("MAIL_FROM", sender or "apikey"), ("EMAIL_ENABLED", enabled)):
+        monkeypatch.setattr(config, name, value)
+    with service():
+        pass
+    assert ("MAIL_FROM needs an address" in caplog.text) is reported
+
+
 def test_a_data_folder_that_cannot_be_written_stops_the_start(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     main._verify_data_dir()

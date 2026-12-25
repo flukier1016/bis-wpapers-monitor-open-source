@@ -256,6 +256,32 @@ def test_every_variable_is_in_the_example_file() -> None:
     assert set(example) == used and len(example) == len(set(example))
 
 
+@pytest.mark.parametrize("value, repo, reported", [
+    ("owner/repo", "owner/repo", False), ("https://github.com/owner/repo.git", "owner/repo", False), ("github.com/owner/my.repo/", "owner/my.repo", False),
+    ("https://example.org/x/owner/repo", site_defaults.GITHUB_REPO, True), ("repo", site_defaults.GITHUB_REPO, True),
+])
+def test_the_repository_may_be_given_as_an_address(monkeypatch, caplog, value, repo, reported) -> None:
+    assert _reload(monkeypatch, GITHUB_REPO=value).GITHUB_REPO == repo
+    assert ("GITHUB_REPO" in caplog.text) is reported
+
+
+@pytest.mark.parametrize("value, reported", [("zh_CN", False), ("EN", False), ("", False), ("de", True), ("chinese", True)])
+def test_an_unknown_language_is_reported(monkeypatch, caplog, value, reported) -> None:
+    _reload(monkeypatch, UI_LANG=value)
+    assert (f"UI_LANG={value}" in caplog.text) is reported
+
+
+def test_a_path_may_start_in_the_home_folder(monkeypatch) -> None:
+    cfg = _reload(monkeypatch, HOME="/home/me", DATA_DIR="~/bis", DB_PATH="~/x.db", EXPORT_DIR="~/notes")
+    assert [str(path) for path in (cfg.DATA_DIR, cfg.DB_PATH, cfg.EXPORT_DIR)] == ["/home/me/bis", "/home/me/x.db", "/home/me/notes"]
+
+
+def test_the_prefix_of_the_subject_can_be_left_out(monkeypatch) -> None:
+    assert _reload(monkeypatch, MAIL_SUBJECT_PREFIX=" ").MAIL_SUBJECT_PREFIX == ""
+    monkeypatch.delenv("MAIL_SUBJECT_PREFIX")
+    assert _reload(monkeypatch).MAIL_SUBJECT_PREFIX == "[BIS Working Papers]"
+
+
 def test_commands_in_the_readme_can_be_pasted() -> None:
     """zsh（Mac 默认）在命令行里不认 # 注释，后半句会被当成参数。"""
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
