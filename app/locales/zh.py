@@ -280,6 +280,7 @@ CATALOG: dict[str, str] = {
     "Admin endpoints are disabled; set ADMIN_TOKEN.": "管理端点已停用：请先设置 ADMIN_TOKEN 环境变量",
     "A valid admin token is required.": "需要有效的管理 token",
     "A check is already running; try again later.": "已有检查在运行，请稍后再试",
+    "Papers are already being fetched from BIS; try again later.": "正在从 BIS 抓取论文，请稍后再试。",
     "Delivery not found.": "没有这条投递记录",
     "No papers are indexed yet.": "库里还没有论文",
     "Delivery confirmed by the external mailer": "由外部代发确认送达",

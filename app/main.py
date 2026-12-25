@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import math
 import re
@@ -841,13 +842,10 @@ def admin_backfill(
     admin: None = Depends(require_admin),
 ) -> dict[str, Any]:
     """为尚无摘要的历史论文补抓详情。"""
-    from . import pipeline
-
-    # 与定时检查共用同一把锁，避免两边同时对 BIS 发请求
-    if scheduler.is_running():
-        raise HTTPException(status_code=409, detail=_("A check is already running; try again later."))
-    with db.session() as conn:
-        done = pipeline.backfill_details(conn, limit)
+    with scheduler.upkeep() as interrupted, db.session() as conn:
+        if interrupted is None:
+            raise HTTPException(status_code=409, detail=_("Papers are already being fetched from BIS; try again later."))
+        done = pipeline.backfill_details(conn, limit, interrupted)
         remaining = len(db.needs_detail(conn, 10_000))
     return {"filled": done, "remaining": remaining}
 
@@ -861,12 +859,10 @@ def admin_refresh_pdf_links(
 
     每篇要抓一次论文页（约 1 秒），500 篇以内一批，留在 Railway 单个请求 15 分钟的上限内。
     """
-    from . import pipeline
-
-    if scheduler.is_running():
-        raise HTTPException(status_code=409, detail=_("A check is already running; try again later."))
-    with db.session() as conn:
-        return pipeline.refresh_pdf_links(conn, limit)
+    with scheduler.upkeep() as interrupted, db.session() as conn:
+        if interrupted is None:
+            raise HTTPException(status_code=409, detail=_("Papers are already being fetched from BIS; try again later."))
+        return pipeline.refresh_pdf_links(conn, limit, interrupted)
 
 
 # ---------------------------------------------------------------- 外部代发
@@ -971,9 +967,7 @@ def admin_confirm_delivery(
         if row["status"] != "sending" and not late:
             return {"ok": True, "already": row["status"], "marked": 0}
 
-        import json as _json
-
-        paths = _json.loads(row["paths"] or "[]")
+        paths = json.loads(row["paths"] or "[]")
         db.mark_reported(conn, paths)
         db.set_email_status(conn, row["run_id"] or 0, _("sent by the external mailer"))
         db.settle_delivery(conn, delivery_id, "sent", _("Delivery confirmed by the external mailer"))

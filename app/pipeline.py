@@ -28,7 +28,7 @@ import logging
 import sqlite3
 import traceback
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Callable
 
 from . import config, db, exporter, i18n, mailer, ranking, scoring, search
 from .bis import BisClient, PaperDetail, PaperStub
@@ -172,15 +172,19 @@ def complete_reported(conn: sqlite3.Connection, client: BisClient, limit: int) -
     return done
 
 
-def backfill_details(conn: sqlite3.Connection, limit: int) -> int:
-    """为仪表盘补齐历史论文的摘要（后台慢慢跑，不阻塞检查流程）。"""
+def _never() -> bool:
+    return False
+
+
+def backfill_details(conn: sqlite3.Connection, limit: int, interrupted: Callable[[], bool] = _never) -> int:
+    """为仪表盘补齐历史论文的摘要。interrupted 见 scheduler.upkeep。"""
     paths = db.needs_detail(conn, limit)
     if not paths:
         return 0
     done = 0
     with BisClient(budget=config.CHECK_BUDGET_SECONDS) as client:
         for path in paths:
-            if client.stopped:
+            if client.stopped or interrupted():
                 break
             row = db.get_paper(conn, path)
             if row is None:
@@ -195,7 +199,9 @@ def backfill_details(conn: sqlite3.Connection, limit: int) -> int:
     return done
 
 
-def refresh_pdf_links(conn: sqlite3.Connection, limit: int) -> dict[str, int]:
+def refresh_pdf_links(
+    conn: sqlite3.Connection, limit: int, interrupted: Callable[[], bool] = _never
+) -> dict[str, int]:
     """把旧站 PDF 地址换成新站论文页上的真实链接。
 
     2026-08 BIS 换新站后，旧的 /publ/workNNNN.pdf 会 301 到论文网页而不是 PDF，
@@ -216,7 +222,7 @@ def refresh_pdf_links(conn: sqlite3.Connection, limit: int) -> dict[str, int]:
     if paths:
         with BisClient(budget=config.CHECK_BUDGET_SECONDS) as client:
             for path in paths:
-                if client.stopped:
+                if client.stopped or interrupted():
                     break
                 row = db.get_paper(conn, path)
                 if row is None:

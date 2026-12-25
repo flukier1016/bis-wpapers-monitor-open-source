@@ -629,6 +629,20 @@ def test_refresh_pdf_links_fixes_legacy_urls_without_touching_abstracts(conn, mo
     assert "/publ/work1396" not in client.fetched
 
 
+@pytest.mark.parametrize("job", [pipeline.backfill_details, pipeline.refresh_pdf_links])
+def test_fetching_by_hand_stops_when_the_weekly_check_starts(conn, monkeypatch, job) -> None:
+    """检查不能等：外部代发拿到 409 的话，那一期就发不出去。"""
+    whole = PaperDetail(abstract="A.", pdf_url="https://www.bis.org/publications/x.pdf")
+    for series in ("1367", "1368", "1369"):
+        _legacy_then_new_site(conn, series, "2026-07-01")
+    use_client(monkeypatch, client := FakeClient([], {f"/publ/work{n}": whole for n in (1367, 1368, 1369)}))
+    answers = iter([False, True])
+    job(conn, 10, lambda: next(answers))
+    assert client.fetched == ["/publ/work1369"] and db.get_paper(conn, "/publ/work1369")["abstract"] == "A."
+    job(conn, 10)
+    assert client.fetched == ["/publ/work1369", "/publ/work1368", "/publ/work1367"]
+
+
 def test_refresh_pdf_links_is_a_no_op_when_nothing_is_stale(conn, monkeypatch) -> None:
     client = FakeClient([])
     use_client(monkeypatch, client)

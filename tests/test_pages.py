@@ -10,6 +10,7 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 import unicodedata
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -727,7 +728,7 @@ def test_admin_refresh_pdf_links_endpoint(client, monkeypatch) -> None:
 
     monkeypatch.setattr(
         pipeline, "refresh_pdf_links",
-        lambda conn, limit: {"refreshed": limit, "failed": 0, "remaining": 0},
+        lambda conn, limit, interrupted: {"refreshed": limit, "failed": 0, "remaining": 0},
     )
     assert client.post("/admin/refresh-pdf-links").status_code == 401
     headers = {"X-Admin-Token": "test-token"}
@@ -736,6 +737,24 @@ def test_admin_refresh_pdf_links_endpoint(client, monkeypatch) -> None:
     assert r.json() == {"refreshed": 7, "failed": 0, "remaining": 0}
     assert client.post("/admin/refresh-pdf-links?limit=501", headers=headers).status_code == 422
     assert "/admin/refresh-pdf-links" in client.get("/admin").text
+
+
+@pytest.mark.parametrize("path", ["/admin/backfill", "/admin/refresh-pdf-links"])
+def test_only_one_job_reads_from_bis(client, monkeypatch, path) -> None:
+    from app import pipeline, scheduler
+
+    for name in ("backfill_details", "refresh_pdf_links"):
+        monkeypatch.setattr(pipeline, name, lambda conn, limit, interrupted: {})
+    call = lambda: client.post(path, headers={"X-Admin-Token": "test-token"}).status_code
+    monkeypatch.setattr(scheduler, "_running", threading.Event())
+    with scheduler.upkeep() as interrupted:
+        assert call() == 409, "另一件补抓还没做完"
+        assert not interrupted()
+        scheduler._running.set()
+        assert interrupted(), "每周检查开始了，补抓要让路"
+    assert call() == 409, "检查在跑"
+    scheduler._running.clear()
+    assert call() == 200 and call() == 200, "做完要放开锁"
 
 
 def test_paper_without_bis_links_shows_a_note_instead_of_empty_buttons(client, lang) -> None:

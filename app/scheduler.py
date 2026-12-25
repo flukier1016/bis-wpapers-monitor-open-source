@@ -8,8 +8,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -25,6 +26,8 @@ _run_lock = threading.Lock()
 # 只读的"是否在跑"信号。刻意与 _run_lock 分开：如果用试探性 acquire 来查状态，
 # 每次有人刷新仪表盘都可能恰好抢走锁，把当周的定时检查顶成 busy 而整周跳过。
 _running = threading.Event()
+# 人工触发的补抓，一次一件
+_upkeep_lock = threading.Lock()
 _scheduler: BackgroundScheduler | None = None
 
 # 定时检查没成功（BIS 打不开、邮件没发出去）时，隔几小时再试。不试的话就要等到下一周
@@ -54,6 +57,22 @@ def run_locked(trigger: str, *, send_email: bool = True) -> pipeline.RunResult:
 def is_running() -> bool:
     """纯只读查询，不碰 _run_lock。"""
     return _running.is_set()
+
+
+@contextmanager
+def upkeep() -> Iterator[Callable[[], bool] | None]:
+    """补抓摘要、换 PDF 链接时用，免得两路同时向 BIS 发请求。
+
+    检查或另一件补抓在跑时给 None。否则给一个函数，每做一篇问一次：检查开始了就收手，做完的部分
+    已经存下。反过来让检查等着的话，外部代发会拿到 409，那一期就发不出去。
+    """
+    if is_running() or not _upkeep_lock.acquire(blocking=False):
+        yield None
+        return
+    try:
+        yield is_running
+    finally:
+        _upkeep_lock.release()
 
 
 def _job(retry: int = 0) -> None:
