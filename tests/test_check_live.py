@@ -47,13 +47,38 @@ def test_a_different_paper_fails_the_check(capsys) -> None:
 
 
 def test_snapshots_shorten_the_text_but_keep_what_the_parser_reads() -> None:
-    page = (FIXTURES / "paper_wp1300.html").read_text(encoding="utf-8")
+    page = (FIXTURES / "paper_wp1300.html").read_text(encoding="utf-8").replace("[...]", "and so on " * 60)
     before = bis.parse_publication_detail(page)
     after = bis.parse_publication_detail(check_live.trim(page))
     for name in check_live.SECTIONS:
+        assert len(getattr(before, name)) > 600
         assert 0 < len(getattr(after, name)) <= check_live.PARAGRAPH_LIMIT + len(" [...]")
         assert getattr(after, name)[:80] == getattr(before, name)[:80]
     for name in ("series", "jel_codes", "keywords", "pdf_url", "pdf_pages"):
         assert getattr(after, name) == getattr(before, name)
     # 再裁一次不应该再变，夹具可以反复重存
     assert check_live.trim(check_live.trim(page)) == check_live.trim(page)
+
+
+@pytest.mark.parametrize("old, new, message", [
+    ("pager__item--last", "pager__end", "WRONG LAST PAGE"),
+    ('class="card-link"', 'class="card-anchor"', "UNREAD ENTRIES"),
+    ("card-author__link", "card-person", "MISSING authors"),
+    ("card-date", "card-day", "MISSING pub_date"),
+])
+def test_a_renamed_class_on_the_listing_fails_the_check(monkeypatch, capsys, tmp_path, old, new, message) -> None:
+    page = (FIXTURES / "listing_2026-12-25.html").read_text(encoding="utf-8")
+    assert old in page
+    drifted = tmp_path / "drifted.html"
+    drifted.write_text(page.replace(old, new, 1) if old == 'class="card-link"' else page.replace(old, new), encoding="utf-8")
+    assert _run(monkeypatch, "--html", str(drifted)) == 1
+    assert message in capsys.readouterr().out
+
+
+def test_paper_pages_with_cards_are_still_papers(monkeypatch, capsys, tmp_path) -> None:
+    """30 篇现网论文页里有 6 篇带数据集或附录卡片。"""
+    page = (FIXTURES / "paper_wp1404.html").read_text(encoding="utf-8")
+    saved = tmp_path / "with_card.html"
+    saved.write_text(page.replace("</body>", '<div class="card-wrapper"><p>Data set</p></div></body>'), encoding="utf-8")
+    assert _run(monkeypatch, "--html", str(saved)) == 0
+    assert "abstract     ok" in capsys.readouterr().out

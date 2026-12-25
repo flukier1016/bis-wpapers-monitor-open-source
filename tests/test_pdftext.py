@@ -56,3 +56,14 @@ def test_pdftext_prefers_the_address_the_monitor_already_stored(monkeypatch, tmp
     asked = _pdftext_site(monkeypatch, {"/publications/term": httpx.Response(200, text=page)})
     assert pdftext.find_pdf_url("1404").endswith(".pdf")
     assert asked == ["/publications/term"]
+
+
+def test_pdftext_tries_the_old_address_when_the_stored_one_is_gone(monkeypatch, tmp_path) -> None:
+    page = (FIXTURES / "paper_wp1404.html").read_text(encoding="utf-8")
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "bis.db")
+    with db.session() as store:
+        db.insert_stub(store, PaperStub("/publ/work1404", "1404", "T", source_url="https://www.bis.org/publications/gone"),
+                       baseline=True)
+    asked = _pdftext_site(monkeypatch, {"/publ/work1404.htm": httpx.Response(200, text=page)})
+    assert pdftext.find_pdf_url("1404").endswith(".pdf")
+    assert asked == ["/publications/gone", "/publ/work1404.htm"]

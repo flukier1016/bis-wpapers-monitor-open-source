@@ -14,6 +14,7 @@ structure, not a copy of BIS text.
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import sys
 import time
@@ -29,6 +30,7 @@ from app import bis, config  # noqa: E402
 
 PARAGRAPH_LIMIT = 160
 SECTIONS = ("focus", "contribution", "findings", "abstract")
+PAGE_SIZE = 10          # papers on one listing page
 
 
 def _shorten(node, limit: int = PARAGRAPH_LIMIT) -> None:
@@ -46,8 +48,8 @@ def _shorten(node, limit: int = PARAGRAPH_LIMIT) -> None:
 
 
 def is_listing(soup: BeautifulSoup) -> bool:
-    """Both kinds of page have a sidebar and text blocks; only a listing has cards."""
-    return bool(soup.select_one(".card-wrapper"))
+    """Paper pages can have cards too (data sets, appendices), but only a listing counts them."""
+    return bool(soup.find(string=bis._LISTING_TOTAL_RE))
 
 
 def trim(html: str) -> str:
@@ -87,6 +89,17 @@ def report_listing(html: str) -> tuple[bool, list[bis.PaperStub]]:
     print(f"listing: {total} items, last page index {last_page}, "
           f"{len(stubs)} papers and {appendices} appendices on this page")
     ok = bool(stubs)
+    # A renamed class would silently drop entries or pages; the numbers must agree.
+    # The page also shows a few cards that are not search results.
+    cards = sum("BIS Working Paper" in card.get_text(" ")
+                for card in BeautifulSoup(html, "html.parser").select(".card-wrapper"))
+    if len(stubs) + appendices != cards:
+        ok = False
+        print(f"  UNREAD ENTRIES: {cards} cards on the page")
+    # The last page itself has no link to the last page; it is the one with fewer entries
+    if last_page != max(math.ceil(total / PAGE_SIZE) - 1, 0) and not (last_page == 0 and cards < PAGE_SIZE):
+        ok = False
+        print(f"  WRONG LAST PAGE: {total} items need {math.ceil(total / PAGE_SIZE)} pages")
     for stub in stubs:
         missing = [n for n in ("title", "authors", "pub_date", "source_url") if not getattr(stub, n)]
         ok = ok and not missing

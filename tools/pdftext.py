@@ -69,7 +69,10 @@ def find_pdf_url(series: str) -> str:
     """
     with httpx.Client(timeout=60, follow_redirects=True,
                       headers={"User-Agent": config.USER_AGENT}) as client:
-        page = client.get(_stored_page(series) or f"{config.BIS_BASE}/publ/work{series}.htm")
+        stored = _stored_page(series)
+        page = client.get(stored) if stored else None
+        if page is None or page.status_code == 404:
+            page = client.get(f"{config.BIS_BASE}/publ/work{series}.htm")
         if page.status_code == 404:
             url = _listed_page(client, series)
             if not url:
