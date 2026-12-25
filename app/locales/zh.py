@@ -529,6 +529,7 @@ CATALOG: dict[str, str] = {
         "没有设置 SMTP_PASSWORD，不会发邮件；新论文写进归档就算已报告",
     "MAIL_TO is not set on this service, so the digest has no recipients.": "这个服务没有设置 MAIL_TO，简报没有收件人。",
     "MAIL_TO is not set": "没有设置 MAIL_TO",
+    "{names} is not set; new papers wait until it is set": "没有设置 {names}；新论文先留着，设好之后一起发",
     "SMTP_PASSWORD was entered in Gmail's grouped format; its spaces were removed": "SMTP_PASSWORD 是按 Gmail 分组格式填写的（含空格），已自动去除空格后使用",
     "Email is on: %s:%d, %d recipients": "邮件已启用：%s:%d，%d 位收件人",
     "Email is off": "邮件未启用",

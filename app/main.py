@@ -666,6 +666,7 @@ def runs(request: Request, conn=Depends(get_conn)) -> Response:
             next_run=scheduler.next_run_time(),
             email_enabled=config.EMAIL_ENABLED,
             external_mailer=config.EXTERNAL_MAILER,
+            mail_missing=config.MAIL_MISSING,
             recipients=len(config.MAIL_TO),
             cron=f"{config.CRON_DAY_OF_WEEK} {config.CRON_HOUR:02d}:"
                  f"{config.CRON_MINUTE:02d} {config.TIMEZONE}",

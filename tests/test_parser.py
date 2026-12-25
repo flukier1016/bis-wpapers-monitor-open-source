@@ -319,17 +319,20 @@ def _client_for(pages: list[str], monkeypatch):
     return httpx.Client(transport=httpx.MockTransport(_Pages(pages)))
 
 
-def test_fetch_list_walks_all_pages_and_dedupes(monkeypatch) -> None:
+@pytest.mark.parametrize("addresses", [("two-0", "two"), ("two", "two-0")])
+def test_fetch_list_walks_all_pages_and_dedupes(monkeypatch, caplog, addresses) -> None:
     pages = [
-        _listing(_card("2", href="/publications/two-0"), _card("2", href="/publications/two"),
-                 total=4, last_page=1),
+        _listing(*(_card("2", href=f"/publications/{name}") for name in addresses), total=4, last_page=1),
         _listing(_card("1", href="/publications/one", date="1 Jan 2026"),
                  _card(series=None, title="Appendix to one"), total=4, last_page=1),
     ]
+    requests: list[object] = []
     with _client_for(pages, monkeypatch) as session, bis.BisClient(session) as client:
+        session.event_hooks["request"] = [requests.append]
         stubs = client.fetch_list()
     assert [s.series for s in stubs] == ["2", "1"]
     assert stubs[0].source_url.endswith("/two"), "同一刊号挂两个地址时用不带 -0 的那个"
+    assert len(requests) == 2 and not caplog.records, "一切正常时每页只读一次，也没有什么可提醒的"
 
 
 def test_fetch_list_fails_closed_on_incomplete_or_shifting_listing(monkeypatch, lang) -> None:
@@ -386,6 +389,42 @@ def test_fetch_detail_follows_legacy_redirect_to_new_page(monkeypatch) -> None:
         detail = client.fetch_detail("/publ/work1300")
     assert seen == ["/publ/work1300.htm", urlparse_path(new_url)]
     assert detail.findings and detail.pdf_pages == 64
+
+
+@pytest.mark.parametrize("address", [
+    "https://bis.example/publications/working-paper-1300-costs",
+    "https://www.bis.org/speeches/sp1300.htm",
+    "//bis.example/publications/x",
+])
+def test_an_address_that_is_no_paper_page_is_never_requested(monkeypatch, address) -> None:
+    """库里或列表上的地址不是 BIS 论文页时，退回按刊号拼出来的地址。"""
+    import httpx
+
+    seen: list[str] = []
+    monkeypatch.setattr(bis.config, "FETCH_DELAY_MS", 0)
+    transport = httpx.MockTransport(lambda request: seen.append(str(request.url)) or httpx.Response(404))
+    with httpx.Client(transport=transport) as session, bis.BisClient(session) as client:
+        assert client.fetch_detail("/publ/work1300", address) == bis.PaperDetail()
+    assert seen == [bis.config.BIS_ABSTRACT_URL.format(path="/publ/work1300"), bis.config.BIS_DOC_JSON.format(path="/publ/work1300")]
+
+
+def test_a_page_in_the_old_layout_still_counts(monkeypatch) -> None:
+    """旧地址没有跳转、直接给出旧版页面时，照旧版解析，再用旧接口补上页数。"""
+    import httpx
+
+    old_page = (FIXTURES / "p1360.htm").read_text(encoding="utf-8")
+
+    def handler(request):
+        if request.url.path.endswith(".htm"):
+            return httpx.Response(200, text=old_page)
+        return httpx.Response(200, json={"pdf_pages": 71, "pdf_file_size": 1234})
+
+    monkeypatch.setattr(bis.config, "FETCH_DELAY_MS", 0)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as session, bis.BisClient(session) as client:
+        detail = client.fetch_detail("/publ/work1360")
+    expected = bis.parse_abstract_page(old_page)
+    assert detail.has_summary and (detail.focus, detail.abstract) == (expected.focus, expected.abstract)
+    assert (detail.pdf_pages, detail.pdf_size_kb) == (71, 1234)
 
 
 def urlparse_path(url: str) -> str:
@@ -575,6 +614,7 @@ def test_a_page_without_its_text_block_is_not_complete(caplog) -> None:
     ("Abstract of BIS Working Papers No 411 We examine how financial cycles affect the economy.",
      "We examine how financial cycles affect the economy."),
     ("Abstract of BIS Working Papers No. 162", ""),
+    ("Abstract of BIS Working Papers No. 162 See the PDF.", ""),
     ("Abstract of BIS Working Papers No. 162 Author: David Lebow and a colleague at the BIS", ""),
     ("Focus Payment systems in emerging markets are changing fast.", "Payment systems in emerging markets are changing fast."),
     ("Abstract reasoning is what we test in a laboratory experiment.", "Abstract reasoning is what we test in a laboratory experiment."),
@@ -635,6 +675,26 @@ def test_codes_below_the_last_section_are_found() -> None:
     detail = bis.parse_sections("<h4>Abstract</h4><p>Body.</p><h4>Policy box</h4><p>More.</p>"
                                 "<p>JEL classification: E52</p><p>Keywords: banks, credit</p>")
     assert (detail.abstract, detail.jel_codes, detail.keywords) == ("Body.", ["E52"], ["banks", "credit"])
+
+
+def test_codes_in_the_abstract_survive_a_section_below_it() -> None:
+    detail = bis.parse_sections("<h4>Abstract</h4><p>Body.</p><p>JEL classification: E52</p><p>Keywords: banks</p>"
+                                "<h4>Policy box</h4><p>More.</p>")
+    assert (detail.jel_codes, detail.keywords) == (["E52"], ["banks"])
+    detail = bis.parse_sections("<h4>Abstract</h4><p>Body.</p><p>JEL classification: E52</p><h4>Policy box</h4><p>More.</p>")
+    assert (detail.jel_codes, detail.keywords) == (["E52"], [])
+
+
+@pytest.mark.parametrize("link, sidebar, found", [
+    ('<a href="/publications/costs-of-risk.pdf">PDF</a>', "BIS Working Paper 1404", ("costs-of-risk.pdf", None)),
+    ('<a href="/publications/costs-of-risk.pdf" title="PDF (12 Pages)">PDF</a>', "", ("costs-of-risk.pdf", 12)),
+    ('<a href="/publications/working-paper-1404-costs.pdf">PDF (12 Pages)</a>', "", ("working-paper-1404-costs.pdf", 12)),
+])
+def test_pdf_link_without_a_number_or_a_page_count(link, sidebar, found) -> None:
+    page = (f'<div class="publication-sidebar__tags">{sidebar}</div><h6 class="publication-sidebar__heading">Topics</h6>'
+            f'{link}<div class="text__component"><h4>Abstract</h4><p>Body.</p></div>')
+    detail = bis.parse_publication_detail(page)
+    assert (detail.pdf_url.rpartition("/")[2], detail.pdf_pages, detail.topics) == (*found, [])
 
 
 def test_a_notice_above_the_text_does_not_hide_it() -> None:

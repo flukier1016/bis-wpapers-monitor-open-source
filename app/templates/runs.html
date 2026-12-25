@@ -14,6 +14,8 @@
       · {% if recipients %}{{ _n("{count} recipient", "{count} recipients", recipients) }}
       {%- else %}<span class="bad">{{ _("MAIL_TO is not set") }}</span>{% endif %}
       · <a href="/admin">{{ _("Open admin console") }}</a>
+    {% elif mail_missing %}
+      <span class="bad">{{ _("{names} is not set; new papers wait until it is set").format(names=mail_missing | join(", ")) }}</span>
     {% elif email_enabled %}
       <span class="ok">{{ _("Sent by the application") }}</span> · {{ _n("{count} recipient", "{count} recipients", recipients) }}
     {% else %}

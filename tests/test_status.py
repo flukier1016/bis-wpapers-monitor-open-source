@@ -177,6 +177,7 @@ def test_a_forgotten_recipient_does_not_lose_the_digest(client, monkeypatch, lan
         "not sent (MAIL_TO is not set; papers remain unreported)", "未发信（没有设置 MAIL_TO，论文保持未报告）"))
     assert _waiting() == result.new_paths != []
     assert client.get("/healthz?strict=1").json()["status"] == "undelivered"
+    assert lang("MAIL_TO is not set; new papers wait until it is set", "没有设置 MAIL_TO；新论文先留着，设好之后一起发") in client.get("/runs").text
     monkeypatch.setattr(mailer, "probe_egress", lambda: {})
     login = client.post("/admin/check-smtp", headers=ADMIN).json()
     assert (login["ok"], login["result"]) == (False, lang("Not set: MAIL_TO", "未设置：MAIL_TO")), "登录成功但没有收件人，不能说一切正常"

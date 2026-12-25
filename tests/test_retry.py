@@ -9,6 +9,28 @@ from app import bis, config
 from test_parser import _card, _listing
 
 
+# ---------------------------------------------------------------- 间隔
+def test_requests_keep_their_distance(monkeypatch) -> None:
+    """对 BIS 的礼貌：两个请求至少隔 FETCH_DELAY_MS，重试的那次也一样。"""
+    clock = [1000.0]
+    sent: list[float] = []
+
+    def handler(_request):
+        sent.append(clock[0])
+        clock[0] += 0.25                                # 每个请求自己花掉四分之一秒
+        return httpx.Response(503 if len(sent) == 2 else 200)
+
+    monkeypatch.setattr(config, "FETCH_DELAY_MS", 1000)
+    monkeypatch.setattr(config, "FETCH_RETRIES", 1)
+    monkeypatch.setattr(config, "FETCH_BACKOFF_SECONDS", 0)
+    monkeypatch.setattr(bis.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bis.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    with httpx.Client(transport=httpx.MockTransport(handler)) as session, bis.BisClient(session) as client:
+        for name in "abc":
+            client._get(f"https://www.bis.org/{name}")
+    assert sent == [1000.0, 1001.0, 1002.0, 1003.0], "第一个不用等"
+
+
 # ---------------------------------------------------------------- 重试
 @pytest.fixture
 def naps(monkeypatch) -> list[float]:
