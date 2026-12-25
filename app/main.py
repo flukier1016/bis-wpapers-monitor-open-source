@@ -13,6 +13,7 @@ import unicodedata
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from html import escape as html_escape, unescape as html_unescape
+from http import HTTPStatus
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 from pathlib import Path
@@ -483,10 +484,12 @@ def _wants_json(request: Request) -> bool:
 async def _http_error(request: Request, exc: StarletteHTTPException) -> Response:
     if _wants_json(request):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    # 地址不存在时框架自带一句英文 Not Found，页面标题已经说了
+    detail = "" if exc.detail == HTTPStatus(exc.status_code).phrase else exc.detail
     return templates.TemplateResponse(
         request,
         "error.html",
-        _ctx(request, code=exc.status_code, detail=exc.detail),
+        _ctx(request, code=exc.status_code, detail=detail),
         status_code=exc.status_code,
     )
 

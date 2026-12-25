@@ -652,6 +652,14 @@ class TestErrorPages:
         assert lang("Back to papers", "回论文库") in r.text
         assert "<nav" in r.text          # 有导航，不是死胡同
 
+    def test_only_a_missing_paper_is_blamed_on_its_number(self, client, lang) -> None:
+        hint = lang("The paper number may be wrong", "刊号写错了")
+        assert hint in client.get("/paper/9999").text
+        unknown, format_ = client.get("/nosuch"), client.get("/digest/latest.docx")
+        assert unknown.status_code == format_.status_code == 404
+        assert hint not in unknown.text + format_.text and "Not Found" not in unknown.text
+        assert "md, html, txt" in format_.text
+
     def test_html_422_is_a_page(self, client, lang) -> None:
         r = client.get("/", params={"q": "x" * 400})
         assert r.status_code == 422

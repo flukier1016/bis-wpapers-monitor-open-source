@@ -92,10 +92,10 @@ def find_pdf_url(series: str) -> str:
 
 
 def fetch_text(series: str, pdf_url: str = "") -> str:
-    """下载并抽取全文，本地缓存，避免反复打扰 BIS。"""
+    """下载并抽取全文，本地缓存，避免反复打扰 BIS。指定了 pdf_url 就重新下载：多半是缓存的那份不对。"""
     CACHE.mkdir(exist_ok=True)
     cached = CACHE / f"work{series}.txt"
-    if cached.exists():
+    if cached.exists() and not pdf_url:
         return cached.read_text(encoding="utf-8")
 
     url = pdf_url or find_pdf_url(series)
@@ -114,9 +114,16 @@ def fetch_text(series: str, pdf_url: str = "") -> str:
     return text
 
 
-def slice_pages(text: str, spec: str) -> str:
-    start, _, end = spec.partition("-")
-    lo, hi = int(start), int(end or start)
+def page_range(spec: str) -> tuple[int, int]:
+    """「12」是一页，「3-12」是一段，「28-」一直到最后。"""
+    match = re.fullmatch(r"(\d+)(-?)(\d*)", spec.strip())
+    if not match or (match[3] and not match[2]):
+        raise argparse.ArgumentTypeError(f"{spec!r} is not a page or a range such as 3-12 or 28-")
+    return int(match[1]), int(match[3] or (sys.maxsize if match[2] else match[1]))
+
+
+def slice_pages(text: str, pages: tuple[int, int]) -> str:
+    lo, hi = pages
     chunks = re.split(r"===== \[PAGE (\d+)\] =====", text)
     out = []
     for i in range(1, len(chunks) - 1, 2):
@@ -149,7 +156,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("series")
     parser.add_argument("--pdf-url", default="", help="Use this PDF instead of the link on the BIS paper page")
-    parser.add_argument("--pages", default="")
+    parser.add_argument("--pages", type=page_range, help="12, 3-12 or 28-")
     parser.add_argument("--grep", default="")
     parser.add_argument("--context", type=int, default=300)
     parser.add_argument("--verify", nargs="*", default=None)

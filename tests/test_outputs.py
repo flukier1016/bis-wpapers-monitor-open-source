@@ -64,6 +64,7 @@ def test_the_feed_lists_new_arrivals_first(site) -> None:
     assert content.text.count("Findings text.") == 1
     links = {link.get("rel"): link.get("href") for link in new.findall("a:link", ATOM)}
     assert links["related"] == "https://papers.example.org/paper/1366"
+    assert links["alternate"].startswith("https://www.bis.org/") and links["enclosure"] == "https://www.bis.org/publ/work1366.pdf"
 
     whole = ET.fromstring(answer.content)
     assert _text(whole, "updated") == "2026-12-21T08:00:00Z"

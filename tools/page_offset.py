@@ -119,7 +119,7 @@ def main() -> int:
     for series in targets:
         try:
             offset, valid_until, info = detect_offset(series)
-        except Exception as exc:            # 网络或解析问题不该中断整批
+        except (Exception, SystemExit) as exc:      # 网络或解析问题不该中断整批；pdftext 用 SystemExit 报错
             print(f"  work{series}: 失败 {type(exc).__name__}: {exc}")
             continue
 

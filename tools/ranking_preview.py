@@ -10,6 +10,7 @@ score, so it does not matter whether the file is already in the data directory.
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 from collections import Counter
 from dataclasses import replace
@@ -63,7 +64,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{args.rules}: {exc}", file=sys.stderr)
         return 1
 
-    papers, tiers = read_store(config.DB_PATH)
+    try:
+        papers, tiers = read_store(config.DB_PATH)
+    except sqlite3.Error as error:
+        print(f"Cannot read the database at {config.DB_PATH}: {error}", file=sys.stderr)
+        return 2
     if not papers:
         print("No stored paper has a score yet.")
         return 0

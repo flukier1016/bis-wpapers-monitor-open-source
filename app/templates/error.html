@@ -10,7 +10,7 @@
 
   {% if detail %}<p class="muted">{{ detail }}</p>{% endif %}
 
-  {% if code == 404 %}
+  {% if code == 404 and request.url.path.startswith("/paper/") %}
   <p>{{ _("The paper number may be wrong, or the paper may not be indexed yet.") }}</p>
   {% elif code == 422 %}
   <p>{{ _("The search text may be too long, or the page number out of range.") }}</p>

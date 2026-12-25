@@ -403,3 +403,11 @@ def test_preview_compares_without_changing_anything(store, monkeypatch, tmp_path
         assert "Topics found in none of these papers: shrub" in out
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "none" / "x.db")
     assert preview.main([]) == 2 and not (tmp_path / "none").exists()
+
+
+@pytest.mark.parametrize("content", [b"SQLite format 3\0nonsense", b"", b"not a database at all, just some text"])
+def test_preview_names_a_database_it_cannot_read(monkeypatch, tmp_path, capsys, content) -> None:
+    (tmp_path / "bis.db").write_bytes(content)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "bis.db")
+    assert preview.main([]) == 2
+    assert f"Cannot read the database at {tmp_path / 'bis.db'}" in capsys.readouterr().err
