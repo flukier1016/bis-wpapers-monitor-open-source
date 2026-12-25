@@ -5,9 +5,11 @@
 """
 from __future__ import annotations
 
+import html
 import re
 import unicodedata
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -236,22 +238,75 @@ def test_search_no_match_is_clean(client, lang) -> None:
     assert lang("No matching papers", "没有匹配的论文") in body
 
 
+def _papers_listed(body: str) -> list[str]:
+    return re.findall(r'<td data-label="[^"]*">\s*<a href="/paper/(\d+)">', body)
+
+
 def test_view_filters(client, lang) -> None:
     """1369 篇里绝大多数只有标题，翻页会落进空表，所以要能只看有内容的。"""
-    assert client.get("/", params={"view": "zh"}).status_code == 200
-    assert client.get("/", params={"view": "scored"}).status_code == 200
+    with db.session() as conn:
+        db.insert_stub(conn, PaperStub("/publ/work1400", "1400", "Title only"), baseline=True)
+        db.insert_stub(conn, PaperStub("/publ/work1401", "1401", "With abstract"), baseline=True)
+        db.update_detail(conn, "/publ/work1401", PaperDetail(abstract="A."), relevance=1, relevance_why="x")
+    everything = set(_papers_listed(client.get("/").text))
+    scored = set(_papers_listed(client.get("/", params={"view": "scored"}).text))
+    noted = _papers_listed(client.get("/", params={"view": "zh"}).text)
+    assert {"1400", "1401", "1366"} <= everything
+    assert "1401" in scored and "1400" not in scored
+    assert noted == ["1366"]
     assert lang("Chinese notes 1", "中文总结 1") in client.get("/").text        # 筛选条带数量
 
 
 def test_sort_by_relevance(client) -> None:
-    assert client.get("/", params={"sort": "relevance"}).status_code == 200
+    with db.session() as conn:
+        for series, date, points in (("1400", "2026-12-01", 5), ("1401", "2026-11-01", 90)):
+            db.insert_stub(conn, PaperStub(f"/publ/work{series}", series, "T", [], date), baseline=True)
+            db.update_detail(conn, f"/publ/work{series}", PaperDetail(abstract="A."), relevance=points, relevance_why="x")
+    assert _papers_listed(client.get("/").text)[:2] == ["1400", "1401"]
+    assert _papers_listed(client.get("/", params={"sort": "relevance"}).text)[0] == "1401"
 
 
-def test_filters_survive_pagination(client) -> None:
+def test_filters_survive_pagination(client, lang) -> None:
     """翻页时不能把筛选和排序丢掉。"""
-    body = client.get("/", params={"q": "credit", "view": "zh", "sort": "relevance"}).text
-    if "下一页" in body:
-        assert "view=zh" in body and "sort=relevance" in body
+    with db.session() as conn:
+        for number in range(1400, 1460):
+            path = f"/publ/work{number}"
+            db.insert_stub(conn, PaperStub(path, str(number), f"Credit cycles {number}", [], "2026-12-01"), baseline=True)
+            db.update_detail(conn, path, PaperDetail(abstract="A.", jel_codes=["E52"]), relevance=1, relevance_why="x")
+    params = {"q": "credit cycles", "jel": "E52", "view": "scored", "sort": "relevance", "page": 2}
+    body = client.get("/", params=params).text
+    pager = html.unescape(re.search(r'<nav class="pager".*?</nav>', body, re.S).group())
+    links = re.findall(r'href="([^"]+)"', pager)
+    assert lang("Page 2 of 3", "第 2 / 3 页") in body
+    assert [parse_qs(urlsplit(link).query)["page"] for link in links] == [["1"], ["3"]]
+    for link in links:
+        query = parse_qs(urlsplit(link).query)
+        assert {k: query[k][0] for k in ("q", "jel", "view", "sort")} == {k: v for k, v in params.items() if k != "page"}
+        assert len(_papers_listed(client.get(link).text)) in (25, 10)
+
+
+def test_unscored_and_provisional_papers_are_told_apart(client) -> None:
+    with db.session() as conn:
+        for series in ("1400", "1401"):
+            db.insert_stub(conn, PaperStub(f"/publ/work{series}", series, "T", [], "2026-12-01"), baseline=False)
+        db.update_score(conn, "/publ/work1401", 30, "Provisional")
+    rows = {s: r for r in client.get("/").text.split("<tr>") if (s := next(iter(_papers_listed(r)), ""))}
+    assert "Pending" in rows["1400"] and "Low 0" not in rows["1400"]
+    assert "Medium 30?" in rows["1401"] and "full abstract is not available yet" in rows["1401"]
+
+
+def test_paper_page_without_an_abstract_shows_what_is_known(client) -> None:
+    excerpt = "We study exchange rate pass-through and find that it rises with inflation."
+    with db.session() as conn:
+        for series, baseline, teaser in (("1400", False, excerpt), ("1401", False, ""), ("1402", True, "")):
+            db.insert_stub(conn, PaperStub(f"/publ/work{series}", series, "T", [], "2026-12-01", teaser=teaser), baseline=baseline)
+            db.update_partial(conn, f"/publ/work{series}", PaperDetail(topics=["Exchange rates"]))
+    shown = client.get("/paper/1400").text
+    assert excerpt in shown and "shortened by BIS" in shown
+    assert '<span class="tag">Exchange rates</span>' in shown
+    waiting, baseline = client.get("/paper/1401").text, client.get("/paper/1402").text
+    assert "No abstract is stored" in waiting and "The next check will try again." in waiting
+    assert "No abstract is stored" in baseline and "try again" not in baseline, "基线论文不会自动补抓，不能这么承诺"
 
 
 def test_mobile_toc_keeps_all_sections(client) -> None:
@@ -369,7 +424,7 @@ def test_bibtex_survives_missing_authors(client) -> None:
 def test_evidence_citation_button(client) -> None:
     """结构化系数要能一键复制成可直接粘进正文的括注。"""
     body = client.get("/paper/1366").text
-    assert "evidence-cite" in body or "coef" not in body
+    assert body.count('class="evidence-cite"') == len(re.findall(r'data-cite="[^"]+"', body)) > 0
 
 
 def test_real_summaries_structured_coefficients() -> None:

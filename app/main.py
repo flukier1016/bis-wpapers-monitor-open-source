@@ -337,10 +337,7 @@ def _startup_check() -> None:
             log.info(_("EXTERNAL_MAILER=true: checks are started by the external mailer; no catch-up at startup"))
             return
         if last and last["started_at"]:
-            started = datetime.fromisoformat(last["started_at"])
-            if started.tzinfo is None:            # 兼容早期写入的无时区时间戳
-                started = started.replace(tzinfo=timezone.utc)
-            if datetime.now(timezone.utc) - started < timedelta(hours=24):
+            if datetime.now(timezone.utc) - db.parse_utc(last["started_at"]) < timedelta(hours=24):
                 log.info(_("The last check was less than 24 hours ago; no catch-up at startup"))
                 return
         log.info(_("The last check was more than 24 hours ago; running one now"))
@@ -455,7 +452,8 @@ def require_admin(
             detail=_("Admin endpoints are disabled; set ADMIN_TOKEN."),
         )
     supplied = request.headers.get("x-admin-token")
-    if not supplied or not secrets.compare_digest(supplied, config.ADMIN_TOKEN):
+    # 按字节比较：请求头里有非 ASCII 字符时，compare_digest 对字符串会抛 TypeError
+    if not supplied or not secrets.compare_digest(supplied.encode(), config.ADMIN_TOKEN.encode()):
         raise HTTPException(status_code=401, detail=_("A valid admin token is required."))
 
 
@@ -647,29 +645,40 @@ def favicon() -> Response:
 
 
 def _freshness(conn: Any) -> dict[str, Any]:
-    """多久没有一次成功的检查了。
+    """多久没有一次成功的检查了，以及最近一期简报有没有送到。
 
     2026-08 BIS 换站后，检查连续失败了 11 周都没人发现：服务活着，首页也照常显示旧论文。
+    发信失败同样看不出来：检查本身是成功的，论文只是一周一周地留着没发。
     """
+    now = datetime.now(timezone.utc)
     last = db.last_success(conn)
-    if not last:
-        return {"last_success": None, "days_since_success": None, "stale": True}
-    age = datetime.now(timezone.utc) - datetime.fromisoformat(last)
+    age = now - db.parse_utc(last) if last else None
+    delivery = db.last_delivery(conn)
+    undelivered = bool(delivery) and (
+        delivery["status"] == "failed"
+        # 外部代发一小时还没回来确认
+        or (delivery["status"] == "sending" and now - db.parse_utc(delivery["created_at"]) > timedelta(hours=1))
+    )
     return {
-        "last_success": last,
-        "days_since_success": age.days,
-        "stale": age > timedelta(days=config.STALE_AFTER_DAYS),
+        "last_success": last or None,
+        "days_since_success": age.days if age else None,
+        "stale": age is None or age > timedelta(days=config.STALE_AFTER_DAYS),
+        "undelivered": undelivered,
     }
 
 
 @app.api_route("/healthz", methods=["GET", "HEAD"], response_class=JSONResponse)
 def healthz(strict: bool = Query(False), conn=Depends(get_conn)) -> Response:
-    """默认只看进程是否活着（部署平台用）。?strict=1 时，太久没有成功检查会返回 503，给外部监控用。"""
+    """默认只看进程是否活着（部署平台用）。
+
+    ?strict=1 给外部监控用：太久没有成功的检查，或者最近一期简报没送到，就返回 503。
+    """
     fresh = _freshness(conn)
-    failing = strict and fresh["stale"]
+    problem = "stale" if fresh["stale"] else "undelivered" if fresh["undelivered"] else ""
+    failing = strict and bool(problem)
     return JSONResponse(
         {
-            "status": "stale" if failing else "ok",
+            "status": problem if failing else "ok",
             "papers": db.stats(conn)["total"],
             "next_run": scheduler.next_run_time(),
             "email_enabled": config.EMAIL_ENABLED,
@@ -850,7 +859,7 @@ def admin_preview_digest(
         + _("It uses the newest stored papers to check delivery and layout. They are not new, and nothing is marked as reported.")
         + "</div>"
     )
-    html = render.to_html(papers).replace("<div class='wrap'>", "<div class='wrap'>" + banner, 1)
+    html = render.to_html(papers, title=title).replace("<div class='wrap'>", "<div class='wrap'>" + banner, 1)
 
     return {
         "preview": True,
@@ -858,7 +867,7 @@ def admin_preview_digest(
         "subject": subject,
         "recipients": config.MAIL_TO,
         "html": html,
-        "markdown": render.to_markdown(papers),
+        "markdown": render.to_markdown(papers, title=title),
     }
 
 

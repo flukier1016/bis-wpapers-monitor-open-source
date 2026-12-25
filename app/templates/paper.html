@@ -18,7 +18,7 @@
 </div>
 {% elif not zh %}
 <div class="card">
-  <p class="muted">{{ _("No abstract is available yet. The next check will try again.") }}
+  <p class="muted">{{ _("No abstract is stored for this paper.") }}{% if not paper.is_baseline %} {{ _("The next check will try again.") }}{% endif %}
     {% if paper.pdf_url or paper.abstract_url %}<a href="{{ paper.pdf_url or paper.abstract_url }}" target="_blank" rel="noopener">{{ _("See the full PDF") if paper.pdf_url else _("See the BIS paper page") }} ↗</a>{% endif %}
   </p>
 </div>
@@ -265,6 +265,7 @@
   {% if paper.is_baseline %}· {{ _("baseline (excluded from new-paper digests)") }}
   {% elif paper.reported_at %}· {{ _("reported {time}").format(time=paper.reported_at | local_time) }}
   {% else %}· {{ _("not yet reported") }}{% endif %}
+  · {{ _("times in {zone}").format(zone=timezone) }}
   · <a href="/" data-back>{{ _("Back to papers", "link") }}</a>
 </p>
 

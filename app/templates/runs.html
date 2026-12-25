@@ -36,7 +36,7 @@
   {% for r in runs %}
     <tr>
       <td data-label="#" class="num">{{ r.id }}</td>
-      <td data-label="{{ _("Started") }}" class="num">{{ r.started_at | local_time }}</td>
+      <td data-label="{{ _("Started ({zone})").format(zone=timezone) }}" class="num">{{ r.started_at | local_time }}</td>
       <td data-label="{{ _("Trigger") }}" class="muted">{{ r.trigger }}</td>
       <td data-label="{{ _("Status") }}">
         <b class="{{ 'ok' if r.status == 'ok' else 'bad' }}">{{ r.status }}</b>

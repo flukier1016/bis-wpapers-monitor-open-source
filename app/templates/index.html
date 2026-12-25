@@ -25,6 +25,11 @@
   {% endif %}
   <a href="/runs">{{ _("See the run history") }}</a>
 </div>
+{% elif freshness.undelivered %}
+<div class="note note-warn">
+  {{ _("The latest digest was not delivered. Its papers will be sent again after the next check.") }}
+  <a href="/runs">{{ _("See the run history") }}</a>
+</div>
 {% endif %}
 
 {% if last_run %}
@@ -86,7 +91,7 @@
         {% if p.detail_fetched %}
           <span class="badge t-{{ p.tier }}">{{ tier_label(p.tier) }} {{ p.relevance }}</span>
         {% elif p.relevance_why %}
-          <span class="badge t-{{ p.tier }}" title="{{ _("Based on the title and listing excerpt only") }}">{{ tier_label(p.tier) }} {{ p.relevance }}?</span>
+          <span class="badge t-{{ p.tier }}" title="{{ _("Provisional: the full abstract is not available yet") }}">{{ tier_label(p.tier) }} {{ p.relevance }}?</span>
         {% else %}
           <span class="badge t-low">{{ _("Pending") }}</span>
         {% endif %}

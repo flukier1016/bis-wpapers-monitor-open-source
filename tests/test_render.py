@@ -151,3 +151,21 @@ def test_paper_without_pdf_url_renders_no_empty_link() -> None:
     for out in (md, html_out):
         assert "wpapers/index.htm" not in out
         assert "https://www.bis.org/publications/working-paper" in out
+
+
+def test_digest_without_a_paper_address_has_no_empty_links() -> None:
+    """clear_links 清掉地址之后（WP1323），简报和导出里不能留下 <>、[..]() 或空的 href。"""
+    papers = [{"series": s, "title": "T | U", "authors": [], "pub_date": "", "abstract_url": "", "pdf_url": "",
+               "findings": "F."} for s in ("1323", "1324")]
+    text = render.to_markdown(papers) + render.summary_to_markdown({"series": "1323", "title_zh": "题"}, papers[0])
+    assert "<>" not in text and "]()" not in text and "T \\| U" in text
+    page = render.to_html(papers)
+    assert "href=''" not in page and 'href=""' not in page
+
+
+def test_an_abstract_is_not_passed_off_as_findings() -> None:
+    paper = {"series": "1", "title": "T", "abstract": "Whole abstract."}
+    for text in (render.to_markdown([paper]), render.to_html([paper])):
+        assert text.count("Whole abstract.") == 1 and "Key Takeaway" not in text
+    for text in (render.to_markdown([paper | {"findings": "Result."}]), render.to_html([paper | {"findings": "Result."}])):
+        assert "Key Takeaway" in text and text.count("Result.") == 2

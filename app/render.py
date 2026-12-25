@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Sequence
 from zoneinfo import ZoneInfo
 
-from . import config, i18n, scoring, summaries
+from . import config, db, i18n, scoring, summaries
 from .i18n import _, _n
 
 
@@ -55,11 +55,9 @@ def local_time(value: str | None) -> str:
     if not value:
         return "—"
     try:
-        moment = datetime.fromisoformat(value)
+        moment = db.parse_utc(value)
     except ValueError:
         return value
-    if moment.tzinfo is None:            # 早期写入的时间戳没带时区，都是 UTC
-        moment = moment.replace(tzinfo=timezone.utc)
     return moment.astimezone(ZoneInfo(config.TIMEZONE)).strftime("%Y-%m-%d %H:%M")
 
 
@@ -123,14 +121,15 @@ def body_sections(paper: dict[str, Any]) -> list[tuple[str, str, str]]:
     if not found and teaser:
         found.append((
             _("Abstract (excerpt)", "section"),
-            _("BIS listing: shortened by BIS; the full abstract was not available at this check"),
+            _("From the BIS listing, shortened by BIS; the paper page has the full abstract"),
             teaser,
         ))
     return found
 
 
 def takeaway(paper: dict[str, Any]) -> str:
-    return (paper.get("findings") or paper.get("abstract") or "").strip()
+    """只取作者自己写的 Findings。没有这一段时不拿整篇摘要冒充结论。"""
+    return (paper.get("findings") or "").strip()
 
 
 def digest_title(count: int) -> str:
@@ -140,13 +139,13 @@ def digest_title(count: int) -> str:
 
 
 # ---------------------------------------------------------------- Markdown
-def to_markdown(papers: Sequence[dict[str, Any]], *, checked: str = "") -> str:
-    """checked：这期简报对应的检查时间；不给就是现在。"""
+def to_markdown(papers: Sequence[dict[str, Any]], *, title: str = "", checked: str = "") -> str:
+    """title：代替「发现 N 篇新论文」。checked：这期简报对应的检查时间；不给就是现在。"""
     lines: list[str] = []
     add = lines.append
     colon = _(": ")
 
-    add(f"# {digest_title(len(papers))}")
+    add(f"# {title or digest_title(len(papers))}")
     add("")
     add(f"> {_('Checked')}{colon}{checked or stamp()}  ")
     add(f"> {_('Source')}{colon}<{config.BIS_SOURCE_PAGE}>")
@@ -369,7 +368,7 @@ ul{margin:0 0 12px;padding-left:20px;font-size:13px;}
 _TIER_CLASS = {"high": "b-hi", "medium": "b-mid", "low": "b-lo"}
 
 
-def to_html(papers: Sequence[dict[str, Any]]) -> str:
+def to_html(papers: Sequence[dict[str, Any]], *, title: str = "") -> str:
     out: list[str] = []
     add = out.append
     colon = _(": ")
@@ -377,7 +376,7 @@ def to_html(papers: Sequence[dict[str, Any]]) -> str:
     add(f"<!doctype html><html lang='{i18n.html_lang()}'><head><meta charset='utf-8'><style>{_CSS}</style>"
         f"</head><body><div class='wrap'>")
     add("<div class='card'>")
-    add(f"<h1>{_h(digest_title(len(papers)))}</h1>")
+    add(f"<h1>{_h(title or digest_title(len(papers)))}</h1>")
     add(f"<p class='meta'>{_h(_('Checked'))}{colon}{_h(stamp())}</p>")
     add(f"<p class='meta'>{_h(_('Source'))}{colon}<a href='{_h(config.BIS_SOURCE_PAGE)}'>"
         "BIS Working Papers</a></p>")

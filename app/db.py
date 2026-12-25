@@ -105,6 +105,12 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def parse_utc(value: str) -> datetime:
+    """库里存的时间 -> 带时区的 datetime。早期写入的没带时区，都是 UTC。"""
+    moment = datetime.fromisoformat(value)
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
 def connect(path: Path | None = None) -> sqlite3.Connection:
     target = Path(path or config.DB_PATH)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -693,6 +699,15 @@ def settle_delivery(
         (status, detail[:1000], utcnow(), delivery_id),
     )
     conn.commit()
+
+
+def last_delivery(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM deliveries ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def set_email_status(conn: sqlite3.Connection, run_id: int, status: str) -> None:
+    """外部代发的结果是检查结束之后才知道的，补记到那次检查上。"""
+    conn.execute("UPDATE runs SET email_status = ? WHERE id = ?", (status, run_id))
 
 
 def stuck_deliveries(conn: sqlite3.Connection) -> list[sqlite3.Row]:

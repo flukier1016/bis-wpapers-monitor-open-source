@@ -1,7 +1,11 @@
 """运行状态：公开页面不露邮箱，长期失败看得见，时间标明时区。"""
 from __future__ import annotations
 
+import html
+import re
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from app import config, db, exporter, mailer, render
 
@@ -65,6 +69,42 @@ def test_health_reports_a_monitor_that_stopped_working(client) -> None:  # noqa:
     assert "No successful check" not in client.get("/").text
 
 
+def test_health_accepts_times_written_without_a_zone(client) -> None:  # noqa: F811
+    """早期版本写的时间没有时区。/healthz 是部署平台的探活地址，不能因此 500。"""
+    _run_finished(1)
+    with db.session() as store:
+        store.execute("UPDATE runs SET finished_at = substr(finished_at, 1, 19), started_at = substr(started_at, 1, 19)")
+    assert client.get("/").status_code == 200
+    health = client.get("/healthz?strict=1")
+    assert (health.status_code, health.json()["days_since_success"]) == (200, 1)
+
+
+@pytest.mark.parametrize("status, channel, hours, bad", [
+    ("failed", "smtp", 0, True), ("sent", "smtp", 0, False), ("assumed_sent", "smtp", 0, False),
+    ("sending", "external", 0, False), ("sending", "external", 2, True),
+])
+def test_undelivered_digest_is_visible(client, status, channel, hours, bad) -> None:  # noqa: F811
+    """发信连续失败时检查本身是成功的，论文只是一周一周地留着没发。"""
+    _run_finished(0)
+    created = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+    with db.session() as store:
+        db.settle_delivery(store, db.open_delivery(store, 1, []), "failed")       # 更早的一次，不算数
+        delivery = db.open_delivery(store, 1, ["/publ/work1366"], channel=channel)
+        store.execute("UPDATE deliveries SET status = ?, created_at = ? WHERE id = ?", (status, created, delivery))
+    strict = client.get("/healthz?strict=1")
+    assert (strict.status_code, strict.json()["status"]) == ((503, "undelivered") if bad else (200, "ok"))
+    assert client.get("/healthz").status_code == 200
+    assert ("latest digest was not delivered" in client.get("/").text) is bad
+
+
+def test_latest_digest_ignores_failed_checks(client) -> None:  # noqa: F811
+    _run_finished(8, paths=("/publ/work1366",))
+    _run_finished(1, status="error", paths=("/publ/work1369",))
+    text = client.get("/digest/latest.md").text
+    assert "Assessing the effects of recent provisioning rules" in text
+    assert "1 new paper found" in text
+
+
 def test_latest_digest_survives_a_quiet_week(client, monkeypatch) -> None:  # noqa: F811
     monkeypatch.setattr(config, "TIMEZONE", "Asia/Shanghai")
     assert "No digest yet" in client.get("/digest/latest.md").text
@@ -72,8 +112,9 @@ def test_latest_digest_survives_a_quiet_week(client, monkeypatch) -> None:  # no
     _run_finished(1)
     text = client.get("/digest/latest.md").text
     assert "Assessing the effects of recent provisioning rules" in text
-    checked = datetime.now(timezone.utc) - timedelta(days=8)
-    assert render.local_time(checked.isoformat()) in text, "写那次检查的时间，不是打开网页的时间"
+    with db.session() as store:
+        finished = store.execute("SELECT finished_at FROM runs ORDER BY id").fetchone()[0]
+    assert render.local_time(finished) in text, "写那次检查的时间，不是打开网页的时间"
 
 
 def test_times_are_shown_in_the_configured_zone(client, monkeypatch) -> None:  # noqa: F811
