@@ -189,7 +189,7 @@
                   {% if badge %}<span class="evidence-num">{{ badge }}</span>{% endif %}
                   {% set cite = e | evidence_citation %}
                   {% if cite %}
-                  <button class="evidence-cite" onclick="copyText(this.dataset.cite, this.dataset.name)"
+                  <button class="evidence-cite" type="button"
                           data-cite="{{ cite }}" data-name="{{ _("Citation", "copied") }}"
                           title="{{ _("Copy a citation that can be pasted into your text") }}">
                     ⧉ {{ _("Copy citation") }}

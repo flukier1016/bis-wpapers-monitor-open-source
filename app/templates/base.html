@@ -49,6 +49,8 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
+// 整段包在函数里：变量不外露，才不会和各页自己的脚本撞名（撞了的话那一页的脚本会整段不执行）
+(function () {
   // ---- 主题切换 ----
   (function () {
     var btn = document.getElementById('themeToggle');
@@ -131,6 +133,12 @@
     window.copyText(plainTextOf(src), btn.dataset.copyLabel);
   });
 
+  // data-cite 里就是要复制的文字
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-cite]');
+    if (btn) window.copyText(btn.dataset.cite, btn.dataset.name);
+  });
+
   // ---- 「返回」保住来处的搜索词与页码 ----
   // href 仍指向 /，所以没有 JS 或直接打开链接时依然可用；
   // 只有确认来自本站时才改成后退，否则会退到站外去。
@@ -155,6 +163,7 @@
     var box = document.querySelector('[data-search-input]');
     if (box) { e.preventDefault(); box.focus(); box.select(); }
   });
+})();
 </script>
 {% block scripts %}{% endblock %}
 </body>

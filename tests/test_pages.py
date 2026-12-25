@@ -6,7 +6,10 @@
 from __future__ import annotations
 
 import html
+import json
 import re
+import shutil
+import subprocess
 import unicodedata
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -747,3 +750,23 @@ def test_paper_without_bis_links_shows_a_note_instead_of_empty_buttons(client, l
     assert lang("BIS no longer lists a page for this paper", "BIS 新站上已找不到这篇论文的页面") in body
     assert lang("BIS abstract ↗", "BIS 摘要页") not in body and lang("Full PDF", "PDF 全文") not in body
     assert 'href=""' not in body
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+@pytest.mark.parametrize("path", ["/", "/paper/1366", "/thesis", "/runs", "/ranking", "/admin", "/paper/9999"])
+def test_the_scripts_of_a_page_work_together(client, path) -> None:
+    """一页里几段脚本共用全局名字：有一个名字声明两次，后一段就整段不执行，页面上却什么都看不出来。"""
+    scripts = re.findall(r"<script>(.*?)</script>", client.get(path).text, re.S)
+    assert len(scripts) >= 2
+    check = "const vm = require('vm'); const context = vm.createContext({});" \
+            "for (const code of JSON.parse(require('fs').readFileSync(0, 'utf8'))) {" \
+            "  try { new vm.Script(code).runInContext(context) }" \
+            "  catch (error) { if (error instanceof SyntaxError || error.name === 'SyntaxError') { console.log(error.message); process.exit(1) } } }"
+    done = subprocess.run(["node", "-e", check], input=json.dumps(scripts), capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_pages_do_not_rely_on_global_functions(client) -> None:
+    """脚本都包在函数里，写在标签上的 onclick 就找不到它们了。"""
+    for path in ("/", "/paper/1366", "/thesis", "/runs", "/ranking", "/admin"):
+        assert not re.search(r"<[^>]+\son(click|submit|change)=", client.get(path).text), path

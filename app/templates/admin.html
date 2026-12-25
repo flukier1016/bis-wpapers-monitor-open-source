@@ -5,7 +5,7 @@
 <div class="card">
   <h1>{{ _("Admin console") }}</h1>
   <p class="muted">{{ _("The token stays in this tab’s session storage and is sent in the X-Admin-Token header, never in an address. Closing the tab clears it.") }}</p>
-  <form class="search" onsubmit="saveToken(event)">
+  <form class="search" id="tokenForm">
     <input type="password" id="token" placeholder="ADMIN_TOKEN" aria-label="ADMIN_TOKEN" autocomplete="off">
     <button type="submit">{{ _("Save token") }}</button>
   </form>
@@ -55,7 +55,7 @@
     {% else %}
     <button class="btn-ghost" data-post="/admin/check-smtp" data-label="{{ _("Diagnose outbound ports") }}">{{ _("Diagnose outbound ports") }}</button>
     {% endif %}
-    <button type="button" class="btn-ghost" onclick="downloadArchive()">{{ _("Download archive ZIP") }}</button>
+    <button type="button" class="btn-ghost" id="download">{{ _("Download archive ZIP") }}</button>
   </div>
 </div>
 
@@ -65,6 +65,7 @@
 </div>
 
 <script>
+(function () {
 const out = document.getElementById('out');
 const state = document.getElementById('tokenState');
 const TEXT = {{ {
@@ -131,7 +132,10 @@ document.querySelectorAll('[data-post]').forEach((button) => {
   });
 });
 
+document.getElementById('tokenForm').addEventListener('submit', saveToken);
+document.getElementById('download').addEventListener('click', downloadArchive);
 refresh();
+})();
 </script>
 
 {% endblock %}
