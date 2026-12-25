@@ -66,6 +66,11 @@ USER_AGENT = os.getenv(
 HTTP_TIMEOUT = _int("HTTP_TIMEOUT", 30)
 # 对 BIS 保持礼貌：串行抓取详情页，每次间隔
 FETCH_DELAY_MS = _int("FETCH_DELAY_MS", 400)
+# 超时、断连、429、5xx 时重试几次，以及第一次等多少秒（之后逐次翻倍）
+FETCH_RETRIES = _int("FETCH_RETRIES", 3)
+FETCH_BACKOFF_SECONDS = _int("FETCH_BACKOFF_SECONDS", 2)
+# 单次最多等多少秒；BIS 用 Retry-After 要求等更久时直接放弃，留给下次检查
+FETCH_MAX_WAIT_SECONDS = _int("FETCH_MAX_WAIT_SECONDS", 60)
 # 首次基线播种后，回填最近 N 篇的详情用于仪表盘展示（0 = 不回填）
 BACKFILL_RECENT = _int("BACKFILL_RECENT", 60)
 # 单次运行最多抓取的详情页数量，防止异常情况下打爆 BIS

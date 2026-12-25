@@ -1,0 +1,97 @@
+"""BIS 抖动时的抓取行为：重试、退避、列表中途变化。全部离线。"""
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from app import bis, config
+
+from test_parser import _card, _listing
+
+
+# ---------------------------------------------------------------- 重试
+@pytest.fixture
+def naps(monkeypatch) -> list[float]:
+    """把退避的 sleep 换成记录，测试不真等。"""
+    slept: list[float] = []
+    monkeypatch.setattr(config, "FETCH_DELAY_MS", 0)
+    monkeypatch.setattr(config, "FETCH_RETRIES", 3)
+    monkeypatch.setattr(config, "FETCH_BACKOFF_SECONDS", 2)
+    monkeypatch.setattr(config, "FETCH_MAX_WAIT_SECONDS", 60)
+    monkeypatch.setattr(bis.time, "sleep", slept.append)
+    return slept
+
+
+def _scripted(*answers):
+    """按顺序给出响应；异常就抛出。返回 (session, 已请求次数的列表)。"""
+    calls: list[str] = []
+    queue = list(answers)
+
+    def handler(request):
+        calls.append(str(request.url))
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer.status_code, headers=answer.headers, content=answer.content)
+
+    return httpx.Client(transport=httpx.MockTransport(handler)), calls
+
+
+def test_temporary_failures_are_retried_with_growing_waits(naps) -> None:
+    session, calls = _scripted(httpx.Response(503), httpx.ReadTimeout("slow"), httpx.Response(200, text="ok"))
+    with session, bis.BisClient(session) as client:
+        assert client._get("https://www.bis.org/x").text == "ok"
+    assert len(calls) == 3
+    assert naps == [2, 4]
+
+
+def test_permanent_errors_are_not_retried(naps) -> None:
+    session, calls = _scripted(httpx.Response(404))
+    with session, bis.BisClient(session) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            client._get("https://www.bis.org/x")
+    assert len(calls) == 1 and naps == []
+
+
+def test_retry_after_is_respected(naps) -> None:
+    session, calls = _scripted(httpx.Response(429, headers={"Retry-After": "30"}), httpx.Response(200))
+    with session, bis.BisClient(session) as client:
+        client._get("https://www.bis.org/x")
+    assert naps == [30], "对方要求等 30 秒，不能按自己的 2 秒去敲门"
+
+    naps.clear()
+    session, calls = _scripted(httpx.Response(429, headers={"Retry-After": "3600"}))
+    with session, bis.BisClient(session) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            client._get("https://www.bis.org/x")
+    assert len(calls) == 1 and naps == [], "要等一小时就直接放弃，也不提前重试"
+
+
+def test_a_dead_site_is_not_hammered_for_every_paper(naps) -> None:
+    """站点整个挂掉时，每篇都退避一轮会让一次检查拖上几小时。"""
+    session, calls = _scripted(httpx.ConnectError("down"))
+    with session, bis.BisClient(session) as client:
+        for number in range(5):
+            client.fetch_detail(f"/publ/work{number}", f"https://www.bis.org/publications/p{number}")
+    assert len(calls) == 4 + 4, "第一篇试 4 次，之后每篇 1 次"
+
+    session, calls = _scripted(httpx.ConnectError("down"), httpx.ConnectError("down"),
+                               httpx.ConnectError("down"), httpx.ConnectError("down"),
+                               httpx.Response(200), httpx.Response(503), httpx.Response(200))
+    with session, bis.BisClient(session) as client:
+        with pytest.raises(httpx.ConnectError):
+            client._get("https://www.bis.org/a")
+        client._get("https://www.bis.org/b")
+        client._get("https://www.bis.org/c")
+    assert len(calls) == 7, "成功一次之后恢复正常重试"
+
+
+def test_listing_that_changes_midway_is_read_again(naps) -> None:
+    """BIS 正好在翻页途中发布新论文：重走一遍，而不是等下周。"""
+    before = _listing(_card("2"), total=2, last_page=1)
+    after = [_listing(_card("3"), _card("2"), total=3, last_page=1), _listing(_card("1"), total=3, last_page=1)]
+    session, calls = _scripted(httpx.Response(200, text=before), httpx.Response(200, text=after[1]),
+                               httpx.Response(200, text=after[0]), httpx.Response(200, text=after[1]))
+    with session, bis.BisClient(session) as client:
+        assert [s.series for s in client.fetch_list()] == ["3", "2", "1"]
+    assert len(calls) == 4

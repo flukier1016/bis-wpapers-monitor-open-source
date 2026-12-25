@@ -437,6 +437,22 @@ def merge_doc_json(detail: PaperDetail, doc: dict[str, Any]) -> PaperDetail:
 
 
 # ---------------------------------------------------------------- IO：抓取
+class ListingChanged(ValueError):
+    """翻页途中列表总数变了，多半是 BIS 正好在发布新论文。重走一遍即可。"""
+
+
+# 暂时性故障才重试；404、403 这类重试也没用
+_RETRY_STATUS = {408, 425, 429, 500, 502, 503, 504}
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    """Retry-After 的秒数写法。日期写法少见，按没给处理。"""
+    try:
+        return max(0.0, float(response.headers.get("retry-after", "")))
+    except ValueError:
+        return None
+
+
 class BisClient:
     """对 BIS 的 HTTP 访问，串行 + 固定间隔，保持礼貌。"""
 
@@ -452,6 +468,9 @@ class BisClient:
             },
         )
         self._last_call = 0.0
+        # 上一个请求重试到底仍失败时置 False：站点多半整个挂了，
+        # 后面每篇都再退避一轮会拖上几小时，所以先只试一次，直到有一次成功
+        self._healthy = True
 
     def __enter__(self) -> "BisClient":
         return self
@@ -471,12 +490,49 @@ class BisClient:
         self._last_call = time.monotonic()
 
     def _get(self, url: str) -> httpx.Response:
-        self._throttle()
-        response = self._client.get(url)
-        response.raise_for_status()
-        return response
+        """GET，对超时、断连、429 和 5xx 退避重试。
+
+        走完一次列表要约 140 个请求，不重试的话其中任何一个超时，整周的检查就失败。
+        """
+        attempts = 1 + (max(0, config.FETCH_RETRIES) if self._healthy else 0)
+        for attempt in range(1, attempts + 1):
+            self._throttle()
+            wait = config.FETCH_BACKOFF_SECONDS * 2 ** (attempt - 1)
+            try:
+                response = self._client.get(url)
+                if response.status_code not in _RETRY_STATUS:
+                    self._healthy = True
+                    response.raise_for_status()
+                    return response
+                reason = f"HTTP {response.status_code}"
+                asked = _retry_after(response)
+                if asked is not None:
+                    # 对方要求等得太久就不硬等，也不提前去敲门
+                    if asked > config.FETCH_MAX_WAIT_SECONDS:
+                        attempts = attempt
+                    wait = max(wait, asked)
+                if attempt >= attempts:
+                    self._healthy = False
+                    response.raise_for_status()
+            except httpx.TransportError as exc:
+                reason = type(exc).__name__
+                if attempt >= attempts:
+                    self._healthy = False
+                    raise
+            wait = min(wait, config.FETCH_MAX_WAIT_SECONDS)
+            log.warning("%s from %s; retry %d of %d in %.0f s", reason, url, attempt, attempts - 1, wait)
+            time.sleep(wait)
+        raise AssertionError("unreachable")
 
     def fetch_list(self) -> list[PaperStub]:
+        """走完整个列表。途中总数变了就重走一次，免得 BIS 刚好在发布时整周落空。"""
+        try:
+            return self._walk_listing()
+        except ListingChanged as exc:
+            log.warning("%s; reading it again from the first page", exc)
+            return self._walk_listing()
+
+    def _walk_listing(self) -> list[PaperStub]:
         """逐页走完新站列表（约 140 页），核对总数后按刊号去重。
 
         任何一页对不上都整体失败、不动去重状态：放行一份残缺列表的后果，
@@ -489,7 +545,9 @@ class BisClient:
                 self._get(f"{base}&page={page}").text
             )
             if page_total != total:
-                raise ValueError("The BIS listing changed while it was being read; retry later")
+                raise ListingChanged(
+                    f"The BIS listing changed while it was being read ({total} -> {page_total} items)"
+                )
             stubs.extend(batch)
             supplements += page_supplements
         if len(stubs) + supplements != total:
