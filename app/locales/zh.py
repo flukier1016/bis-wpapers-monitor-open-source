@@ -220,9 +220,12 @@ CATALOG: dict[str, str] = {
     "(set SMTP_USER, SMTP_PASSWORD and MAIL_TO)": "（需设置 SMTP_USER / SMTP_PASSWORD / MAIL_TO）",
     "GitHub Actions sends the mail; collection, deduplication and archives stay in this service.":
         "发信放在 GitHub Actions 上；抓取、去重与归档仍在本服务，状态只有一份。",
-    "Listed is the number of papers BIS returned; new is how many were still to be reported. Papers of a failed delivery stay unreported and go out at the next check. If a recipient was refused, or the mail server took the digest but did not confirm it, the papers still count as reported and the home page keeps saying so.":
+    "Listed is the number of papers BIS returned; new is how many were still to be reported. Papers of a failed delivery stay unreported and go out at the next check.":
         "“列表”是 BIS 返回的论文总数，“新增”是当时还没报告过的篇数。"
-        "发信失败的那几篇不打“已报告”标记，下次检查时再算一次、再发一次。"
+        "发信失败的那几篇不打“已报告”标记，下次检查时再算一次、再发一次。",
+    "The external mailer marks the papers as reported only after it confirms the digest.":
+        "外部代发确认之后，才把这些论文标成已报告。",
+    "If a recipient was refused, or the mail server took the digest but did not confirm it, the papers still count as reported and the home page keeps saying so.":
         "有人被拒收、或服务器收下了信却没有确认时，论文仍算已报告，首页会一直提示。",
     "Started ({zone})": "开始时间（{zone}）",
     "Trigger": "触发",
@@ -516,6 +519,8 @@ CATALOG: dict[str, str] = {
     "{count} known papers suddenly have another number or title. BIS may have changed its layout, so nothing was stored.":
         "有 {count} 篇已知论文的刊号或标题突然变了，BIS 可能改了版面，这次什么都没有存。",
     "No {number} is listed twice; {second} was left out in favor of {first}": "No {number} 在列表上有两条，用了 {first}，没有收 {second}",
+    "Two listing entries share the title of {path}; both were left out until they can be told apart":
+        "{path} 原来的标题同时出现在两条列表里，两条都先不收，等能分开再收。",
     "Backfilled %d of %d papers": "回填完成 %d/%d 篇",
     "%s: BIS redirects the old address to WP%s; cleared its links": "%s 的旧地址被 BIS 跳到了 WP%s，已清掉它的链接",
     "%s: cleared a broken PDF link (0 pages)": "%s 只挂着“0 页”的坏 PDF，已清掉链接",

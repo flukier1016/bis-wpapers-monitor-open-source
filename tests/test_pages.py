@@ -882,6 +882,10 @@ def test_run_history_shows_only_what_applies(client, monkeypatch, lang) -> None:
     body = client.get("/runs").text
     assert f"{schedule} <b>" not in body, "进程内的定时器关着，不该显示它的时间"
     assert lang("Set by GitHub Actions", "由 GitHub Actions 安排") in body
+    assert lang(
+        "The external mailer marks the papers as reported only after it confirms the digest.",
+        "外部代发确认之后，才把这些论文标成已报告。",
+    ) in body
 
 
 def _outside(body: str, code: str) -> str:

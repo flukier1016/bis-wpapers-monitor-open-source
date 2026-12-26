@@ -28,7 +28,9 @@
   <p class="muted">{{ _("Latest digest") }}
     <a href="/digest/latest.html">{{ _("Web page") }}</a> · <a href="/digest/latest.txt">{{ _("Plain text") }}</a> ·
     <a href="/digest/latest.md">Markdown</a></p>
-  <div class="note">{{ _("Listed is the number of papers BIS returned; new is how many were still to be reported. Papers of a failed delivery stay unreported and go out at the next check. If a recipient was refused, or the mail server took the digest but did not confirm it, the papers still count as reported and the home page keeps saying so.") }}</div>
+  <div class="note">{{ _("Listed is the number of papers BIS returned; new is how many were still to be reported. Papers of a failed delivery stay unreported and go out at the next check.") }}
+    {% if external_mailer %}{{ _("The external mailer marks the papers as reported only after it confirms the digest.") }}
+    {% else %}{{ _("If a recipient was refused, or the mail server took the digest but did not confirm it, the papers still count as reported and the home page keeps saying so.") }}{% endif %}</div>
 </div>
 
 <div class="tbl-wrap">

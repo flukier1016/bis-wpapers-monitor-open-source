@@ -46,6 +46,39 @@ def test_each_paper_is_recognized(stored, listed, expected) -> None:
     assert seen == expected
 
 
+def test_a_reused_number_does_not_keep_the_old_paper_when_the_authors_changed() -> None:
+    known = {"/publ/work7": identity.Known("Credit cycles", ["Anna Lee"], "https://www.bis.org/publications/old")}
+    listed = {
+        "/publ/work7": PaperStub("/publ/work7", "7", "Credit cycles", ["Bo Kim"], source_url="https://www.bis.org/publications/kim"),
+        "/publ/work8": PaperStub("/publ/work8", "8", "Credit cycles", ["Anna Lee"], source_url="https://www.bis.org/publications/lee"),
+    }
+    found = identity.match(known, listed)
+    assert found.moves == {"/publ/work7": listed["/publ/work8"]} and found.dropped == [] and found.retitled == []
+
+
+def test_an_unknown_author_is_not_retitled_onto_a_different_paper() -> None:
+    known = {"/publ/work7": identity.Known("Credit cycles", [], "https://www.bis.org/publications/old")}
+    listed = {
+        "/publ/work7": PaperStub("/publ/work7", "7", "Inflation in small economies", ["Bo Kim"], source_url="https://www.bis.org/publications/inf"),
+        "/publ/work8": PaperStub("/publ/work8", "8", "Credit cycles", ["Anna Lee"], source_url="https://www.bis.org/publications/lee"),
+        "/publ/work9": PaperStub("/publ/work9", "9", "Credit cycles", ["Bo Kim"], source_url="https://www.bis.org/publications/kim"),
+    }
+    found = identity.match(known, listed)
+    assert found.moves == {} and found.retitled == [] and found.dropped == ["/publ/work7"]
+
+
+def test_a_settled_paper_still_makes_its_title_ambiguous() -> None:
+    known = {
+        "/publ/work6": identity.Known("Credit cycles", [], "https://www.bis.org/publications/six"),
+        "/publ/work7": identity.Known("Credit cycles", ["Anna Lee"], "https://www.bis.org/publications/seven"),
+    }
+    listed = {
+        "/publ/work7": PaperStub("/publ/work7", "7", "Credit cycles", ["Anna Lee"], source_url="https://www.bis.org/publications/seven"),
+        "/publ/work8": PaperStub("/publ/work8", "8", "Credit cycles", ["Bo Kim"], source_url="https://www.bis.org/publications/eight"),
+    }
+    assert identity.match(known, listed) == identity.Matches()
+
+
 def test_a_shared_title_is_not_enough_when_the_authors_are_unknown() -> None:
     """Two listing entries with the same title, and a stored paper whose authors were never read."""
     known = {"/publ/work7": identity.Known("Credit cycles", [], "https://www.bis.org/publications/old")}

@@ -356,6 +356,9 @@ def _take_listing(conn: sqlite3.Connection, stubs: Sequence[PaperStub], notes: l
         db.renumber(conn, found.moves, found.dropped)
     db.reread(conn, found.retitled, parser=db.DOUBTFUL)
 
+    held = _hold_ambiguous_titles(known, listed, found, notes)
+    listed = {path: stub for path, stub in listed.items() if path not in held}
+
     for path, stub in listed.items():
         # 刊号给了另一篇、原来那篇在基线里：多半是旧档案的更正，只换内容，不当新论文报
         old = rows[path] if path in found.dropped else None
@@ -374,6 +377,23 @@ def _take_listing(conn: sqlite3.Connection, stubs: Sequence[PaperStub], notes: l
 
 def _all_papers(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
     return {row["path"]: db.row_to_dict(row) for row in conn.execute("SELECT * FROM papers")}
+
+
+def _hold_ambiguous_titles(
+    known: dict[str, identity.Known], listed: dict[str, PaperStub], found: identity.Matches, notes: list[str]
+) -> set[str]:
+    """A stored paper left the listing, and two new entries share its title: keep both out until they can be told apart."""
+    held: set[str] = set()
+    gone = [path for path in known if path not in listed and path not in found.moves and path not in found.dropped]
+    for path in gone:
+        twins = [stub.path for stub in listed.values()
+                 if stub.path not in known and stub.title.casefold() == known[path].title.casefold()]
+        if len(twins) > 1:
+            held.update(twins)
+            notes.append(_("Two listing entries share the title of {path}; both were left out until they can be told apart")
+                         .format(path=path))
+            log.error(_("Left out of this check: %s"), notes[-1])
+    return held
 
 
 def _choose_twin(old: identity.Known | None, stub: PaperStub, notes: list[str]) -> PaperStub:

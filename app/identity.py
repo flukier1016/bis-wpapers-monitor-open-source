@@ -6,7 +6,7 @@ alone would mail the first paper twice, never mail the second, and show the titl
 the abstract of the other.
 
 The evidence, strongest first:
-1. the same number, with the same title or the same page address;
+1. the same number, with the same title and compatible authors, or the same page address;
 2. another number, with the same page address, or with the same title and an author in common.
    The title alone is not enough: a new paper can carry the title of another by mistake;
 3. the same number, with almost the same title;
@@ -70,15 +70,16 @@ def match(stored: Mapping[str, Known], listed: Mapping[str, PaperStub]) -> Match
     """stored: papers by path, and under any other key those that have no number at the moment."""
     result = Matches()
     settled = {path for path in stored.keys() & listed.keys()
-               if same_title(stored[path], listed[path])
+               if same_title(stored[path], listed[path]) and _share_an_author(stored[path], listed[path])
                or stored[path].page == listed[path].abstract_url and _related(stored[path], listed[path])}
     free = {path: stub for path, stub in listed.items() if path not in settled}
     by_page = {stub.abstract_url: stub.path for stub in free.values()}
     titles: dict[str, list[str]] = {}
-    for stub in free.values():
+    for stub in listed.values():
         titles.setdefault(stub.title.casefold(), []).append(stub.path)
-    # Two free entries with the same title cannot be told apart by the title alone
-    by_title = {title: paths[0] for title, paths in titles.items() if len(paths) == 1}
+    # A title that appears twice in the listing cannot identify a paper by itself
+    by_title = {stub.title.casefold(): stub.path for stub in free.values()
+                if len(titles[stub.title.casefold()]) == 1}
     rest: list[str] = []
     for path, old in stored.items():
         if path in settled:
@@ -95,15 +96,18 @@ def match(stored: Mapping[str, Known], listed: Mapping[str, PaperStub]) -> Match
 
     for path in rest:
         old, entry = stored[path], free.get(path)       # no entry if another paper has just taken it
-        if entry and alike(old.title, entry.title):
+        if entry and alike(old.title, entry.title) and (_share_an_author(old, entry) or old.page == entry.abstract_url):
             continue
         candidates = [stub for stub in free.values()
                       if _share_an_author(old, stub) and alike(old.title, stub.title)
+                      and (old.authors or len(titles.get(stub.title.casefold(), [])) == 1 or stub.abstract_url == old.page)
                       and (stub.path not in stored or stub.path in result.moves or not alike(stored[stub.path].title, stub.title))]
         new = candidates[0] if len(candidates) == 1 else None
         if new:
             result.moves[path] = free.pop(new.path)
-        elif entry and _share_an_author(old, entry):
+        elif entry and _share_an_author(old, entry) and (
+                old.authors and entry.authors
+                or not any(stub.path != path and alike(old.title, stub.title) for stub in listed.values())):
             result.retitled.append(path)
         elif path in listed:
             result.dropped.append(path)
