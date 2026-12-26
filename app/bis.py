@@ -1188,9 +1188,11 @@ def _research_outcome(sentence: str) -> bool:
         r"recover|recovers|recovered|predict|predicts|predicted|"
         r"delay|delays|delayed|costs?|failures?|ownership|lose|lost|loses|"
         r"speeds?|spent|spend|spends|lowered|lowers|reduced|reduces|"
-        r"raised|raises|increased|increases|lengthen|lengthens|shifts?|shifted)\b",
+        r"raised|raises|increased|increases|lengthen|lengthens|lengthened|shifts?|shifted)\b",
         without_motion,
     ):
+        return True
+    if re.search(r"\blonger\b.+\b(?:waits?|delays?|queues?)\b|\b(?:waits?|delays?|queues?) lengthened\b", sentence):
         return True
     return bool(re.search(r"\blower(?:s|ed)?\s+(?:the|a|an|their|its|our)\b", sentence))
 
@@ -1219,6 +1221,8 @@ def _research_measure(sentence: str) -> bool:
             r"\b[a-z]+s\s+(?:still\s+)?(?:fell|fall|falls|rose|grew|changed)\b",
             sentence,
     ) and not re.search(r"\bfall(?:s)?\s+into\b", sentence):
+        return True
+    if _research_outcome(sentence) and re.search(r"\b(?:sold|spent) less\b", sentence):
         return True
     return bool(
         _research_outcome(sentence)
@@ -1266,7 +1270,11 @@ def _addresses_visitor(sentence: str) -> bool:
     if re.search(r"\b(?:when you|once you|if you)\b", sentence) and not _academic_you(sentence):
         return True
     if re.search(r"\byou\b", sentence) and not _academic_you(sentence):
-        return True
+        if not (
+            _research_outcome(sentence)
+            and re.search(r"\b[a-z]{3,}s you [a-z]+\b", sentence)
+        ):
+            return True
     if re.search(r"\byour consent is required\b|\bwe need your consent\b", sentence):
         return True
     if re.search(r"\byour (?:paper|page|file|document|session|device|password|pin|account|download|visit)\b", sentence):
@@ -1435,10 +1443,12 @@ def _measured_claim(sentence: str) -> bool:
     if re.search(r"\b(?:advertising|conversion|javascript)\b", sentence) and _research_declarative(sentence) and re.search(
             r"\b(?:cookies?|javascript|websites?|consent)\b", sentence):
         return True
-    if _research_actor(sentence) and _research_declarative(sentence) and not (
-            re.search(r"\b(?:see|saw)\b", sentence) and not re.search(r"\b(?:see higher|saw fewer|see more|see fewer)\b", sentence)):
+    if re.search(r"\bshows\b", sentence) and _research_declarative(sentence) and not sentence.startswith("show ") and (
+            _research_measure(sentence) or _research_subject(sentence) or _research_outcome(sentence)
+            or re.search(r"\b(?:paper|study|repeat visits)\b", sentence)):
         return True
-    if re.search(r"\bshows\b", sentence) and _research_declarative(sentence) and not sentence.startswith("show "):
+    if _research_actor(sentence) and _research_declarative(sentence) and re.search(
+            r"\b(?:quotes?|filings?|identifiers?|cookies?|consent|certificates?)\b", sentence):
         return True
     if _research_subject(sentence) and re.search(r"\bcan take\b", sentence) and _research_declarative(sentence):
         return True
@@ -1452,7 +1462,7 @@ def _measured_claim(sentence: str) -> bool:
         r"\b(?:paper|study|studies|data|growth|prices?|evidence|effects?|analys[ei]s|"
         r"markets?|shocks?|reform|productivity|automation|gold|dollars?|borrowing|profits?|"
         r"businesses|promises|accelerate|fluctuations|risks?|conditions|financial|"
-        r"returns?|relationship|associated)\b",
+        r"returns?|relationship|associated|credit|collateral|lending)\b",
         sentence,
     ))
 
@@ -1531,9 +1541,12 @@ def _notice_clause(clause: str, whole: str = "") -> bool:
         or (_gate_sentence(clause) and not _research_finding(clause))
         or (
             not _research_finding(clause)
-            and not _research_actor(clause)
             and not (_research_outcome(clause) and _research_measure(clause))
             and not re.search(r"\b(?:spread|tighten|tightened)\b", clause)
+            and not (
+                _research_actor(clause)
+                and re.search(r"\b(?:demand|consent|cookies?|credit|spending)\b", clause)
+            )
         )
     )
 
@@ -1544,7 +1557,6 @@ def _only_an_instruction(text: str) -> bool:
     if not folded:
         return False
     sentences = _sentences(folded) or [folded]
-    long_page = len(folded) > 240
     saw_finding = False
     for sentence in sentences:
         excerpt = "[...]" in sentence or sentence.endswith("...")
@@ -1562,18 +1574,15 @@ def _only_an_instruction(text: str) -> bool:
             if _gate_sentence(judge) and not _protected_research(judge):
                 return True
             continue
-        if not long_page and not _research_finding(judge):
+        if not _research_finding(judge):
             return True
-        if _research_finding(judge):
-            saw_finding = True
-        if not long_page and _gate_sentence(judge) and not _protected_research(judge):
-            return True
-        if long_page and _gate_sentence(judge) and not _research_finding(judge) and not _protected_research(judge):
+        saw_finding = True
+        if _gate_sentence(judge) and not _protected_research(judge):
             return True
         for clause in re.split(r"\s+(?:while|until)\s+", judge):
             if clause != judge and _notice_clause(clause, judge):
                 return True
-    if not long_page and not saw_finding and folded:
+    if not saw_finding and folded:
         return True
     if _CHECK_GATE.search(folded):
         return True

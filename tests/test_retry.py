@@ -206,7 +206,7 @@ def test_a_repeated_card_means_the_listing_moved(naps, caplog) -> None:
 
 def test_a_redirect_to_an_unnumbered_page_is_not_trusted(naps) -> None:
     """列表给的地址被跳到别处、那一页又没写刊号：不能把别的出版物的摘要记到这篇名下。"""
-    other = '<div class="text__component"><h4>Focus</h4><p>' + "Another text. " * 20 + "</p></div>"
+    other = '<div class="text__component"><h4>Focus</h4><p>Household spending fell after the credit shock.</p></div>'
 
     def handler(request):
         if request.url.path == "/publications/old-name":
@@ -656,6 +656,19 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Cookie bans changed demand until queue position lowers the tray.</p>",
     "<h4>Abstract</h4><p>Wait times fell after the reform. Displayed digits fall into the lower tray.</p>",
     "<h4>Abstract</h4><p>Household spending recovers after the shock while the vault delays the folio.</p>",
+    "<h4>Abstract</h4><p>Banks pause at the lobby desk.</p>",
+    "<h4>Abstract</h4><p>Shops keep a preference file.</p>",
+    "<h4>Abstract</h4><p>Marketplaces write a visit mark.</p>",
+    "<h4>Abstract</h4><p>Payments pause at the counter.</p>",
+    "<h4>Abstract</h4><p>Customs asks for another swipe.</p>",
+    "<h4>Abstract</h4><p>Firms remain at the painted line.</p>",
+    "<h4>Abstract</h4><p>Merchants nod at the usher.</p>",
+    "<h4>Abstract</h4><p>Buyers take a number at the desk.</p>",
+    "<h4>Abstract</h4><p>The lobby board shows the next number.</p>",
+    "<h4>Abstract</h4><p>The shutter shows a closed sign.</p>",
+    "<h4>Abstract</h4><p>Banks record demand while shops keep a preference file.</p>",
+    "<h4>Abstract</h4><p>The catalog sits behind a closed shutter. The badge reader wants another swipe. This host keeps a preference file. The camera requests a slow blink. The archive finishes compiling after lunch. Records remain queued behind the counter. Directory approval sits with the duty officer.</p>",
+    "<h4>Abstract</h4><p>The catalog sits behind a closed shutter. The badge reader wants another swipe. This host keeps a preference file. The camera requests a slow blink. The archive finishes compiling after lunch. Records remain queued behind the counter. Directory approval sits with the duty officer. Client trust sits below the cutoff.</p>",
     "<h4>Abstract</h4><p>Our partners use cookies.</p>",
     "<h4>Abstract</h4><p>Still loading.</p>",
     "<h4>Abstract</h4><p>Our systems have detected unusual traffic from your computer network.</p>",
@@ -815,6 +828,11 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>If you wait until filings arrive, credit access still recovers.</p>",
     "<h4>Abstract</h4><p>Farm incomes fall when login codes delay warehouse filings.</p>",
     "<h4>Abstract</h4><p>If you reload the customs sample, filing delays fall after the rule.</p>",
+    "<h4>Abstract</h4><p>Shippers lengthened delivery queues after the rule.</p>",
+    "<h4>Abstract</h4><p>Farms lengthened shipping queues after the reform.</p>",
+    "<h4>Abstract</h4><p>The paper shows that firms you survey spend less after disclosure.</p>",
+    "<h4>Abstract</h4><p>Handset queues at branches lengthened after the reform.</p>",
+    "<h4>Abstract</h4><p>Cardholders faced longer login code waits after the statute.</p>",
     "<h4>Abstract</h4><p>Municipal bond spreads fell after the statute.</p>",
     "<h4>Abstract</h4><p>Pension fund withdrawals rose after the funding shock.</p>",
     "<h4>Abstract</h4><p>Payment verification required by correspondent banks raises the cost of cross-border remittances. Identity verification by banks reduces fraud in retail payments and changes who can open an account. Cookie consent changes measured demand after a privacy statute.</p>",
@@ -835,7 +853,8 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "wait times", "scans", "shortly", "rationed", "give us", "bulletin",
         "platform", "issuer", "filings", "publishers", "sample",
         "atm", "portal", "buyer", "panel", "handset",
-        "farm", "municipal", "pension", "customs"))
+        "farm", "municipal", "pension", "customs",
+        "queues", "survey", "disclosure", "statute"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
