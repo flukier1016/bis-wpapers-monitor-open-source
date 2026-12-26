@@ -485,75 +485,44 @@ _GATE = re.compile(
 )
 
 
-# A short page that only tells the visitor to allow JavaScript or cookies.
-# A paper can mention cookies, a browser, or a website without asking that.
-_FEATURE = r"(?:javascript|js|cookies?)"
-_SETTING = r"(?:enabled|accepted|allowed|permitted|switched on|turned on|on)"
-_ASK_VERB = re.compile(r"\b(?:enable|allow|accept|permit|activate)\b")
-_TURN_VERB = re.compile(r"\b(?:turn|switch)\b")
-_FEATURE_WORD = re.compile(rf"\b{_FEATURE}\b")
-# Softeners and connectors can stand in front of an imperative. A subject noun cannot.
-_SOFTENER = frozenset({
-    "please", "kindly", "just", "simply", "do", "now", "then", "so",
-    "and", "also", "only", "first", "to", "a", "the",
-})
-_BROWSER_GATE = re.compile(
-    rf"\b{_FEATURE} (?:must|should|needs? to|have to) be {_SETTING}\b|"
-    rf"\b{_FEATURE} (?:is|are) (?:required|necessary|disabled|switched off|turned off|not enabled|not allowed|not permitted)\b|"
-    rf"\b{_FEATURE} (?:required|necessary)\b|"
-    rf"\b(?:make sure|ensure|check that) {_FEATURE} (?:is|are) {_SETTING}\b|"
-    rf"\b(?:will not|won't|cannot|can't|does not|doesn't) (?:be )?(?:work|load|loaded|display|displayed|function)\b.{{0,40}}\bwithout {_FEATURE}\b|"
-    rf"\bwithout {_FEATURE}\b.{{0,40}}\b(?:will not|won't|cannot|can't|does not|doesn't) (?:be )?(?:work|load|loaded|display|displayed|function)\b|"
-    rf"\bthis (?:web)?site (?:needs?|requires?) {_FEATURE}\b|"
-    rf"\bthis page (?:needs?|requires?) {_FEATURE}\b|"
-    rf"\byour browser (?:must (?:accept|allow|enable|have|permit)|does not allow|doesn't allow) {_FEATURE}\b|"
-    rf"\bbrowser {_FEATURE} must be (?:allowed|enabled|accepted|permitted)\b"
+# A short page about JavaScript, cookies, or cookie consent is a gate unless it
+# makes a research claim. A paper can mention those words without asking the visitor.
+_FEATURE_WORD = re.compile(r"\b(?:javascript|js|cookies?)\b")
+_CONTROL = re.compile(
+    r"\b(?:enable|enabling|enabled|allow|allowing|allowed|accept|accepting|accepted|"
+    r"permit|permitted|activate|authorize|unblock|consent|agree|turn|turned|switch|switched|opt|"
+    r"require|requires|required|necessary|needs?|blocked|disabled|off|without|"
+    r"needs? enabling|needs? accepting|needs? allowing)\b"
 )
-
-
-def _visitor_lead(prefix: str) -> bool:
-    """True when the words before the verb address the visitor, not a paper's subject."""
-    lead = prefix.strip(" ,;:.")
-    if not lead:
-        return True
-    if lead.startswith("to ") or lead.endswith(" to") or lead.endswith(" and"):
-        return True
-    if re.search(r"\b(?:you|click|tap|press)\b", lead):
-        return True
-    if re.search(r"\bgo\b", lead):
-        return True
-    words = [word.strip(".,;:") for word in lead.split()]
-    return bool(words) and all(word in _SOFTENER for word in words)
-
-
-def _feature_follows(text: str, start: int) -> bool:
-    """JavaScript or cookies can follow the verb after a few modifier words."""
-    found = _FEATURE_WORD.search(text, start)
-    if not found or found.start() - start > 48:
-        return False
-    between = text[start:found.start()].split()
-    return len(between) <= 4
-
-
-def _asks_to_allow_browser(folded: str) -> bool:
-    """A short visitor instruction to turn JavaScript or cookies on."""
-    for match in _ASK_VERB.finditer(folded):
-        if _visitor_lead(folded[:match.start()]) and _feature_follows(folded, match.end()):
-            return True
-    for match in _TURN_VERB.finditer(folded):
-        if not _visitor_lead(folded[:match.start()]):
-            continue
-        rest = folded[match.end():]
-        if rest.lstrip().startswith("on") and _feature_follows(folded, match.end()):
-            return True
-        found = _FEATURE_WORD.search(rest)
-        if found and len(rest[:found.start()].split()) <= 3 and re.match(r"\s+on\b", rest[found.end():]):
-            return True
-    return False
+_BANNER = re.compile(
+    r"\b(?:cookie consent|consent to (?:the use of )?cookies?|agree to (?:the use of )?cookies?|"
+    r"opt in(?: to)? cookies?|necessary cookies|uses cookies|used on this|"
+    r"we use cookies|cookie (?:settings|preferences)|"
+    r"(?:manage|update|review) (?:your )?(?:cookie )?(?:preferences|settings))\b"
+)
+_FINDING = re.compile(
+    r"\b(?:ask whether|changes?|changed|raises?|raised|falls?|fell|measur\w*|"
+    r"predicts?|affects?|increases?|reduces?|lowers?|estimates?|stud(?:y|ies)|"
+    r"demand|prices?|wages?|advertising|disclosure|conversion)\b"
+)
 _CHECK_GATE = re.compile(
     r"\b(?:security|bot) check\b|"
     r"\bsolve the puzzle\b"
 )
+
+
+def _browser_or_consent_gate(folded: str) -> bool:
+    """A short visitor instruction, browser requirement, blocked setting, or cookie banner."""
+    if _FINDING.search(folded):
+        return False
+    if _FEATURE_WORD.search(folded) and _CONTROL.search(folded):
+        return True
+    if _BANNER.search(folded):
+        return True
+    return bool(re.fullmatch(
+        r"(?:please )?(?:manage|update|review) (?:your )?(?:cookie )?(?:preferences|settings)(?: to continue)?\.?",
+        folded,
+    ))
 
 
 def _only_an_instruction(text: str) -> bool:
@@ -561,7 +530,7 @@ def _only_an_instruction(text: str) -> bool:
     folded = _folded(text)
     if not folded or len(folded) > 240:
         return False
-    if _asks_to_allow_browser(folded) or _BROWSER_GATE.search(folded) or _CHECK_GATE.search(folded):
+    if _browser_or_consent_gate(folded) or _CHECK_GATE.search(folded):
         return True
     return bool(_INSTRUCTION.search(folded) and _GATE.search(folded))
 
