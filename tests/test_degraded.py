@@ -561,6 +561,8 @@ def test_a_parser_reread_clears_a_stored_error_abstract_when_the_page_is_still_a
     "Reading needs a recorded crumb.",
     "The shutter falls after the blink.",
     "Banks pause at the lobby desk.",
+    "The vestibule lamp rose after the blink.",
+    "Banks hold consent slips at the wicket.",
     "The catalog sits behind a closed shutter. The badge reader wants another swipe. This host keeps a preference file. The camera requests a slow blink. The archive finishes compiling after lunch. Records remain queued behind the counter. Directory approval sits with the duty officer.",
 ])
 def test_a_current_parser_reread_clears_a_stored_browser_gate(conn, monkeypatch, stored) -> None:  # noqa: F811
@@ -588,12 +590,12 @@ def test_backfill_rereads_a_parser_3_browser_gate_and_clears_it(conn, monkeypatc
     assert row["abstract"] == "" and row["detail_fetched"] == 0
 
 
-def test_backfill_rereads_a_parser_17_browser_gate_and_clears_it(conn, monkeypatch) -> None:  # noqa: F811
+def test_backfill_rereads_a_parser_18_browser_gate_and_clears_it(conn, monkeypatch) -> None:  # noqa: F811
     """当前版本号之前存下的浏览器门槛也要再读一次，页面仍是门槛就清掉。"""
     stored = "Passcode dispatched to the handset."
     db.insert_stub(conn, make_stub("7"), baseline=False)
     db.update_detail(conn, "/publ/work7", PaperDetail(abstract=stored))
-    conn.execute("UPDATE papers SET parser = '17' WHERE path = '/publ/work7'")
+    conn.execute("UPDATE papers SET parser = '18' WHERE path = '/publ/work7'")
     conn.commit()
     assert "/publ/work7" in db.needs_detail(conn, 5)
     use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))
