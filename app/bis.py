@@ -464,18 +464,42 @@ _CHALLENGE = re.compile(
     r"captcha|"
     r"\bi am (?:a )?human\b|"
     r"human verification|"
-    r"verification required|"
     r"complete the challenge|"
     r"challenge below|"
     r"click the box"
 )
 
 
+# A gate page talks to the visitor. A paper abstract does not, even when it
+# uses ordinary words such as challenge, access, human, or robot.
+_INSTRUCTION = re.compile(
+    r"\b(?:please|click|press and hold|stand by)\b|"
+    r"\b(?:confirm|verify|prove) (?:that )?(?:you|i) (?:are|am)\b|"
+    r"\byou (?:are|can|need)\b|"
+    r"\battention required\b|"
+    r"\bpardon our interruption\b"
+)
+_GATE = re.compile(
+    r"\b(?:page|publication|request|button|box|captcha|challenge|check|"
+    r"browser|proceed|continue|human|person|bot|robot)\b"
+)
+
+
+def _only_an_instruction(text: str) -> bool:
+    """短摘要如果只是让访客过验证，就不是论文正文。换一种说法也一样。"""
+    folded = _folded(text)
+    if not folded or len(folded) > 240:
+        return False
+    return bool(_INSTRUCTION.search(folded) and _GATE.search(folded))
+
+
 def _error_phrase(text: str) -> bool:
     folded = _folded(text)
     if not folded:
         return False
-    return any(phrase in folded for phrase in _ERROR_PAGE) or bool(_CHALLENGE.search(folded))
+    return (any(phrase in folded for phrase in _ERROR_PAGE)
+            or bool(_CHALLENGE.search(folded))
+            or _only_an_instruction(text))
 
 
 def _interstitial(text: str) -> bool:
