@@ -95,12 +95,12 @@ def fetch_and_store_detail(
     detail = client.fetch_detail(path, row["abstract_url"] if row else "")
     if not detail.has_summary:
         found = detail
+        # 库里如果已经是报错页或浏览器门槛，这一页现在仍是那样时，那句不能继续留着
+        if row is not None and detail.error_page and bis.stored_error(row):
+            db.discard_error_text(conn, path)
         if row is not None and db.is_outdated(row):
             if detail.moved_to:                             # BIS 把它的地址跳到了别的论文，再抓也没有
                 db.mark_current(conn, path)
-            # 旧解析器把报错页存成了摘要。这一页现在仍是报错页时，那句不能继续留着
-            elif detail.error_page and bis.stored_error(row):
-                db.discard_error_text(conn, path)
             if row["jel_codes"] not in ("", "[]"):          # 库里的带释义，不换
                 found = replace(detail, jel_codes=[])
         else:

@@ -522,6 +522,60 @@ def test_a_parser_reread_clears_a_stored_error_abstract_when_the_page_is_still_a
     assert stored not in (row["abstract"] or "")
 
 
+@pytest.mark.parametrize("stored", [
+    "JavaScript must be switched on.",
+    "Allow cookies to view this page.",
+    "This website needs cookies.",
+])
+def test_a_current_parser_reread_clears_a_stored_browser_gate(conn, monkeypatch, stored) -> None:  # noqa: F811
+    """当前解析器如果已经把浏览器门槛存成摘要，重读时这一页仍是门槛，那句要清掉。"""
+    db.insert_stub(conn, make_stub("7"), baseline=False)
+    db.update_detail(conn, "/publ/work7", PaperDetail(abstract=stored))
+    conn.commit()
+    assert db.get_paper(conn, "/publ/work7")["parser"] == db.PARSER_VERSION
+    pipeline.fetch_and_store_detail(conn, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}), "/publ/work7")
+    row = db.get_paper(conn, "/publ/work7")
+    assert row["abstract"] == "" and row["detail_fetched"] == 0
+    assert stored not in (row["abstract"] or "")
+
+
+def test_backfill_rereads_a_parser_3_browser_gate_and_clears_it(conn, monkeypatch) -> None:  # noqa: F811
+    """解析器升版后，旧的浏览器门槛摘要要再读一次，页面仍是门槛就清掉。"""
+    stored = "This website needs cookies."
+    db.insert_stub(conn, make_stub("7"), baseline=False)
+    db.update_detail(conn, "/publ/work7", PaperDetail(abstract=stored))
+    conn.execute("UPDATE papers SET parser = '3' WHERE path = '/publ/work7'")
+    conn.commit()
+    use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))
+    pipeline.backfill_details(conn, 5)
+    row = db.get_paper(conn, "/publ/work7")
+    assert row["abstract"] == "" and row["detail_fetched"] == 0
+
+
+def test_a_current_parser_reread_keeps_a_real_abstract_when_the_page_is_temporarily_a_gate(conn, monkeypatch) -> None:  # noqa: F811
+    """真正的摘要不能因为这一次抓到浏览器门槛就被清掉。"""
+    real = "Payment verification required by correspondent banks raises the cost of cross-border remittances."
+    db.insert_stub(conn, make_stub("7"), baseline=False)
+    db.update_detail(conn, "/publ/work7", PaperDetail(abstract=real))
+    conn.commit()
+    pipeline.fetch_and_store_detail(conn, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}), "/publ/work7")
+    row = db.get_paper(conn, "/publ/work7")
+    assert row["abstract"] == real and row["detail_fetched"] == 1 and row["parser"] == db.PARSER_VERSION
+
+
+def test_backfill_keeps_a_parser_3_real_abstract_when_the_page_is_temporarily_a_gate(conn, monkeypatch) -> None:  # noqa: F811
+    """旧解析器存下的真正摘要，重读时即使这一页暂时是浏览器门槛，也不能清掉。"""
+    real = "Payment verification required by correspondent banks raises the cost of cross-border remittances."
+    db.insert_stub(conn, make_stub("7"), baseline=False)
+    db.update_detail(conn, "/publ/work7", PaperDetail(abstract=real))
+    conn.execute("UPDATE papers SET parser = '3' WHERE path = '/publ/work7'")
+    conn.commit()
+    use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))
+    pipeline.backfill_details(conn, 5)
+    row = db.get_paper(conn, "/publ/work7")
+    assert row["abstract"] == real and row["detail_fetched"] == 1 and row["parser"] == "3"
+
+
 def test_a_parser_reread_keeps_a_real_abstract_when_the_page_is_temporarily_an_error(conn, monkeypatch) -> None:  # noqa: F811
     """真正的摘要不能因为这一次抓到报错页就被清掉。"""
     real = "Credit cycles widen when banks lend against rising collateral values."

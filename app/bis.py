@@ -485,11 +485,24 @@ _GATE = re.compile(
 )
 
 
-# Browser, cookie, and check gates often omit please and click.
+# A short page that only tells the visitor to allow JavaScript or cookies.
+# A paper can mention cookies, a browser, or a website without asking that.
+_FEATURE = r"(?:javascript|js|cookies?)"
 _BROWSER_GATE = re.compile(
-    r"\b(?:enable|turn on)\b.{0,48}\b(?:javascript|cookies?)\b|"
-    r"\b(?:javascript|cookies?)\b.{0,48}\b(?:required|continue|enabled|enable)\b|"
-    r"\bjavascript and cookies\b"
+    rf"(?:^|please |need to |have to |must )(?:enable|allow|accept|activate) (?:the )?{_FEATURE}\b|"
+    rf"(?:^|please )turn on {_FEATURE}\b|"
+    rf"\bturn {_FEATURE} on\b|"
+    rf"(?:^|please )switch on {_FEATURE}\b|"
+    rf"\bswitch {_FEATURE} on\b|"
+    rf"\b{_FEATURE} must be (?:enabled|accepted|allowed|switched on|turned on|on)\b|"
+    rf"\b{_FEATURE} needs? to be (?:enabled|accepted|allowed|switched on|turned on|on)\b|"
+    rf"\b{_FEATURE} have to be (?:enabled|accepted|allowed|switched on|turned on|on)\b|"
+    rf"\b{_FEATURE} (?:is|are) (?:required|disabled|switched off|turned off)\b|"
+    rf"\b{_FEATURE} required\b|"
+    rf"\bthis (?:web)?site (?:needs?|requires?) {_FEATURE}\b|"
+    rf"\bthis page (?:needs?|requires?) {_FEATURE}\b|"
+    rf"\byour browser must (?:accept|allow|enable|have) {_FEATURE}\b|"
+    rf"\bbrowser {_FEATURE} must be (?:allowed|enabled|accepted)\b"
 )
 _CHECK_GATE = re.compile(
     r"\b(?:security|bot) check\b|"

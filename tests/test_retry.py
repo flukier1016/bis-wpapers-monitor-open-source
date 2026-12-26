@@ -263,6 +263,15 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Complete the security check to continue.</p>",
     "<h4>Abstract</h4><p>Bot check required. Solve the puzzle below to access this page.</p>",
     "<h4>Abstract</h4><p>Cookies must be enabled to continue.</p>",
+    "<h4>Abstract</h4><p>JavaScript must be switched on.</p>",
+    "<h4>Abstract</h4><p>Allow cookies to view this page.</p>",
+    "<h4>Abstract</h4><p>This website needs cookies.</p>",
+    "<h4>Abstract</h4><p>Cookies have to be accepted to open this page.</p>",
+    "<h4>Abstract</h4><p>Activate JavaScript to view this page.</p>",
+    "<h4>Abstract</h4><p>Cookies need to be switched on.</p>",
+    "<h4>Abstract</h4><p>Enable JS to continue.</p>",
+    "<h4>Abstract</h4><p>Turn cookies on.</p>",
+    "<h4>Abstract</h4><p>JavaScript is switched off.</p>",
     "<h4>Abstract</h4><p>Our systems have detected unusual traffic from your computer network.</p>",
     "<h4>Abstract</h4><p>403 Forbidden. You do not have permission to access this page.</p>",
     "<h4>Abstract</h4><p>Just a moment... Checking your browser before accessing the site.</p>",
@@ -284,6 +293,13 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>Human capital and schooling raise wages, and the return is larger where credit access is denied to poorer households.</p>",
     "<h4>Abstract</h4><p>Robot adoption lowers routine employment and raises demand for workers who do non-routine tasks.</p>",
     "<h4>Abstract</h4><p>The challenge for monetary policy is to keep inflation expectations anchored after a large supply shock.</p>",
+    "<h4>Abstract</h4><p>Cookie banners and privacy rules change online advertising prices and measured demand.</p>",
+    "<h4>Abstract</h4><p>Cookie tracking needs better disclosure to protect household privacy.</p>",
+    "<h4>Abstract</h4><p>Browser data and cookie identifiers predict online purchases.</p>",
+    "<h4>Abstract</h4><p>Advertising on this website depends on third-party cookies and measured conversion.</p>",
+    "<h4>Abstract</h4><p>Firms that allow cookies to track users see higher measured demand.</p>",
+    "<h4>Abstract</h4><p>JavaScript libraries continue to reduce trading latency in electronic markets.</p>",
+    "<h4>Abstract</h4><p>Cookie consent rules must be considered when measuring online advertising.</p>",
     "<h4>Abstract</h4><p>Payment verification required by correspondent banks raises the cost of cross-border remittances.</p>",
     "<h4>Abstract</h4><p>Identity verification by banks reduces fraud in retail payments and changes who can open an account.</p>",
 ])
@@ -295,7 +311,8 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         detail = client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs")
     assert detail.has_summary and not detail.error_page
     shown = (detail.abstract + detail.focus).lower()
-    assert any(word in shown for word in ("access", "human capital", "robot adoption", "challenge", "verification"))
+    assert any(word in shown for word in (
+        "access", "human capital", "robot adoption", "challenge", "verification", "cookie", "javascript"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
