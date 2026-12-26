@@ -527,8 +527,20 @@ def _command_core(sentence: str) -> str:
 def _visitor_instruction(sentence: str) -> bool:
     """The sentence tells the visitor to do something."""
     core = _command_core(sentence)
-    noun_use = re.match(rf"(?:{_ACTION})\s+(?:rates?|lists?|of|shares?|ratios?)\b", core)
-    if (re.match(rf"(?:{_ACTION})\b", core) and not noun_use) or re.match(r"(?:click|tap)(?=\s|$)", core):
+    # A command names its object. An action word followed by another noun is a research noun.
+    command = re.match(
+        rf"(?:{_ACTION})(?:\s+(?:cookies?|javascript|js|scripts?|scripting|all|them|it|"
+        rf"your|the|this|preferences?|settings?|choices?|banner|page|button|"
+        rf"to|and|in|on|off|back|non-essential|third-party|local|storage|"
+        rf"{_ACTION}))?$",
+        core,
+    ) or re.match(
+        rf"(?:{_ACTION})\s+(?:cookies?|javascript|js|scripts?|scripting|all|them|it|"
+        rf"your|the|this|preferences?|settings?|choices?|banner|page|button|"
+        rf"to|and|in|on|off|back|non-essential|third-party|local|storage|{_ACTION})\b",
+        core,
+    )
+    if command or re.match(r"(?:click|tap)(?=\s|$)", core):
         return True
     if re.search(r"\bmake sure\b", sentence) and re.search(rf"\b{_FEATURE}\b", sentence):
         return True
@@ -586,6 +598,19 @@ def _banner_acknowledgement(sentence: str) -> bool:
         return True
     if re.search(r"\bcookie policy\b|\bcontinuing constitutes consent\b", sentence):
         return True
+    if re.search(r"\bcookie (?:options|details)\b", sentence) and len(sentence.split()) <= 6:
+        return True
+    if re.fullmatch(
+        r"(?:advertising|required|targeting|analytics|functional|performance|necessary|essential|marketing) cookies|"
+        r"always active|cookie consent|privacy policy|show details|cookie declaration",
+        sentence,
+    ):
+        return True
+    if re.search(
+        r"\b(?:change your consent|withdraw consent|more information about cookies|see cookie details)\b",
+        sentence,
+    ) and len(sentence.split()) <= 8:
+        return True
     if re.match(r"^i (?:accept|agree|consent)\b", sentence):
         return True
     if re.fullmatch(r"(?:yes,? i agree|no thanks|not now|remind me later|adjust settings)", sentence):
@@ -624,21 +649,22 @@ def _interstitial_or_check(sentence: str) -> bool:
     if re.search(r"\bpress and hold\b|\bhold the button\b", sentence):
         return True
     if len(sentence.split()) <= 8 and re.search(
-        r"^(?:hang tight|almost there|please stand by|stand by|working|stay with us|"
-        r"just a second|hold on|one moment)\b",
+        r"^(?:hang tight|hang on|almost there|please stand by|stand by|working|stay with us|"
+        r"just a second|hold on|one moment|please be patient|still working|connecting)\b",
         sentence,
-    ):
+    ) and not _research_declarative(sentence):
         return True
     if re.match(
-        r"^(?:redirecting|loading|preparing|checking|validating|verifying|inspecting|confirming)\b",
+        r"^(?:redirecting|loading|preparing|checking|validating|verifying|inspecting|confirming|"
+        r"fetching|retrieving|opening|processing|connecting|attesting|renewing|refreshing|extending)\b",
         sentence,
-    ):
+    ) and not _research_declarative(sentence):
         return True
     if re.search(
-        r"\b(?:browser|session|client|device|request) (?:integrity |environment |compatibility )?"
-        r"(?:check|validation|verification)\b",
+        r"\b(?:browser|session|client|device|request) (?:\w+ )?(?:check|validation|verification|"
+        r"attestation|screening|challenge)\b",
         sentence,
-    ):
+    ) and not _research_declarative(sentence):
         return True
     if re.search(
         r"\b(?:validat|verif|check|inspect|confirm)\w* (?:the |your |this )?(?:browser|session|client|device|request)\b",
@@ -648,6 +674,40 @@ def _interstitial_or_check(sentence: str) -> bool:
     if re.search(r"\b(?:session|request) (?:is being |has )?(?:checked|verified|expired)\b", sentence):
         return True
     if re.search(r"\bsecurity verification\b|\bsign in again\b", sentence):
+        return True
+    if len(sentence.split()) <= 8 and re.search(
+        r"\b(?:moment|sit tight|bear with|give us)\b",
+        sentence,
+    ):
+        return True
+    if re.search(
+        r"\b(?:still loading|is loading|are loading|being verified|being checked|"
+        r"will be checked)\b",
+        sentence,
+    ):
+        return True
+    if re.match(r"^(?:authorizing|establishing|securing)\b", sentence):
+        return True
+    if re.search(
+        r"\b(?:session|login)\b.+\b(?:timed out|timeout|expired|could not be verified)\b|"
+        r"\bsession timeout\b",
+        sentence,
+    ):
+        return True
+    if re.search(
+        r"\bbrowser\b.+\b(?:too old|will be checked|being checked)\b|\bold browser\b|"
+        r"\bunsupported client\b|\bclient is not supported\b|\bproof of browser\b",
+        sentence,
+    ):
+        return True
+    if re.search(
+        r"\b(?:authentication required|reauthenticate|token expired|idle timeout|"
+        r"logged out|session idle|invalid session|missing session|sign in to continue|"
+        r"session refresh required|do not refresh|do not close this window|"
+        r"keep this window open|page load in progress|being processed|"
+        r"risk check|javascript environment check)\b",
+        sentence,
+    ):
         return True
     return False
 
@@ -685,18 +745,23 @@ def _browser_state(sentence: str) -> bool:
 def _site_banner(sentence: str) -> bool:
     """The current site is telling the visitor that it uses cookies or tracking."""
     if re.search(
-        r"^(?:this|our) (?:website|site|page|publication|payment page|portal)\b.+"
+        r"^(?:this|our) (?:website|site|page|publication|payment page|portal|service|application)\b.+"
         r"\b(?:uses?|stores?|sets?|needs?|requires?|relies|cannot|will not|can not)\b",
         sentence,
     ):
         return True
     if re.search(
-        r"^(?:we(?: and our partners)?|this site|this website|this portal|our site|our website) "
-        r"(?:uses?|stores?|sets?) (?:[\w-]+ )?(?:cookies?|tracking)\b",
+        r"^(?:we(?: and our \w+)?|partners|our partners|this site|this website|this portal|"
+        r"this service|this application|the application|our site|our website) "
+        r"(?:uses?|stores?|sets?) .*\b(?:cookies?|tracking)\b",
         sentence,
     ):
         return True
-    if re.search(r"\bcookies (?:help this site|are used on this site|are stored on your device)\b", sentence):
+    if re.search(
+        r"\bcookies (?:help (?:this|the) site|enable this site|are used on this site|"
+        r"are stored on your device)\b",
+        sentence,
+    ):
         return True
     if re.search(r"\bthis (?:page|site|website) (?:will not work|cannot be displayed)\b", sentence):
         return True
@@ -716,7 +781,32 @@ def _site_banner(sentence: str) -> bool:
     ))
 
 
+_CLAIM_VERB = re.compile(
+    r"\b(?:fell|fall|falls|rose|rise|differ|differs|differed|changed|change|changes|"
+    r"predict|predicts|show|shows|showed|move|moves|moved|slow|slows|slowed|"
+    r"lower|lowers|raise|raises|deposit|deposits|identify|identifies|"
+    r"increase|increases|increased|sell|sells|record|records|track|tracks|"
+    r"find|finds|file|files|lose|loses|lost|require|requires)\b"
+)
+
+
+def _research_declarative(sentence: str) -> bool:
+    """A later claim verb means the opening word is a noun or a research gerund."""
+    if re.search(r"\b(?:to view|to continue|to access|this page)\b", sentence):
+        return False
+    if sentence.startswith("do not "):
+        return False
+    words = sentence.split()
+    if len(words) < 5:
+        return False
+    return bool(_CLAIM_VERB.search(" ".join(words[1:])))
+
+
 def _gate_sentence(sentence: str) -> bool:
+    if _research_declarative(sentence) and not _visitor_instruction(sentence):
+        # A research claim stays even when a wait, check, or banner word is a noun.
+        if not re.search(r"\b(?:hang on|hang tight|give us a moment|sit tight)\b", sentence):
+            return False
     return (
         _visitor_instruction(sentence)
         or _banner_acknowledgement(sentence)
