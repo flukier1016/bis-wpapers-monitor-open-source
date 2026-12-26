@@ -74,7 +74,11 @@ def match(stored: Mapping[str, Known], listed: Mapping[str, PaperStub]) -> Match
                or stored[path].page == listed[path].abstract_url and _related(stored[path], listed[path])}
     free = {path: stub for path, stub in listed.items() if path not in settled}
     by_page = {stub.abstract_url: stub.path for stub in free.values()}
-    by_title = {stub.title.casefold(): stub.path for stub in free.values()}
+    titles: dict[str, list[str]] = {}
+    for stub in free.values():
+        titles.setdefault(stub.title.casefold(), []).append(stub.path)
+    # Two free entries with the same title cannot be told apart by the title alone
+    by_title = {title: paths[0] for title, paths in titles.items() if len(paths) == 1}
     rest: list[str] = []
     for path, old in stored.items():
         if path in settled:
@@ -93,9 +97,10 @@ def match(stored: Mapping[str, Known], listed: Mapping[str, PaperStub]) -> Match
         old, entry = stored[path], free.get(path)       # no entry if another paper has just taken it
         if entry and alike(old.title, entry.title):
             continue
-        new = next((stub for stub in free.values()
-                    if _share_an_author(old, stub) and alike(old.title, stub.title)
-                    and (stub.path not in stored or stub.path in result.moves or not alike(stored[stub.path].title, stub.title))), None)
+        candidates = [stub for stub in free.values()
+                      if _share_an_author(old, stub) and alike(old.title, stub.title)
+                      and (stub.path not in stored or stub.path in result.moves or not alike(stored[stub.path].title, stub.title))]
+        new = candidates[0] if len(candidates) == 1 else None
         if new:
             result.moves[path] = free.pop(new.path)
         elif entry and _share_an_author(old, entry):

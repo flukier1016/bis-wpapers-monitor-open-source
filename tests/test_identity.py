@@ -44,3 +44,13 @@ def test_each_paper_is_recognized(stored, listed, expected) -> None:
     seen = {int(old[10:]): int(stub.series) for old, stub in found.moves.items()}
     seen |= {int(path[10:]): GONE for path in found.dropped} | {int(path[10:]): OTHER_TITLE for path in found.retitled}
     assert seen == expected
+
+
+def test_a_shared_title_is_not_enough_when_the_authors_are_unknown() -> None:
+    """Two listing entries with the same title, and a stored paper whose authors were never read."""
+    known = {"/publ/work7": identity.Known("Credit cycles", [], "https://www.bis.org/publications/old")}
+    listed = {
+        "/publ/work8": PaperStub("/publ/work8", "8", "Credit cycles", ["Anna Lee"], source_url="https://www.bis.org/publications/a"),
+        "/publ/work9": PaperStub("/publ/work9", "9", "Credit cycles", ["Bo Kim"], source_url="https://www.bis.org/publications/b"),
+    }
+    assert identity.match(known, listed) == identity.Matches()
