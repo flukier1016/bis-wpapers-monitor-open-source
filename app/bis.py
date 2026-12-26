@@ -867,23 +867,37 @@ def _site_research_context(sentence: str) -> bool:
 
 
 def _cookie_page_requirement(sentence: str) -> bool:
-    """A cookie or javascript requirement for login or checkout tells the visitor what the page needs."""
+    """A cookie or javascript requirement tells the visitor what this website needs."""
     claim = sentence.rstrip(" .")
     if re.fullmatch(r"(?:payment pages?|merchant sites?) often require cookies", claim):
         return False
-    feature = r"(?:cookies|javascript)"
-    need = r"(?:login|checkout)"
-    prep = (
-        r"(?:before|after|for|during|at|upon|throughout|in|on|to|until|within|"
-        r"around|amid|by|from|into|onto|over|under|via|through|pending|following)"
-    )
-    adjective = r"(?:\w+\s+){1,2}"
-    if re.search(
-        rf"\b(?:require|requires|required|use|uses|need|needs|demand|demands|want|wants) {feature} {prep} {need}\b|"
-        rf"\b{feature} (?:is|are) {adjective}{prep} {need}\b|"
-        rf"\b{need} on this (?:website|site|page) (?:requires?|needs?|demands?|wants?) {feature}\b",
+    if not re.search(r"\b(?:javascript|cookies)\b", sentence):
+        return False
+    visit_need = re.search(r"\b(?:login|checkout)\b", sentence) and not re.search(r"\bcheckout starts\b", sentence)
+    research_site = re.search(
+        r"\b(?:merchant panel|merchant sample|exporter panel|panel|sample|survey shows|"
+        r"privacy statute|consent statute|statute|measured|conversion|"
+        r"checkout starts|during \d{4}|throughout \d{4}|in \d{4})\b",
         sentence,
-    ):
+    )
+    if re.search(r"\bthis (?:website|site|page)\b", sentence):
+        if research_site and not visit_need:
+            return False
+        if re.search(r"\b(?:merchant panel|merchant sample|exporter panel)\b", sentence):
+            return False
+        return True
+    if visit_need:
+        if re.search(r"\b(?:marketplace|complete checkout)\b", sentence):
+            return False
+        if re.search(
+            r"\b(?:sell more|sells more|sold more|trial|successful|complete checkout|"
+            r"retailers?|exporters?|insurers?|issuers?|households?|merchants?)\b",
+            sentence,
+        ) and not re.search(r"\b(?:require|requires|need|needs) (?:cookies|javascript)\b", sentence):
+            return False
+        if re.search(r"\b(?:check|checks|store|stores|permit|permits|keep|keeps|accept|accepts)\b", sentence) and not re.search(
+                r"\b(?:require|requires|need|needs)\b", sentence):
+            return False
         return True
     return bool(re.search(r"\b(?:often|must) require (?:cookies|javascript)\b", claim))
 
@@ -1282,14 +1296,65 @@ def _delay_noun(sentence: str) -> bool:
     ))
 
 
-def _page_object_change(sentence: str) -> bool:
-    """A short sentence that a definite page object, or a queue token, rose, grew, or changed is a visit status."""
-    if len(sentence.split()) > 8:
+_CHANGE = r"(?:fell|fall|rose|rise|grew|grow|changed|change)"
+_ECONOMIC_MODIFIER = {
+    "municipal", "household", "bank", "firm", "card", "payroll", "mortgage", "trade",
+    "credit", "pension", "loan", "retail", "payment", "measured", "account", "repeat",
+}
+
+
+def _change_head(sentence: str) -> str:
+    """The noun that the change verb is about."""
+    match = re.search(rf"\b{_CHANGE}\b", sentence)
+    if not match:
+        return ""
+    words = re.findall(r"[a-z0-9'-]+", sentence[:match.start()])
+    if "after" in words:
+        words = words[:words.index("after")]
+    if "for" in words:
+        words = words[:words.index("for")]
+    while words and words[-1] in {"still", "slowly", "already", "also", "shortly"}:
+        words.pop()
+    return words[-1] if words else ""
+
+
+def _quantity_head(word: str) -> bool:
+    """A head noun is a measured quantity when it names an amount already treated as research, or a plural aggregate."""
+    if not word:
         return False
-    change = r"(?:fell|fall|rose|rise|grew|grow|changed|change)"
-    if re.search(rf"^(?:the|a|an) .+\b{change}\b", sentence):
+    if re.fullmatch(
+        r"(?:demand|credit|spending|costs?|failures?|ownership|visits|quotes?|deposits?|"
+        r"invoices?|settlements?|incomes?|margins?|spreads?|withdrawals?|arrears?|"
+        r"volumes?|rents?|prices?|wages?|inflation|fraud|"
+        r"balances?|overdrafts?|capital|purchases?|shipments?|defaults?|"
+        r"churn|disputes?|buys|issuance|transfers?|openings?|completion|chargebacks?|"
+        r"payrolls?|sales|applications?|closings?|delays?|yields?|turnover|waits?|"
+        r"rates?|accounts?)",
+        word,
+    ):
         return True
-    return bool(re.search(rf"^queue \w+ {change}\b", sentence))
+    return _plural(word)
+
+
+def _page_object_change(sentence: str) -> bool:
+    """A page or visit object that rose, grew, or changed is a visit status, not an economic finding."""
+    if sentence.startswith(("we will ", "if you ", "when you ")) or not re.search(rf"\b{_CHANGE}\b", sentence):
+        return False
+    if re.search(r"\b(?:statute|reform|disclosure|survey|paper shows)\b", sentence):
+        return False
+    head = _change_head(sentence)
+    subject = sentence[:re.search(rf"\b{_CHANGE}\b", sentence).start()]
+    if re.search(r"\b(?:this|page|visitor|queue)\b", subject):
+        return True
+    if _quantity_head(head):
+        return False
+    words = re.findall(r"[a-z0-9'-]+", subject)
+    content = [word for word in words if word not in {"the", "a", "an", "this"}]
+    if sentence.startswith("the "):
+        return True
+    if len(content) >= 2 and any(word not in _ECONOMIC_MODIFIER and not _quantity_head(word) for word in content[:-1]):
+        return True
+    return False
 
 
 def _measured_economic_change(sentence: str) -> bool:
