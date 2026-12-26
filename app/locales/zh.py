@@ -220,9 +220,10 @@ CATALOG: dict[str, str] = {
     "(set SMTP_USER, SMTP_PASSWORD and MAIL_TO)": "（需设置 SMTP_USER / SMTP_PASSWORD / MAIL_TO）",
     "GitHub Actions sends the mail; collection, deduplication and archives stay in this service.":
         "发信放在 GitHub Actions 上；抓取、去重与归档仍在本服务，状态只有一份。",
-    "Listed is the number of papers BIS returned; new is how many were still to be reported. A paper is marked as reported only after delivery is confirmed, so the papers of a failed delivery are counted and sent again at the next check.":
+    "Listed is the number of papers BIS returned; new is how many were still to be reported. Papers of a failed delivery stay unreported and go out at the next check. If a recipient was refused, or the mail server took the digest but did not confirm it, the papers still count as reported and the home page keeps saying so.":
         "“列表”是 BIS 返回的论文总数，“新增”是当时还没报告过的篇数。"
-        "只有确认送达之后才打“已报告”标记，所以发信失败的那几篇会在下次检查时再算一次、再发一次。",
+        "发信失败的那几篇不打“已报告”标记，下次检查时再算一次、再发一次。"
+        "有人被拒收、或服务器收下了信却没有确认时，论文仍算已报告，首页会一直提示。",
     "Started ({zone})": "开始时间（{zone}）",
     "Trigger": "触发",
     "Status": "状态",
@@ -259,7 +260,7 @@ CATALOG: dict[str, str] = {
         "用库里最近 3 篇排一封样张，看看长什么样、能不能收到。不改动任何状态，不影响去重。",
     "Yes, to all recipients": "会，发给全部收件人",
     "Runs a real check and sends a digest only if there are new papers. They are marked as reported after delivery.":
-        "正式跑一次检查。只有真的发现新论文才会发信，确认送达后才标记为已报告。",
+        "正式跑一次检查。只有真的发现新论文才会发信，交出邮件后才标记为已报告。",
     "Only if there are new papers": "有新论文才发",
     "Runs a check without sending or marking anything.": "只跑检查看看有没有新论文，不发信也不标记。",
     "No": "不会",

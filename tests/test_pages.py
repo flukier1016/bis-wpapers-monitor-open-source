@@ -873,6 +873,10 @@ def test_run_history_shows_only_what_applies(client, monkeypatch, lang) -> None:
     body = client.get("/runs").text
     schedule = lang("Schedule", "调度")
     assert f"{schedule} <b>" in body
+    assert lang(
+        "If a recipient was refused, or the mail server took the digest but did not confirm it, the papers still count as reported and the home page keeps saying so.",
+        "有人被拒收、或服务器收下了信却没有确认时，论文仍算已报告，首页会一直提示。",
+    ) in body
     assert re.search(r'<td data-label="[^"]+" class="muted"></td>', body), "空备注在手机上要能收起"
     monkeypatch.setattr(config, "EXTERNAL_MAILER", True)
     body = client.get("/runs").text

@@ -10,16 +10,17 @@
 
 投递协议（这部分是本文件最要紧的地方）
 ------------------------------------------------------------------
-"已报告"这个戳一旦打上，论文就永远不会再出现在简报里。所以只有在**确认送达**
-之后才能打戳：
+"已报告"这个戳一旦打上，论文就永远不会再出现在简报里。所以只有在信已经交出去
+（或按已送达处理）之后才能打戳：
 
-    写归档 -> 登记 deliveries(sending) 并提交 -> 发信 -> 成功才 mark_reported
+    写归档 -> 登录邮件服务器 -> 它开口要正文时登记 deliveries(sending) 并提交 -> 交出正文 -> 成功或按已送达处理才 mark_reported
 
 * 发信失败（SMTP 挂了、应用密码过期）-> 不打戳，下周自动重试。
+* 有收件人被拒收，或交出正文后没等到回话 -> 打戳，首页和健康检查一直提示。
 * 演练模式（send_email=False）-> 不打戳。
 * 完全没配 SMTP -> 打戳，因为此时 Markdown 归档 + 仪表盘就是投递渠道，
   否则未配邮箱的部署会无限累积"新论文"。
-* 发信成功但进程在打戳前被杀 -> 启动时 reconcile_interrupted() 看到残留的
+* 交出正文后、打戳前进程被杀 -> 启动时 reconcile_interrupted() 看到残留的
   sending 记录，按"可能已送达"处理，避免重启后重复轰炸收件人。
 """
 from __future__ import annotations
@@ -545,7 +546,7 @@ def _check(
             result.delivered = outcome.ok
             result.email_status = outcome.status
 
-        # 3) 只有确认送达才打戳
+        # 3) 交出或按已送达处理后才打戳
         if result.delivered:
             db.mark_reported(conn, result.new_paths)
             conn.commit()
