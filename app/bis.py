@@ -871,9 +871,17 @@ def _cookie_page_requirement(sentence: str) -> bool:
     claim = sentence.rstrip(" .")
     if re.fullmatch(r"(?:payment pages?|merchant sites?) often require cookies", claim):
         return False
+    feature = r"(?:cookies|javascript)"
+    need = r"(?:login|checkout)"
+    prep = (
+        r"(?:before|after|for|during|at|upon|throughout|in|on|to|until|within|"
+        r"around|amid|by|from|into|onto|over|under|via|through|pending|following)"
+    )
+    adjective = r"(?:\w+\s+){1,2}"
     if re.search(
-        r"\b(?:require|requires|required|use|uses|need|needs) (?:cookies|javascript) (?:before|for) (?:login|checkout)\b|"
-        r"\b(?:cookies|javascript) (?:is|are) \w+ (?:before|for) (?:login|checkout)\b",
+        rf"\b(?:require|requires|required|use|uses|need|needs|demand|demands|want|wants) {feature} {prep} {need}\b|"
+        rf"\b{feature} (?:is|are) {adjective}{prep} {need}\b|"
+        rf"\b{need} on this (?:website|site|page) (?:requires?|needs?|demands?|wants?) {feature}\b",
         sentence,
     ):
         return True
@@ -1274,8 +1282,20 @@ def _delay_noun(sentence: str) -> bool:
     ))
 
 
+def _page_object_change(sentence: str) -> bool:
+    """A short sentence that a definite page object, or a queue token, rose, grew, or changed is a visit status."""
+    if len(sentence.split()) > 8:
+        return False
+    change = r"(?:fell|fall|rose|rise|grew|grow|changed|change)"
+    if re.search(rf"^(?:the|a|an) .+\b{change}\b", sentence):
+        return True
+    return bool(re.search(rf"^queue \w+ {change}\b", sentence))
+
+
 def _measured_economic_change(sentence: str) -> bool:
     """A measured change in an economic quantity is a finding unless the change is a page or visit status."""
+    if _page_object_change(sentence):
+        return False
     if re.search(r"\bfall(?:s|en)?\s+into\b|\bfell\s+into\b", sentence):
         return False
     if re.search(
@@ -1287,7 +1307,7 @@ def _measured_economic_change(sentence: str) -> bool:
     if re.search(r"\bthe (?:logins?|panel|weights|sample|checkout)\b", sentence):
         return False
     return bool(re.search(
-        r"\b[a-z]{3,}\b(?:\s+[a-z]+){0,3}\s+(?:still\s+)?(?:fell|fall|rose|rise|grew|grow|changed|change)\b",
+        r"\b[a-z]+\b(?:\s+[a-z]+){0,2}\s+(?:still\s+)?(?:fell|fall|rose|rise|grew|grow|changed|change)\b",
         sentence,
     ))
 
@@ -1709,7 +1729,7 @@ def _measured_claim(sentence: str) -> bool:
 
 def _research_finding(sentence: str) -> bool:
     """A declarative research finding with a subject and a measured claim."""
-    if _cookie_page_requirement(sentence):
+    if _cookie_page_requirement(sentence) or _page_object_change(sentence):
         return False
     if re.search(r"\b(?:tracking cookies|cookie tracking)\b", sentence) and not _research_quantity(sentence) and not (
             _cookie_research(sentence) and re.search(r"\b(?:used by|after consent|needs?|protect)\b", sentence)):
@@ -1785,7 +1805,7 @@ def _notice_clause(clause: str, whole: str = "") -> bool:
         return False
     if re.search(r"\bwe will (?:study|ask|find|examine|show|investigate)\b", clause) and not _study_question(clause):
         return True
-    if _cookie_page_requirement(clause):
+    if _cookie_page_requirement(clause) or _page_object_change(clause):
         return True
     if re.search(r"\b(?:tracking cookies|cookie tracking)\b", clause) and not _research_finding(clause):
         return True
@@ -1843,7 +1863,7 @@ def _only_an_instruction(text: str) -> bool:
             if _gate_sentence(judge) and not _protected_research(judge):
                 return True
             continue
-        if _cookie_page_requirement(judge) or not _research_finding(judge):
+        if _cookie_page_requirement(judge) or _page_object_change(judge) or not _research_finding(judge):
             return True
         saw_finding = True
         if _gate_sentence(judge) and not _protected_research(judge):

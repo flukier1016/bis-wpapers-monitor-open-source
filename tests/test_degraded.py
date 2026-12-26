@@ -603,6 +603,14 @@ def test_a_parser_reread_clears_a_stored_error_abstract_when_the_page_is_still_a
     "Payment pages often require javascript at the hatch.",
     "Banks record demand while javascript is essential for checkout.",
     "Cookie bans changed demand until javascript is mandatory for login.",
+    "JavaScript is essential during login on this website.",
+    "JavaScript is strictly necessary for checkout on this website.",
+    "This website demands javascript for login.",
+    "Login on this website requires javascript.",
+    "The courtyard bell rose after the nod.",
+    "Queue chips grew after the swipe.",
+    "The spinner changed after the stamp.",
+    "Credit grew after the reform while the narthex changed after the stamp.",
     "The catalog sits behind a closed shutter. The badge reader wants another swipe. This host keeps a preference file. The camera requests a slow blink. The archive finishes compiling after lunch. Records remain queued behind the counter. Directory approval sits with the duty officer.",
 ])
 def test_a_current_parser_reread_clears_a_stored_browser_gate(conn, monkeypatch, stored) -> None:  # noqa: F811
@@ -650,6 +658,20 @@ def test_backfill_rereads_a_parser_28_browser_gate_and_clears_it(conn, monkeypat
     db.insert_stub(conn, make_stub("7"), baseline=False)
     db.update_detail(conn, "/publ/work7", PaperDetail(abstract=stored))
     conn.execute("UPDATE papers SET parser = '28' WHERE path = '/publ/work7'")
+    conn.commit()
+    assert "/publ/work7" in db.needs_detail(conn, 5)
+    use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))
+    pipeline.backfill_details(conn, 5)
+    row = db.get_paper(conn, "/publ/work7")
+    assert row["abstract"] == "" and row["detail_fetched"] == 0
+
+
+def test_backfill_rereads_a_parser_29_browser_gate_and_clears_it(conn, monkeypatch) -> None:  # noqa: F811
+    """parser-29 存下的 javascript 门槛也要再读一次，页面仍是门槛就清掉。"""
+    stored = "JavaScript is essential during login on this website."
+    db.insert_stub(conn, make_stub("7"), baseline=False)
+    db.update_detail(conn, "/publ/work7", PaperDetail(abstract=stored))
+    conn.execute("UPDATE papers SET parser = '29' WHERE path = '/publ/work7'")
     conn.commit()
     assert "/publ/work7" in db.needs_detail(conn, 5)
     use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))
