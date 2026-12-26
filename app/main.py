@@ -813,7 +813,7 @@ def healthz(strict: bool = Query(False), conn=Depends(get_conn)) -> Response:
             "status": problem if failing else "ok",
             "papers": db.stats(conn)["total"],
             "next_run": scheduler.next_run_time(),
-            "email_enabled": config.EMAIL_ENABLED,
+            "email_enabled": config.EMAIL_ENABLED or config.EXTERNAL_MAILER,
             **fresh,
         },
         status_code=503 if failing else 200,
@@ -967,27 +967,11 @@ def _require_recipients() -> None:
         raise HTTPException(status_code=503, detail=_("MAIL_TO is not set on this service, so the digest has no recipients."))
 
 
-@app.post("/admin/prepare-digest", response_class=JSONResponse)
-def admin_prepare_digest(admin: None = Depends(require_admin)) -> dict[str, Any]:
-    _require_recipients()
-    result = scheduler.run_locked("external-relay", send_email=False)
-    if result.status == "error":
-        raise HTTPException(status_code=500, detail=result.error)
-    if result.status == "busy":
-        raise HTTPException(status_code=409, detail=_("A check is already running; try again later."))
-
-    with db.session() as conn:
-        rows = db.unreported(conn)
-        if not rows:
-            return {"count": 0, "message": result.message}
-
-        papers = [db.row_to_dict(r) for r in rows]
-        paths = [p["path"] for p in papers]
-        delivery_id = db.open_delivery(conn, run_id=result.run_id, paths=paths, channel="external")
-        db.set_email_status(conn, result.run_id, _("waiting for the external mailer to confirm"))
-
+def _external_digest(conn: Any, delivery: Any) -> dict[str, Any]:
+    paths = json.loads(delivery["paths"] or "[]")
+    papers = [db.row_to_dict(row) for path in paths if (row := db.get_paper(conn, path))]
     return {
-        "delivery_id": delivery_id,
+        "delivery_id": delivery["id"],
         "count": len(papers),
         "paths": paths,
         "subject": f"{config.MAIL_SUBJECT_PREFIX} {render.digest_title(len(papers))}".strip(),
@@ -996,6 +980,34 @@ def admin_prepare_digest(admin: None = Depends(require_admin)) -> dict[str, Any]
         "text": render.to_text(papers),
         "markdown": render.to_markdown(papers),
     }
+
+
+@app.post("/admin/prepare-digest", response_class=JSONResponse)
+def admin_prepare_digest(admin: None = Depends(require_admin)) -> dict[str, Any]:
+    _require_recipients()
+    with db.session() as conn:
+        if delivery := db.sending_external(conn):
+            # 代发方还没确认。再跑一次检查会另开一条投递，同一期就会寄两遍
+            return _external_digest(conn, delivery)
+
+    result = scheduler.run_locked("external-relay", send_email=False)
+    if result.status == "error":
+        raise HTTPException(status_code=500, detail=result.error)
+    if result.status == "busy":
+        raise HTTPException(status_code=409, detail=_("A check is already running; try again later."))
+
+    with db.session() as conn:
+        if delivery := db.sending_external(conn):
+            return _external_digest(conn, delivery)
+        rows = db.unreported(conn)
+        if not rows:
+            return {"count": 0, "message": result.message}
+
+        papers = [db.row_to_dict(r) for r in rows]
+        paths = [p["path"] for p in papers]
+        delivery_id = db.open_delivery(conn, run_id=result.run_id, paths=paths, channel="external")
+        db.set_email_status(conn, result.run_id, _("waiting for the external mailer to confirm"))
+        return _external_digest(conn, db.get_delivery(conn, delivery_id))
 
 
 @app.post("/admin/preview-digest", response_class=JSONResponse)

@@ -416,9 +416,10 @@ def run_check(
 def _check(
     conn: sqlite3.Connection, client: BisClient, *, trigger: str, send_email: bool
 ) -> RunResult:
-    # 同一时刻只有一次检查，所以这时还停在「进行中」的都是残局：进程没有重启，但上次信发出去之后
-    # 没能记下来（例如库被别的程序锁着）。不先处理的话，同一封简报会再发一遍
-    db.reconcile_interrupted(conn)
+    # 同一时刻只有一次检查，所以这时还停在「进行中」的进程内投递是残局：上次信发出去之后
+    # 没能记下来（例如库被别的程序锁着）。不先处理的话，同一封简报会再发一遍。
+    # 外部代发停在 sending 是 prepare 和 confirm 之间的正常状态，这里不能判失败。
+    db.reconcile_interrupted(conn, settle_external=False)
     run_id = db.start_run(conn, trigger)
     result = RunResult(run_id=run_id)
     try:

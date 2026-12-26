@@ -289,6 +289,20 @@ def test_no_empty_notice_right_after_a_digest(conn, monkeypatch, state, hours, n
     assert len(calls) == noticed
 
 
+def test_a_digest_the_server_did_not_confirm_is_still_marked_reported(conn, monkeypatch) -> None:
+    """当成失败的话，每次重试都再寄一封。"""
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+
+    def send(papers, register):
+        register()
+        return pipeline.mailer.Outcome(True, "probably sent (the mail server did not confirm it)", confirmed=False)
+
+    monkeypatch.setattr(pipeline.mailer, "send_digest", send)
+    result = _seed_then_new(conn, monkeypatch)
+    assert result.delivered and db.unreported(conn) == []
+    assert db.last_delivery(conn)["status"] == "assumed_sent"
+
+
 def test_the_state_of_a_delivery_is_kept(conn, monkeypatch) -> None:
     monkeypatch.setattr(config, "EMAIL_ENABLED", True)
     outcome = pipeline.mailer.Outcome(True, "sent to 1 recipient (1 refused)", ("bob@example.org",))

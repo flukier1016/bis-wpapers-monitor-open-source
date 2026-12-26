@@ -405,6 +405,7 @@ def relay(client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(config, "EXTERNAL_MAILER", True)
     monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)
     monkeypatch.setattr(config, "MAIL_TO", ["alice@example.org"])
+    monkeypatch.setattr(config, "EMAIL_ENABLED", False)
     use_client(monkeypatch, FakeClient([make_stub("1400", "2026-12-20")]))
     with db.session() as store:
         db.mark_reported(store, [r["path"] for r in db.unreported(store)])
@@ -492,6 +493,26 @@ def test_a_confirmed_relay_shows_as_sent_on_the_run_page(relay) -> None:
     assert relay.post("/admin/prepare-digest", headers=ADMIN).json()["count"] == 0
     for wrong in ("0", str(2 ** 63), "x"):
         assert relay.post(f"/admin/confirm-delivery?delivery_id={wrong}", headers=ADMIN).status_code == 422, wrong
+
+
+def test_a_second_prepare_returns_the_digest_still_waiting_to_be_confirmed(relay) -> None:
+    """代发还没确认时再 prepare，必须交回同一条投递，不能另开一条再寄一遍。"""
+    first = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    second = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    assert first["count"] == 1 and second["delivery_id"] == first["delivery_id"] and second["paths"] == first["paths"]
+    assert relay.get("/healthz").json()["email_enabled"] is True
+    with db.session() as store:
+        rows = store.execute("SELECT id, status FROM deliveries ORDER BY id").fetchall()
+        assert [(row["id"], row["status"]) for row in rows] == [(first["delivery_id"], "sending")]
+        assert db.get_paper(store, "/publ/work1400")["reported_at"] is None
+    ran = relay.post("/admin/run?send_email=false", headers=ADMIN)
+    assert ran.status_code == 200
+    with db.session() as store:
+        assert db.get_delivery(store, first["delivery_id"])["status"] == "sending"
+    assert relay.get("/healthz?strict=1").status_code == 200
+    done = relay.post(f"/admin/confirm-delivery?delivery_id={first['delivery_id']}", headers=ADMIN).json()
+    assert done["marked"] == 1
+    assert relay.post("/admin/prepare-digest", headers=ADMIN).json()["count"] == 0
 
 
 def test_a_restart_before_the_confirmation_does_not_send_twice(relay) -> None:

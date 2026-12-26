@@ -831,6 +831,13 @@ def last_delivery(conn: sqlite3.Connection) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM deliveries ORDER BY id DESC LIMIT 1").fetchone()
 
 
+def sending_external(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """The digest the external mailer still has to confirm, if there is one."""
+    return conn.execute(
+        "SELECT * FROM deliveries WHERE status = 'sending' AND channel = 'external' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+
+
 def mailed_since(conn: sqlite3.Connection, moment: datetime) -> bool:
     """这之后寄出过简报没有。"""
     return conn.execute(
@@ -890,13 +897,16 @@ def repair_html_entities(conn: sqlite3.Connection) -> int:
     return fixed
 
 
-def reconcile_interrupted(conn: sqlite3.Connection) -> dict[str, int]:
+def reconcile_interrupted(conn: sqlite3.Connection, *, settle_external: bool = True) -> dict[str, int]:
     """启动时清理上次进程被杀留下的残局。
 
     1. 卡在 'running' 的运行 -> 'interrupted'，让 last_run 能看见它。
     2. 卡在 'sending' 的投递 -> 'assumed_sent'，并把其中的论文标记为已报告。
        宁可漏发一封，也不要在重启后把同一封简报重复轰炸给收件人；
        论文本身仍在仪表盘和 Markdown 归档里，内容不会丢。
+
+    settle_external=False：检查进行中不要动外部代发还在等确认的那一条。
+    那不是残局，是 prepare 和 confirm 之间的正常状态。
     """
     runs_fixed = conn.execute(
         "UPDATE runs SET status = 'interrupted', finished_at = ?,"
@@ -914,6 +924,8 @@ def reconcile_interrupted(conn: sqlite3.Connection) -> dict[str, int]:
             paths = []
 
         if (row["channel"] or "smtp") == "external":
+            if not settle_external:
+                continue
             # 外部代发（GitHub Actions）没有回调确认，说明它没发成功、
             # 或者发了但确认失败。这里判为失败让下周重试：
             # 偶尔重复一封，远好过静默漏掉一整周。
