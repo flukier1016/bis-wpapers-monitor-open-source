@@ -16,9 +16,11 @@
 """
 from __future__ import annotations
 
+import gzip
 import html
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -886,6 +888,13 @@ def _cookie_page_requirement(sentence: str) -> bool:
         if re.search(r"\b(?:merchant panel|merchant sample|exporter panel)\b", sentence):
             return False
         return True
+    if re.search(r"\b(?:the|our) (?:website|site|page)\b", sentence) and re.search(
+            r"\b(?:essential|required|necessary|needed|needs|using|browsing|viewing|enable|function)\b", sentence):
+        if research_site and not visit_need:
+            return False
+        if re.search(r"\b(?:merchant panel|merchant sample|exporter panel|merchant sites?)\b", sentence):
+            return False
+        return True
     if visit_need:
         if re.search(r"\b(?:marketplace|complete checkout)\b", sentence):
             return False
@@ -1315,11 +1324,76 @@ def _change_head(sentence: str) -> str:
         words = words[:words.index("for")]
     while words and words[-1] in {"still", "slowly", "already", "also", "shortly"}:
         words.pop()
-    return words[-1] if words else ""
+    if not words:
+        return ""
+    head = words[-1]
+    if _quantity_head(head):
+        return head
+    for prep in ("at", "among", "of"):
+        if prep in words:
+            before = words[:words.index(prep)]
+            if before and _quantity_head(before[-1]):
+                return before[-1]
+    return head
+
+
+_NOUN_FLAGS: dict[str, str] | None = None
+_NOUN_ALIASES: dict[str, str] | None = None
+
+
+def _noun_tables() -> tuple[dict[str, str], dict[str, str]]:
+    """Load the dictionary meaning of nouns once. The flags say what a noun denotes."""
+    global _NOUN_FLAGS, _NOUN_ALIASES
+    if _NOUN_FLAGS is None or _NOUN_ALIASES is None:
+        flags: dict[str, str] = {}
+        aliases: dict[str, str] = {}
+        path = os.path.join(os.path.dirname(__file__), "noun_meaning.txt.gz")
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip() or line.startswith("#"):
+                    continue
+                word, flag = line.split()
+                if flag.startswith("="):
+                    aliases[word] = flag[1:]
+                else:
+                    flags[word] = flag
+        _NOUN_FLAGS, _NOUN_ALIASES = flags, aliases
+    return _NOUN_FLAGS, _NOUN_ALIASES
+
+
+def _noun_flag(word: str) -> str:
+    """Return q for a measured quantity, o for a concrete object, or empty when the noun is unknown."""
+    if not word:
+        return ""
+    flags, aliases = _noun_tables()
+    found = []
+    if word in flags:
+        found.append(flags[word])
+    elif word in aliases and aliases[word] in flags:
+        found.append(flags[aliases[word]])
+    candidates = []
+    if word.endswith("ies") and len(word) > 4:
+        candidates.append(word[:-3] + "y")
+    if word.endswith("s") and not word.endswith(("ss", "us", "is")) and len(word) > 3:
+        candidates.append(word[:-1])
+    if word.endswith("es") and len(word) > 4:
+        candidates.append(word[:-2])
+    if word.endswith("ia") and len(word) > 4:
+        candidates.append(word[:-1] + "um")
+    if word == "spend":
+        candidates.append("spending")
+    for candidate in candidates:
+        if candidate in flags:
+            found.append(flags[candidate])
+        elif candidate in aliases and aliases[candidate] in flags:
+            found.append(flags[aliases[candidate]])
+    if "q" in found:
+        return "q"
+    return found[0] if found else ""
 
 
 def _quantity_head(word: str) -> bool:
-    """A head noun is a measured quantity when it names an amount already treated as research, or a plural aggregate."""
+    """A head noun is a measured quantity when its meaning is an amount, rate, price, or financial condition."""
     if not word:
         return False
     if re.fullmatch(
@@ -1333,28 +1407,37 @@ def _quantity_head(word: str) -> bool:
         word,
     ):
         return True
-    return _plural(word)
+    return _noun_flag(word) == "q"
+
+
+def _status_change(sentence: str) -> bool:
+    """A status change reports that the subject itself fell, rose, grew, or changed."""
+    if re.search(r"\b(?:fell|fall|rose|rise|grew|grow)\b", sentence):
+        return True
+    match = re.search(r"\bchanged?\b", sentence)
+    if not match:
+        return False
+    rest = sentence[match.end():].lstrip(" ,")
+    return (not rest) or bool(re.match(
+        r"(?:after|before|during|while|until|when|slowly|already|also|shortly|today|yesterday)\b",
+        rest,
+    ))
 
 
 def _page_object_change(sentence: str) -> bool:
-    """A page or visit object that rose, grew, or changed is a visit status, not an economic finding."""
-    if sentence.startswith(("we will ", "if you ", "when you ")) or not re.search(rf"\b{_CHANGE}\b", sentence):
+    """A short report that something rose, grew, or changed is a page status unless the subject is a measured quantity."""
+    if sentence.startswith(("we will ", "if you ", "when you ", "we ask ", "we study ")):
+        return False
+    if re.search(r"\bwhether\b", sentence) and not _status_change(sentence):
+        return False
+    if not _status_change(sentence):
         return False
     if re.search(r"\b(?:statute|reform|disclosure|survey|paper shows)\b", sentence):
         return False
     head = _change_head(sentence)
-    subject = sentence[:re.search(rf"\b{_CHANGE}\b", sentence).start()]
-    if re.search(r"\b(?:this|page|visitor|queue)\b", subject):
-        return True
     if _quantity_head(head):
         return False
-    words = re.findall(r"[a-z0-9'-]+", subject)
-    content = [word for word in words if word not in {"the", "a", "an", "this"}]
-    if sentence.startswith("the "):
-        return True
-    if len(content) >= 2 and any(word not in _ECONOMIC_MODIFIER and not _quantity_head(word) for word in content[:-1]):
-        return True
-    return False
+    return True
 
 
 def _measured_economic_change(sentence: str) -> bool:

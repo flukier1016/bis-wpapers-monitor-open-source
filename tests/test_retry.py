@@ -888,6 +888,23 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Visitor queue rivets grew after the swipe.</p>",
     "<h4>Abstract</h4><p>Sales fell while this courtyard bell rose after the nod.</p>",
     "<h4>Abstract</h4><p>Credit grew after the reform while courtyard bell rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Javascript is essential for using the site.</p>",
+    "<h4>Abstract</h4><p>Choir rails rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Oriel sashes changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>Triforium latches grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Quire rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Gudgeon grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Yarrow changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>The quire bells rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Quire bells rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Gudgeons grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Sales fell while choir rails rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Credit grew after the reform while oriel sashes changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>Banks record demand while triforium latches grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Cookie bans changed demand until gudgeon grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Credit grew after the reform while quire bells rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Sales fell while the quire bells rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Credit grew after the reform while spinner changed after the stamp.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay lit.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay on the hatch.</p>",
     "<h4>Abstract</h4><p>Cookies used by merchants stay on the sacrist pin.</p>",
@@ -1190,6 +1207,18 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>Municipal bond spreads fell after the statute.</p>",
     "<h4>Abstract</h4><p>Pension fund withdrawals rose after the funding shock.</p>",
     "<h4>Abstract</h4><p>Payment verification required by correspondent banks raises the cost of cross-border remittances. Identity verification by banks reduces fraud in retail payments and changes who can open an account. Cookie consent changes measured demand after a privacy statute.</p>",
+    "<h4>Abstract</h4><p>Payment verification required by correspondent banks raises the cost of cross-border remittances. We ask whether identity checks and cookie consent change who can open an account, and whether households denied a transfer delay purchases after a funding shock in the merchant panel.</p>",
+    "<h4>Abstract</h4><p>The liquidity fell after the chime.</p>",
+    "<h4>Abstract</h4><p>The interest fell after the chime.</p>",
+    "<h4>Abstract</h4><p>The leverage rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The solvency fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>The duration grew after the stamp.</p>",
+    "<h4>Abstract</h4><p>The premia rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The markup fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>The coupon rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The card spend fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>The payroll tax rose after the chime.</p>",
+    "<h4>Abstract</h4><p>This demand fell after the chime.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -1218,7 +1247,9 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "transfers", "closings", "openings", "fraud", "spending", "costs",
         "settlements", "disputes", "churn", "capital", "inflation", "failures",
         "visits", "savings", "ownership", "buys", "fees", "remittances",
-        "interest", "coupons", "premiums", "refunds"))
+        "interest", "coupons", "premiums", "refunds",
+        "liquidity", "leverage", "solvency", "duration", "premia", "markup",
+        "coupon", "spend", "payroll", "demand", "remittances"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:

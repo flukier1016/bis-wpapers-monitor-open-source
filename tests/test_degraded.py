@@ -617,6 +617,10 @@ def test_a_parser_reread_clears_a_stored_error_abstract_when_the_page_is_still_a
     "Courtyard bell rose after the nod.",
     "Page spinner changed after the stamp.",
     "The east courtyard bell rose after the nod today.",
+    "Javascript is essential for using the site.",
+    "Quire rose after the nod.",
+    "The quire bells rose after the nod.",
+    "Gudgeons grew after the swipe.",
     "The catalog sits behind a closed shutter. The badge reader wants another swipe. This host keeps a preference file. The camera requests a slow blink. The archive finishes compiling after lunch. Records remain queued behind the counter. Directory approval sits with the duty officer.",
 ])
 def test_a_current_parser_reread_clears_a_stored_browser_gate(conn, monkeypatch, stored) -> None:  # noqa: F811
@@ -678,6 +682,20 @@ def test_backfill_rereads_a_parser_29_browser_gate_and_clears_it(conn, monkeypat
     db.insert_stub(conn, make_stub("7"), baseline=False)
     db.update_detail(conn, "/publ/work7", PaperDetail(abstract=stored))
     conn.execute("UPDATE papers SET parser = '29' WHERE path = '/publ/work7'")
+    conn.commit()
+    assert "/publ/work7" in db.needs_detail(conn, 5)
+    use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))
+    pipeline.backfill_details(conn, 5)
+    row = db.get_paper(conn, "/publ/work7")
+    assert row["abstract"] == "" and row["detail_fetched"] == 0
+
+
+def test_backfill_rereads_a_parser_31_browser_gate_and_clears_it(conn, monkeypatch) -> None:  # noqa: F811
+    """parser-31 存下的 javascript 门槛也要再读一次，页面仍是门槛就清掉。"""
+    stored = "Javascript is essential for using the site."
+    db.insert_stub(conn, make_stub("7"), baseline=False)
+    db.update_detail(conn, "/publ/work7", PaperDetail(abstract=stored))
+    conn.execute("UPDATE papers SET parser = '31' WHERE path = '/publ/work7'")
     conn.commit()
     assert "/publ/work7" in db.needs_detail(conn, 5)
     use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))
