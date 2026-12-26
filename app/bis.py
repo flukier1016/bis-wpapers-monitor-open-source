@@ -485,25 +485,27 @@ _GATE = re.compile(
 )
 
 
-# A short page about JavaScript, cookies, or cookie consent is a gate unless it
-# makes a research claim. A paper can mention those words without asking the visitor.
-_FEATURE_WORD = re.compile(r"\b(?:javascript|js|cookies?)\b")
-_CONTROL = re.compile(
-    r"\b(?:enable|enabling|enabled|allow|allowing|allowed|accept|accepting|accepted|"
-    r"permit|permitted|activate|authorize|unblock|consent|agree|turn|turned|switch|switched|opt|"
-    r"require|requires|required|necessary|needs?|blocked|disabled|off|without|"
-    r"needs? enabling|needs? accepting|needs? allowing)\b"
+# A short page is a gate when it addresses the visitor or the browser.
+# A short page is a finding when a firm, household, bank, or similar subject
+# makes a research claim. A finding word must not save a visitor instruction.
+_BROWSER_TOPIC = re.compile(
+    r"\b(?:javascript|js|scripts?|scripting|cookies?|local storage|site data)\b"
 )
-_BANNER = re.compile(
-    r"\b(?:cookie consent|consent to (?:the use of )?cookies?|agree to (?:the use of )?cookies?|"
-    r"opt in(?: to)? cookies?|necessary cookies|uses cookies|used on this|"
-    r"we use cookies|cookie (?:settings|preferences)|"
-    r"(?:manage|update|review) (?:your )?(?:cookie )?(?:preferences|settings))\b"
+_ECON_SUBJECT = re.compile(
+    r"\b(?:firms?|households?|banks?|investors?|retailers?|shops?|consumers?|"
+    r"borrowers?|lenders?|applicants?|customers?|surveys?|laws?|countries|"
+    r"payment apps?|payment pages?|online shops?)\b"
 )
-_FINDING = re.compile(
-    r"\b(?:ask whether|changes?|changed|raises?|raised|falls?|fell|measur\w*|"
-    r"predicts?|affects?|increases?|reduces?|lowers?|estimates?|stud(?:y|ies)|"
-    r"demand|prices?|wages?|advertising|disclosure|conversion)\b"
+_RESEARCH = re.compile(
+    r"\b(?:ask whether|examine whether|asks? households|measur\w*|differ|changes?|"
+    r"raises?|falls?|predicts?|reduces?|lowers?|widespread|remain|often|"
+    r"field experiment|stud(?:y|ies)|estimates?|buy more|collect more)\b"
+)
+_IMPERATIVE = re.compile(
+    r"^(?:please |kindly |ok,? )?(?:enable|allow|accept|decline|deny|refuse|reject|"
+    r"permit|activate|authorize|unblock|consent|agree|manage|save|update|review|"
+    r"confirm|turn|switch|select|choose|opt|whitelist)\b|"
+    r"^(?:please |kindly )?(?:click|tap)(?=\s|$)"
 )
 _CHECK_GATE = re.compile(
     r"\b(?:security|bot) check\b|"
@@ -511,16 +513,43 @@ _CHECK_GATE = re.compile(
 )
 
 
+def _visitor_instruction(folded: str) -> bool:
+    """The page tells the visitor or the browser what to do."""
+    if _IMPERATIVE.search(folded):
+        return True
+    if re.search(r"\b(?:you|your)\b", folded) and (
+            _BROWSER_TOPIC.search(folded) or re.search(r"\b(?:privacy|consent|cookies?)\b", folded)):
+        return True
+    if re.search(r"\b(?:please|kindly)\b", folded) and _BROWSER_TOPIC.search(folded):
+        return True
+    if re.search(r"\b(?:users|visitors) (?:must|should|need to|have to)\b", folded):
+        return True
+    if re.search(r"\b(?:required|must) to (?:view|see|continue)\b", folded):
+        return True
+    return False
+
+
+def _research_claim(folded: str) -> bool:
+    return bool(_ECON_SUBJECT.search(folded) or _RESEARCH.search(folded))
+
+
 def _browser_or_consent_gate(folded: str) -> bool:
     """A short visitor instruction, browser requirement, blocked setting, or cookie banner."""
-    if _FINDING.search(folded):
-        return False
-    if _FEATURE_WORD.search(folded) and _CONTROL.search(folded):
+    if _visitor_instruction(folded):
         return True
-    if _BANNER.search(folded):
+    if _research_claim(folded):
+        return False
+    if _BROWSER_TOPIC.search(folded):
+        return True
+    if re.search(r"\bcontinue\b", folded) and re.search(r"\b(?:accept|consent|agree)\w*\b", folded):
+        return True
+    if re.search(r"\b(?:cookie|privacy) (?:notice|banner|choices|preferences|settings)\b", folded):
+        return True
+    if re.search(r"\b(?:we value your privacy|strictly necessary|only essential cookies)\b", folded):
         return True
     return bool(re.fullmatch(
-        r"(?:please )?(?:manage|update|review) (?:your )?(?:cookie )?(?:preferences|settings)(?: to continue)?\.?",
+        r"(?:please )?(?:manage|update|review|save|confirm) (?:your )?(?:cookie |privacy )?"
+        r"(?:preferences|settings|choices)(?: to continue)?\.?",
         folded,
     ))
 
