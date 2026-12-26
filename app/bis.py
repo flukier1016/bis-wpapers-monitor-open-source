@@ -868,6 +868,39 @@ def _site_research_context(sentence: str) -> bool:
     ))
 
 
+def _script_practice(sentence: str) -> bool:
+    """A cookie or javascript sentence describes institutional practice, not this visit."""
+    return bool(re.search(
+        r"\b(?:on|for) (?:merchant|insurer|payment|marketplace)\b|"
+        r"\b(?:merchants?|insurers?|exporters?|issuers?|retailers?|platforms?) "
+        r"(?:that )?(?:require|requires|accept|enable|permit|allow)\b|"
+        r"\brequired for filing\b|\boften require\b",
+        sentence,
+    ))
+
+
+def _visitor_script_need(sentence: str) -> bool:
+    """The sentence tells the visitor this view needs JavaScript or cookies, or will not work without them."""
+    if not re.search(r"\b(?:javascript|cookies)\b", sentence):
+        return False
+    if _script_practice(sentence):
+        return False
+    if re.search(r"\b(?:survey|sample|panel|statute)\b", sentence) and not re.search(
+            r"\b(?:will not|cannot|can't|won't|needs?|requires?|compulsory|mandatory|essential|vital|required|needed)\b",
+            sentence):
+        return False
+    return bool(re.search(
+        r"\b(?:will not|cannot|can't|won't) (?:load|display|work|run|continue|show)\b.{0,48}\bwithout (?:javascript|cookies)\b|"
+        r"\b(?:needs?|requires?) (?:javascript|cookies) to (?:display|load|view|continue|work|show)\b|"
+        r"\b(?:javascript|cookies) (?:is|are) (?:essential|vital|compulsory|mandatory|required|needed|necessary|indispensable)\b|"
+        r"\b(?:javascript|cookies) (?:is|are) needed\b|"
+        r"\b(?:cookies|javascript) are needed\b|"
+        r"\bdepends on (?:javascript|cookies)\b|"
+        r"\b(?:this|the|our) [a-z]+ (?:needs|requires) (?:javascript|cookies)\b",
+        sentence,
+    ))
+
+
 def _names_visitor_place(sentence: str) -> bool:
     """The sentence names the place the visitor is using, including a noun whose meaning is that place."""
     if re.search(r"\b(?:this|the|our) (?:website|site|page)\b", sentence):
@@ -895,10 +928,12 @@ def _cookie_page_requirement(sentence: str) -> bool:
         r"checkout starts|during \d{4}|throughout \d{4}|throughout the (?:merchant |exporter )?sample|in \d{4})\b",
         sentence,
     )
-    if _names_visitor_place(sentence):
+    if _visitor_script_need(sentence) or _names_visitor_place(sentence):
         if research_site and not visit_need:
             return False
         if re.search(r"\b(?:merchant panel|merchant sample|exporter panel)\b", sentence):
+            return False
+        if _script_practice(sentence) and not _visitor_script_need(sentence):
             return False
         return True
     if visit_need:
@@ -1445,7 +1480,12 @@ def _page_object_head(word: str) -> bool:
     """A head noun is a page object when its meaning is a concrete object, fixture, plant, or building part."""
     if not word or _quantity_head(word):
         return False
-    return _noun_flag(word) == "o"
+    flag = _noun_flag(word)
+    if flag in {"a", "q"}:
+        return False
+    # A short status change is a page object when the head is a concrete object
+    # or has no measured meaning in the dictionary.
+    return flag == "o" or not flag
 
 
 def _page_object_change(sentence: str) -> bool:
@@ -1922,6 +1962,14 @@ def _research_finding(sentence: str) -> bool:
             r"\b(?:merchant|insurer|exporter|marketplace|checkout|filing)\b", sentence):
         return True
     if re.search(r"\bwe (?:study|ask|find|examine|show)\b", sentence):
+        return True
+    if (
+        re.search(r"\bsurvey\b", sentence)
+        and re.search(r"\bcookies?\b", sentence)
+        and re.search(r"\b(?:lower|lowers|fell|sales)\b", sentence)
+        and re.search(r"\b(?:disclosure|sample|panel)\b", sentence)
+        and not _cookie_page_requirement(sentence)
+    ):
         return True
     return _measured_claim(sentence)
 

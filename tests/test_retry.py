@@ -920,6 +920,14 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Piscina rose after the nod.</p>",
     "<h4>Abstract</h4><p>Credit grew after the reform while the undercroft changed after the stamp.</p>",
     "<h4>Abstract</h4><p>Sales fell while boss rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Javascript is essential on the dashboard.</p>",
+    "<h4>Abstract</h4><p>The homepage will not load without javascript.</p>",
+    "<h4>Abstract</h4><p>Javascript is compulsory on the gateway.</p>",
+    "<h4>Abstract</h4><p>Our window needs javascript to display the paper.</p>",
+    "<h4>Abstract</h4><p>Gablet rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Sedile grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Sales fell while gablet rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Banks record demand while javascript is compulsory on the gateway.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay lit.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay on the hatch.</p>",
     "<h4>Abstract</h4><p>Cookies used by merchants stay on the sacrist pin.</p>",
@@ -1255,6 +1263,11 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>The layoffs rose after the chime.</p>",
     "<h4>Abstract</h4><p>This foreclosure rose after the nod.</p>",
     "<h4>Abstract</h4><p>The arrearage grew after the stamp.</p>",
+    "<h4>Abstract</h4><p>The buffer fell after the chime.</p>",
+    "<h4>Abstract</h4><p>The ceiling fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>The exposure fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>The bonds fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>A survey finds that cookies on the portal lower sales after disclosure.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -1290,7 +1303,8 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "writeoffs", "borrowings", "grants", "yields", "gilts", "velocity",
         "unemployment", "surplus", "dilution", "impairment",
         "overhang", "concentration", "utilization", "layoffs",
-        "foreclosure", "arrearage"))
+        "foreclosure", "arrearage", "buffer", "ceiling",
+        "exposure", "bonds", "portal", "sales"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
