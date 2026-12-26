@@ -1179,8 +1179,8 @@ def _research_subject(sentence: str) -> bool:
 
 def _research_outcome(sentence: str) -> bool:
     """The sentence reports a measured change, delay, cost, or recovery."""
-    if re.search(r"\bfall(?:s)?\s+into\b", sentence):
-        without_motion = re.sub(r"\bfall(?:s)?\s+into\b", " ", sentence)
+    if re.search(r"\bfall(?:s|en)?\s+into\b|\bfell\s+into\b", sentence):
+        without_motion = re.sub(r"\bfall(?:s|en)?\s+into\b|\bfell\s+into\b", " ", sentence)
     else:
         without_motion = sentence
     if re.search(
@@ -1203,23 +1203,38 @@ def _delay_noun(sentence: str) -> bool:
     return bool(re.search(
         r"\b(?:filing|invoice|login[- ]code|card|quote|wait|identity|handset|passcode|claim) delays?\b|"
         r"\bdelays? (?:grew|fell|lengthen|lengthens|rose|at|on|after|among)\b|"
-        r"\b(?:delay|delays|delayed) (?:warehouse |bank |card |harvest )?(?:filings?|releases?|transfers?|openings?|payments?)\b",
+        r"\b(?:delay|delays|delayed) (?:[a-z]+ )?(?:filings?|releases?|transfers?|openings?|payments?)\b",
         sentence,
     ))
 
 
 def _research_quantity(sentence: str) -> bool:
-    """The sentence names a measured quantity, sample, or research setting, not only an actor."""
-    return bool(re.search(
-        r"\b(?:demand|credit|spending|costs?|failures?|ownership|visits|quotes?|deposits?|"
-        r"loans?|invoices?|settlement|incomes?|margins?|spreads?|withdrawals?|arrears?|"
-        r"volumes?|sales|rents?|prices?|wages|inflation|rates?|accounts?|fraud|"
-        r"readers?|balances?|overdrafts?|capital|purchases?|shipments?|defaults?|"
-        r"churn|disputes?|buys|"
-        r"sample|panels?|weights|portals?|websites?|markets?|checkout|"
-        r"advertising|conversion|issuance|transfers?|openings?|completion|chargebacks?)\b",
-        sentence,
-    ))
+    """The sentence reports a change in a measured quantity, not a noun that only appears nearby."""
+    quantity = (
+        r"(?:demand|credit|spending|costs?|failures?|ownership|visits|quotes?|deposits?|"
+        r"invoices?|settlement|incomes?|margins?|spreads?|withdrawals?|arrears?|"
+        r"volumes?|rents?|prices?|wages|inflation|fraud|"
+        r"balances?|overdrafts?|capital|purchases?|shipments?|defaults?|"
+        r"churn|disputes?|buys|issuance|transfers?|openings?|completion|chargebacks?|"
+        r"payrolls?|sales|applications?|purchases?|settlement|checkout|shipments?|closings?|logins?|delays?)"
+    )
+    outcome = (
+        r"(?:fell|fall|falls|rose|rise|grew|grow|changed|change|changes|recover|recovers|"
+        r"lengthened|lengthen|delayed|sold|spent|sell|sells|lost|lose|"
+        r"raise|raises|raised|lower|lowers|lowered|reduce|reduces|reduced|"
+        r"increase|increases|increased|predict|predicts|delay|delays|speeds|shifts|shifted)"
+    )
+    if re.search(rf"\b{quantity}\b(?:\s+still)?\s+{outcome}\b", sentence):
+        return True
+    if re.search(rf"\b(?:demand|incomes?|payrolls?|volumes?)\b(?:\s+\w+){{0,3}}\s+(?:still\s+)?{outcome}\b", sentence):
+        return True
+    if re.search(rf"\b{outcome}\s+(?:(?:the|a|an|measured|payment|retail|account|repeat|merchant|online|later|first|mortgage|exporter|customs|remittance|card|customer)\s+){{0,3}}{quantity}\b", sentence):
+        return True
+    if re.search(r"\b(?:rates|accounts)\b(?:\s+\w+){0,3}\s+(?:still\s+)?(?:fell|fall|rose|grew|changed|differ|differs)\b", sentence):
+        return True
+    if re.search(r"\bissuance\b", sentence) and _research_outcome(sentence):
+        return True
+    return bool(re.search(r"\brepeat (?:buyers|readers|clients)\b", sentence) and _research_outcome(sentence))
 
 
 def _cookie_research(sentence: str) -> bool:
@@ -1228,24 +1243,52 @@ def _cookie_research(sentence: str) -> bool:
         return False
     if not re.search(r"\b(?:cookies?|javascript|consent|privacy)\b", sentence):
         return False
-    if re.search(r"\bcookies (?:are )?used by\b|\btracking cookies\b|\b(?:use|uses|store|stores) cookies\b", sentence):
+    if re.search(r"\bcookies (?:are )?(?:used|stored) by\b|\btracking cookies\b|\b(?:use|uses|store|stores|keep|keeps) cookies\b", sentence):
         return True
     if _located_site_finding(sentence) and re.search(r"\b(?:websites?|sites?|portals?)\b", sentence):
         return True
     if re.search(r"\b(?:widespread|common|together|differ|differs)\b", sentence):
         return True
-    return bool(re.search(
-        r"\b(?:websites?|sites?|portals?|merchant panels?|household panels?|samples?|surveys?|"
-        r"checkout|laws?|countries|country|demand|retailers?|marketplaces?|merchants?|"
-        r"account|experiment|applicants?|quotes?|filings?|login|banners?|pages?|"
-        r"disclosure|privacy|households?)\b",
-        sentence,
-    ))
+    if (_research_actor(sentence) or re.search(r"\b(?:households?|surveys?|apps?|platforms?|issuers?)\b", sentence)) and re.search(
+            r"\b(?:permit|allow|accept|enable|need|needs|consent to)\b.+\b(?:cookies?|javascript|consent)\b|"
+            r"\b(?:cookies?|javascript|consent)\b.+\b(?:permit|allow|accept|enable|need)\b|"
+            r"\brequire(?:s|d)? cookies\b",
+            sentence,
+        ) and not re.search(r"\b(?:ask|asks|asked) for\b|\bkeep(?:s)? a consent\b|\brecord(?:s|ed)? consent at\b|\bcookie consent at\b", sentence):
+        return True
+    if re.search(r"\b(?:cookie tracking|tracking cookies)\b", sentence) and re.search(r"\b(?:disclosure|privacy|household)\b", sentence):
+        return True
+    if re.search(r"\b(?:often|must) require cookies\b|\brequire cookies (?:before|to|during|after)\b", sentence):
+        return True
+    if re.search(r"\b(?:record|keep|check|verify|confirm)(?:s|ed)? (?:your )?(?:cookie )?(?:consent|preference|choices)\b", sentence) and re.search(
+            r"\b(?:file|files|openings?|account|quotes?|checkout)\b", sentence):
+        return True
+    if re.search(r"\brequires cookie consent\b", sentence) and re.search(r"\b(?:file|files|checkout|opening)\b", sentence):
+        return True
+    if re.search(r"\b(?:cookies?|consent)\b", sentence) and re.search(r"\b(?:after a (?:law|statute|rule)|after consent|before checkout|during account)\b", sentence):
+        return True
+    if re.search(r"\bshow(?:s|ed)? (?:your )?consent status\b", sentence):
+        return True
+    if re.search(r"\bcookie banners\b", sentence) and (_research_actor(sentence) or _research_outcome(sentence)):
+        return True
+    if re.search(r"\b(?:websites?|sites?|portals?)\b", sentence) and re.search(
+            r"\b(?:require|requires|use|uses|need|needs|permit|allow|accept|enable)\b.+\b(?:cookies?|javascript)\b|"
+            r"\b(?:cookies?|javascript)\b.+\b(?:required|necessary)\b",
+            sentence,
+        ) and re.search(r"\b(?:often|across|among|during|throughout|sample|panel|survey|in \d{4}|before (?:login|checkout)|after)\b", sentence):
+        return True
+    return bool(
+        _research_outcome(sentence)
+        and re.search(r"\b(?:cookies?|consent|privacy|javascript)\b", sentence)
+        and re.search(r"\b(?:samples?|surveys?|panels?|households?|laws?|countries|disclosure)\b", sentence)
+    )
 
 
 def _research_measure(sentence: str) -> bool:
     """The sentence names a research subject the measured change is about."""
     if _wait_noun(sentence) or _delay_noun(sentence) or _research_quantity(sentence):
+        return True
+    if re.search(r"\b(?:sample|panels?|weights)\b", sentence) and _research_outcome(sentence):
         return True
     if re.search(r"\bmembers only\b", sentence) and _research_outcome(sentence):
         return True
@@ -1443,7 +1486,7 @@ def _measured_claim(sentence: str) -> bool:
     if re.search(r"\bidentifies\b", sentence) and re.search(r"\brepeat (?:buyers?|purchases?|buys)\b", sentence) and _research_declarative(sentence):
         return True
     if re.search(
-        r"\b(?:we (?:study|ask|find|examine|show|investigate|argue|offer|use|identify))\b",
+        r"\b(?:we (?:will )?(?:study|ask|find|examine|show|investigate|argue|offer|use|identify))\b",
         sentence,
     ) or (_academic_you(sentence) and _research_outcome(sentence)):
         return True
@@ -1474,20 +1517,18 @@ def _measured_claim(sentence: str) -> bool:
         return True
     if re.search(r"\bshows\b", sentence) and _research_declarative(sentence) and not sentence.startswith("show ") and (
             _research_outcome(sentence) or _research_measure(sentence) or _cookie_research(sentence)
-            or re.search(r"\brepeat visits\b", sentence)):
+            or re.search(r"\brepeat (?:visits|buyers|applicants|purchases)\b", sentence)):
         return True
     if _research_declarative(sentence) and re.search(
             r"\b(?:identifiers?|certificates?|filings?)\b", sentence) and (
             (_research_outcome(sentence) and _research_measure(sentence))
             or _cookie_research(sentence)
-            or re.search(r"\b(?:quotes?|customs|browser|exporter|certificate)\b", sentence)):
+            or re.search(r"\b(?:preparing|check|confirm|verify)\b.+\b(?:filings?|identifiers?|quotes?)\b", sentence)):
         return True
     if _research_subject(sentence) and re.search(r"\bcan take\b", sentence) and _research_declarative(sentence):
         return True
     if _research_subject(sentence) and _research_declarative(sentence) and re.search(
             r"\b(?:series|wages|inflation|expectations|capital|shock|reform|default)\b", sentence):
-        return True
-    if re.search(r"\bloans?\b", sentence) and re.search(r"\b(?:cookies?|consent)\b", sentence) and _research_declarative(sentence):
         return True
     words = re.findall(r"[a-z0-9'-]+", sentence)
     return len(words) >= 8 and bool(re.search(
@@ -1565,7 +1606,8 @@ def _protected_research(sentence: str) -> bool:
 
 def _notice_clause(clause: str, whole: str = "") -> bool:
     """A while or until clause is a notice when it is not itself a research finding."""
-    if whole and _academic_you(whole) and _research_outcome(whole) and re.match(r"^(?:if|when) you\b", clause):
+    if whole and _academic_you(whole) and _research_outcome(whole) and (
+            re.match(r"^(?:if|when) you\b", clause) or re.search(r"\b(?:filings?|sample|panel)\b", clause)):
         return False
     return (
         _addresses_visitor(clause) or _page_status(clause) or _session_notice(clause)
@@ -1574,6 +1616,12 @@ def _notice_clause(clause: str, whole: str = "") -> bool:
         or (
             not _research_finding(clause)
             and not (_research_outcome(clause) and _research_measure(clause))
+            and not (
+                whole
+                and _measured_research(whole)
+                and _cookie_research(clause)
+                and not _gate_sentence(clause)
+            )
             and not re.search(r"\b(?:spread|tighten|tightened)\b", clause)
             and not (
                 _research_actor(clause)

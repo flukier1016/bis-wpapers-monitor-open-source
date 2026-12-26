@@ -687,6 +687,19 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Payments hold certificates at the hatch.</p>",
     "<h4>Abstract</h4><p>Shops record consent at the brass rail.</p>",
     "<h4>Abstract</h4><p>Merchants keep filings at the night desk.</p>",
+    "<h4>Abstract</h4><p>Retailers ask for cookie consent at the hatch.</p>",
+    "<h4>Abstract</h4><p>The consent page stays on the banner.</p>",
+    "<h4>Abstract</h4><p>Merchants record consent at login.</p>",
+    "<h4>Abstract</h4><p>The vestibule lamp rose after demand.</p>",
+    "<h4>Abstract</h4><p>Merchants keep a consent slip on the page.</p>",
+    "<h4>Abstract</h4><p>The loan desk asks for cookie consent.</p>",
+    "<h4>Abstract</h4><p>Payments present a certificate at the hatch.</p>",
+    "<h4>Abstract</h4><p>Customs files a certificate at the stile.</p>",
+    "<h4>Abstract</h4><p>The browser asks for a certificate.</p>",
+    "<h4>Abstract</h4><p>The lobby rate rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Account lights changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>Reader boards rose after the chime.</p>",
+    "<h4>Abstract</h4><p>Sales slips fell into the lower tray.</p>",
     "<h4>Abstract</h4><p>Our partners use cookies.</p>",
     "<h4>Abstract</h4><p>Still loading.</p>",
     "<h4>Abstract</h4><p>Our systems have detected unusual traffic from your computer network.</p>",
@@ -857,6 +870,8 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>Growers you follow sell less after disclosure.</p>",
     "<h4>Abstract</h4><p>The paper shows that growers you follow sell less after disclosure.</p>",
     "<h4>Abstract</h4><p>The paper shows that firms you follow sell less after disclosure.</p>",
+    "<h4>Abstract</h4><p>Notaries lost repeat clients when login codes delayed court filings.</p>",
+    "<h4>Abstract</h4><p>Shippers lost repeat buyers when login codes delayed orchard releases.</p>",
     "<h4>Abstract</h4><p>Municipal bond spreads fell after the statute.</p>",
     "<h4>Abstract</h4><p>Pension fund withdrawals rose after the funding shock.</p>",
     "<h4>Abstract</h4><p>Payment verification required by correspondent banks raises the cost of cross-border remittances. Identity verification by banks reduces fraud in retail payments and changes who can open an account. Cookie consent changes measured demand after a privacy statute.</p>",
@@ -879,7 +894,8 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "atm", "portal", "buyer", "panel", "handset",
         "farm", "municipal", "pension", "customs",
         "queues", "survey", "disclosure", "statute",
-        "payrolls", "landlords", "growers", "sell less"))
+        "payrolls", "landlords", "growers", "sell less",
+        "notaries", "orchard", "clients"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
