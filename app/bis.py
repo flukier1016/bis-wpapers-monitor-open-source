@@ -492,7 +492,8 @@ _GATE = re.compile(
 _ACTION = (
     r"enable|allow|accept|decline|deny|refuse|reject|permit|activate|authorize|"
     r"unblock|consent|agree|manage|save|update|review|confirm|turn|switch|"
-    r"select|choose|opt|whitelist|close"
+    r"select|choose|opt|whitelist|close|reload|refresh|customize|customise|"
+    r"press|hold"
 )
 _FEATURE = r"(?:javascript|js|scripts?|scripting|cookies?|local storage|site data|browser)"
 _CHECK_GATE = re.compile(
@@ -510,7 +511,7 @@ def _command_core(sentence: str) -> str:
     text = sentence
     text = re.sub(
         r"^(?:to (?:continue|view|see|access|open)(?: this (?:page|site|publication))?,?\s+|"
-        r"before (?:continuing|viewing),?\s+|"
+        r"before \w+,?\s+|"
         r"in order to continue,?\s+|"
         r"continue after (?:you )?(?:enable|enabling|allow|allowing|accept|accepting)\s+)",
         "",
@@ -526,7 +527,8 @@ def _command_core(sentence: str) -> str:
 def _visitor_instruction(sentence: str) -> bool:
     """The sentence tells the visitor to do something."""
     core = _command_core(sentence)
-    if re.match(rf"(?:{_ACTION})\b", core) or re.match(r"(?:click|tap)(?=\s|$)", core):
+    noun_use = re.match(rf"(?:{_ACTION})\s+(?:rates?|lists?|of|shares?|ratios?)\b", core)
+    if (re.match(rf"(?:{_ACTION})\b", core) and not noun_use) or re.match(r"(?:click|tap)(?=\s|$)", core):
         return True
     if re.search(r"\bmake sure\b", sentence) and re.search(rf"\b{_FEATURE}\b", sentence):
         return True
@@ -534,6 +536,9 @@ def _visitor_instruction(sentence: str) -> bool:
         rf"\b(?:must|should|need to|needs to|have to|has to)\s+(?:be\s+)?"
         rf"(?:{_ACTION}|enabled|allowed|accepted|permitted|activated|switched|turned|on|off|active)\b",
         sentence,
+    ) and (
+        re.search(r"\b(?:you|users|visitors|customers)\b", sentence)
+        or re.search(r"\b(?:this (?:site|page|website)|to (?:view|see|continue|access|open))\b", sentence)
     ):
         return True
     if re.search(r"\bneeds? (?:enabling|accepting|allowing)\b", sentence):
@@ -546,7 +551,14 @@ def _visitor_instruction(sentence: str) -> bool:
         return True
     if re.search(r"\bask that you\b", sentence):
         return True
+    if re.search(rf"\b(?:asked|asks?) (?:visitors |users |you )?to (?:{_ACTION})\b", sentence):
+        return True
     if re.search(r"\b(?:required|must|necessary) to (?:view|see|continue|access|open)\b", sentence):
+        return True
+    if re.search(r"\b(?:javascript|js|cookies?) enablement required\b|\benablement required\b", sentence):
+        return True
+    if re.search(r"\bonce (?:javascript|js|cookies?) (?:is|are) (?:on|enabled)\b", sentence) and re.search(
+            r"\b(?:page|site|website) will load\b", sentence):
         return True
     if re.search(r"\bcontinue\b", sentence) and re.search(r"\b(?:accept|consent|agree)\w*\b", sentence):
         return True
@@ -568,21 +580,74 @@ def _banner_acknowledgement(sentence: str) -> bool:
         return True
     if re.fullmatch(r"by continuing you agree(?: to cookies)?", sentence):
         return True
-    return bool(re.fullmatch(
-        r"(?:strictly )?(?:only )?(?:necessary|essential)(?: cookies)?(?: only)?",
+    if re.fullmatch(r"(?:strictly )?(?:only )?(?:necessary|essential)(?: cookies)?(?: only)?", sentence):
+        return True
+    if re.fullmatch(r"only [\w-]+ cookies", sentence):
+        return True
+    if re.search(r"\bcookie policy\b|\bcontinuing constitutes consent\b", sentence):
+        return True
+    if re.match(r"^i (?:accept|agree|consent)\b", sentence):
+        return True
+    if re.fullmatch(r"(?:yes,? i agree|no thanks|not now|remind me later|adjust settings)", sentence):
+        return True
+    if re.fullmatch(r"(?:functional|performance|necessary|essential)(?: cookies| only)", sentence):
+        return True
+    if re.search(
+        r"\b(?:preference center|consent manager|learn more about cookies|"
+        r"do not sell my personal information|cookies are enabled for this visit)\b",
         sentence,
-    ))
+    ):
+        return True
+    return False
 
 
 def _interstitial_or_check(sentence: str) -> bool:
-    """A browser check, session check, or wait interstitial."""
-    if re.search(r"\byour browser\b", sentence):
+    """A browser check, session check, or wait interstitial. A research mention of a browser stays."""
+    if re.search(
+        r"\b(?:your|this) browser\b.+\b(?:outdated|unsupported|not supported|"
+        r"does not support|cannot|can't|disabled)\b",
+        sentence,
+    ):
         return True
-    if re.search(r"\b(?:unsupported browser|browser (?:check|verification)|this browser)\b", sentence):
+    if re.search(r"\b(?:unsupported|outdated) browser\b", sentence):
         return True
-    if re.search(r"\bchecking\b.+\b(?:secure|browser|connection)\b", sentence):
+    if re.search(r"\bbrowser (?:compatibility )?(?:check|verification)\b|\bsession check\b", sentence):
         return True
-    if re.search(r"\bplease wait\b|\bverify your session\b|\bverification in progress\b", sentence):
+    if re.search(r"\bchecking\b.+\b(?:secure|browser|connection|session)\b", sentence):
+        return True
+    if re.search(
+        r"\bplease wait\b|\bverif(?:y|ying) (?:your |the )?session\b|"
+        r"\bverification in progress\b|\bsession (?:has )?expired\b",
+        sentence,
+    ):
+        return True
+    if re.search(r"\bpress and hold\b|\bhold the button\b", sentence):
+        return True
+    if len(sentence.split()) <= 8 and re.search(
+        r"^(?:hang tight|almost there|please stand by|stand by|working|stay with us|"
+        r"just a second|hold on|one moment)\b",
+        sentence,
+    ):
+        return True
+    if re.match(
+        r"^(?:redirecting|loading|preparing|checking|validating|verifying|inspecting|confirming)\b",
+        sentence,
+    ):
+        return True
+    if re.search(
+        r"\b(?:browser|session|client|device|request) (?:integrity |environment |compatibility )?"
+        r"(?:check|validation|verification)\b",
+        sentence,
+    ):
+        return True
+    if re.search(
+        r"\b(?:validat|verif|check|inspect|confirm)\w* (?:the |your |this )?(?:browser|session|client|device|request)\b",
+        sentence,
+    ):
+        return True
+    if re.search(r"\b(?:session|request) (?:is being |has )?(?:checked|verified|expired)\b", sentence):
+        return True
+    if re.search(r"\bsecurity verification\b|\bsign in again\b", sentence):
         return True
     return False
 
@@ -604,7 +669,10 @@ def _browser_state(sentence: str) -> bool:
     ):
         return True
     if re.search(r"\b(?:javascript|js|cookies?|scripts?) (?:is|are) (?:off|required|necessary)\b", sentence):
-        return True
+        located = re.search(r"\b(?:required|necessary|needed) (?:on|for)\b", sentence) and not re.search(
+            r"\b(?:this page|this site|this website|to view|to continue)\b", sentence)
+        if not located:
+            return True
     if re.search(r"\bmust have (?:javascript|js|cookies?)\b", sentence):
         return True
     if re.search(r"\b(?:javascript|js|cookies?) required\b|\bconsent required\b", sentence):
@@ -617,14 +685,18 @@ def _browser_state(sentence: str) -> bool:
 def _site_banner(sentence: str) -> bool:
     """The current site is telling the visitor that it uses cookies or tracking."""
     if re.search(
-        r"^(?:this|the) (?:website|site|page|publication|payment page)\b.+"
-        r"\b(?:uses?|needs?|requires?|cannot|will not|can not)\b",
+        r"^(?:this|our) (?:website|site|page|publication|payment page|portal)\b.+"
+        r"\b(?:uses?|stores?|sets?|needs?|requires?|relies|cannot|will not|can not)\b",
         sentence,
     ):
         return True
-    if re.search(r"^(?:we(?: and our partners)?|this site|this website) uses? (?:cookies?|tracking)\b", sentence):
+    if re.search(
+        r"^(?:we(?: and our partners)?|this site|this website|this portal|our site|our website) "
+        r"(?:uses?|stores?|sets?) (?:[\w-]+ )?(?:cookies?|tracking)\b",
+        sentence,
+    ):
         return True
-    if re.search(r"\bcookies (?:help this site|are used on this site)\b", sentence):
+    if re.search(r"\bcookies (?:help this site|are used on this site|are stored on your device)\b", sentence):
         return True
     if re.search(r"\bthis (?:page|site|website) (?:will not work|cannot be displayed)\b", sentence):
         return True
