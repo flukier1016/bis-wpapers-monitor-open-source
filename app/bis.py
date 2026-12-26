@@ -868,6 +868,18 @@ def _site_research_context(sentence: str) -> bool:
     ))
 
 
+def _names_visitor_place(sentence: str) -> bool:
+    """The sentence names the place the visitor is using, including a noun whose meaning is that place."""
+    if re.search(r"\b(?:this|the|our) (?:website|site|page)\b", sentence):
+        return True
+    _noun_tables()
+    places = _VISITOR_PLACES or set()
+    for match in re.finditer(r"\b(?:this|the|our) ([a-z]+)\b", sentence):
+        if match.group(1) in places:
+            return True
+    return False
+
+
 def _cookie_page_requirement(sentence: str) -> bool:
     """A cookie or javascript requirement tells the visitor what this website needs."""
     claim = sentence.rstrip(" .")
@@ -880,10 +892,10 @@ def _cookie_page_requirement(sentence: str) -> bool:
         r"\b(?:merchant panel|merchant sample|exporter panel|panel|sample|survey shows|survey|"
         r"privacy statute|consent statute|statute|measured|conversion|"
         r"households consent|adopted consent|adopt consent|"
-        r"checkout starts|during \d{4}|throughout(?: \d{4}| the)?|in \d{4})\b",
+        r"checkout starts|during \d{4}|throughout \d{4}|throughout the (?:merchant |exporter )?sample|in \d{4})\b",
         sentence,
     )
-    if re.search(r"\b(?:this|the|our) (?:website|site|page)\b", sentence):
+    if _names_visitor_place(sentence):
         if research_site and not visit_need:
             return False
         if re.search(r"\b(?:merchant panel|merchant sample|exporter panel)\b", sentence):
@@ -1337,17 +1349,22 @@ def _change_head(sentence: str) -> str:
 
 _NOUN_FLAGS: dict[str, str] | None = None
 _NOUN_ALIASES: dict[str, str] | None = None
+_VISITOR_PLACES: set[str] | None = None
 
 
 def _noun_tables() -> tuple[dict[str, str], dict[str, str]]:
     """Load the dictionary meaning of nouns once. The flags say what a noun denotes."""
-    global _NOUN_FLAGS, _NOUN_ALIASES
-    if _NOUN_FLAGS is None or _NOUN_ALIASES is None:
+    global _NOUN_FLAGS, _NOUN_ALIASES, _VISITOR_PLACES
+    if _NOUN_FLAGS is None or _NOUN_ALIASES is None or _VISITOR_PLACES is None:
         flags: dict[str, str] = {}
         aliases: dict[str, str] = {}
+        places: set[str] = set()
         path = os.path.join(os.path.dirname(__file__), "noun_meaning.txt.gz")
         with gzip.open(path, "rt", encoding="utf-8") as handle:
             for line in handle:
+                if line.startswith("# visitor-place "):
+                    places.add(line.split()[-1])
+                    continue
                 if not line.strip() or line.startswith("#"):
                     continue
                 word, flag = line.split()
@@ -1355,7 +1372,7 @@ def _noun_tables() -> tuple[dict[str, str], dict[str, str]]:
                     aliases[word] = flag[1:]
                 else:
                     flags[word] = flag
-        _NOUN_FLAGS, _NOUN_ALIASES = flags, aliases
+        _NOUN_FLAGS, _NOUN_ALIASES, _VISITOR_PLACES = flags, aliases, places
     return _NOUN_FLAGS, _NOUN_ALIASES
 
 
@@ -1387,6 +1404,8 @@ def _noun_flag(word: str) -> str:
             found.append(flags[aliases[candidate]])
     if "q" in found:
         return "q"
+    if "o" in found:
+        return "o"
     return found[0] if found else ""
 
 
