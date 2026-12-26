@@ -113,7 +113,7 @@ PAPER_ADDED_COLUMNS = {
 
 # 解析器的版本，按论文记。改进之后加一，旧版本存下的论文就会分批重抓一遍。
 # 不能整库只记一个：退回旧版本用一阵子再升级时，中间入库的那些就认不出来了
-PARSER_VERSION = "2"
+PARSER_VERSION = "3"
 # 有摘要，但是旧解析器存的：它只认 h3/h4 小标题，WP1380 这样用 h2 的只存下了一段；也不收 Topics
 _OUTDATED = f"(detail_fetched = 1 AND parser != '{PARSER_VERSION}')"
 # 论文页常常分几次才挂全：有时先有一段正文，过几天才有别的段落、PDF 或 JEL。缺着哪样，两个月内每次检查都再看看

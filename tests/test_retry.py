@@ -240,6 +240,20 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
         assert (client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs") != bis.PaperDetail()) is accepted
 
 
+@pytest.mark.parametrize("body", [
+    "<p>The Bank for International Settlements website is undergoing scheduled maintenance. Please try again later.</p>",
+    "<h4>Abstract</h4><p>Access denied. You do not have permission to view this page.</p>",
+    "<h4>Abstract</h4><p>Please verify that you are a human before continuing.</p>",
+    "<h4>Focus</h4><p>We are experiencing technical difficulties. Please try again later.</p>",
+])
+def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> None:
+    """维护页、拒绝访问和人机验证也会写着刊号。存成摘要之后，这篇就不会再去补真正的摘要。"""
+    text = f'<div class="publication-sidebar__tags">BIS Working Paper 1400</div><div class="text__component">{body}</div>'
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=text)))
+    with session, bis.BisClient(session) as client:
+        assert not client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs").has_summary
+
+
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
     """跳转目标由对方的网站说了算：不跟到别处去，更不能替它去访问内网地址。"""
     asked = []

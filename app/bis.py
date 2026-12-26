@@ -434,15 +434,45 @@ def _sidebar_topics(soup: BeautifulSoup) -> list[str]:
     return []
 
 
+_ERROR_PAGE = (
+    "technical difficulties",
+    "service unavailable",
+    "temporarily unavailable",
+    "scheduled maintenance",
+    "undergoing maintenance",
+    "access denied",
+    "verify that you are a human",
+    "verify you are a human",
+    "are you a human",
+)
+
+
+def _folded(text: str) -> str:
+    return " ".join((text or "").casefold().split())
+
+
+def _error_phrase(text: str) -> bool:
+    folded = _folded(text)
+    return bool(folded) and any(phrase in folded for phrase in _ERROR_PAGE)
+
+
 def _interstitial(text: str) -> bool:
     """A BIS error page repeats one short sentence. A real abstract does not."""
-    folded = " ".join((text or "").casefold().split())
+    folded = _folded(text)
     if not folded:
         return False
-    if "technical difficulties" in folded or "service unavailable" in folded or "temporarily unavailable" in folded:
+    if _error_phrase(text):
         return True
     sentence = folded.split(".")[0].strip()
     return bool(sentence) and folded.count(sentence) >= 3 and len(sentence) < 80
+
+
+def _error_page(detail: PaperDetail) -> bool:
+    """Error wording can sit under a section heading. A repeated sentence only counts when the page has no paper sections."""
+    if any(_error_phrase(getattr(detail, name)) for name in ("focus", "contribution", "findings", "abstract")):
+        return True
+    unlike_a_paper = not (detail.focus or detail.contribution or detail.findings)
+    return unlike_a_paper and _interstitial(detail.abstract)
 
 
 def parse_publication_detail(page_html: str) -> PaperDetail:
@@ -491,9 +521,16 @@ def parse_publication_detail(page_html: str) -> PaperDetail:
     return detail
 
 
+_NOT_PAPER = re.compile(r"appendix|supplement|(?:^|[-_])supp(?:[-_.]|$)")
+
+
+def _not_the_paper(path: str) -> bool:
+    return bool(_NOT_PAPER.search(path))
+
+
 def _read_pdf_link(soup: BeautifulSoup, detail: PaperDetail) -> None:
     """论文的 PDF 地址和页数。页面上还可能有别的 PDF：附录、年报、使用条款。"""
-    found: list[tuple[tuple[bool, bool], str, int | None]] = []
+    found: list[tuple[tuple[bool], str, int | None]] = []
     for a in soup.select("a[href]"):
         url = urljoin(config.BIS_BASE, a["href"])
         if not _same_host(url) or not (path := urlparse(url).path.lower()).endswith(".pdf"):
@@ -505,9 +542,12 @@ def _read_pdf_link(soup: BeautifulSoup, detail: PaperDetail) -> None:
         # 标着「PDF (0 Pages)」，实际 404。宁可不要 PDF 地址，也不存一个死链
         if pages == 0 or (named and detail.series and named.group(1) != detail.series):
             continue
+        # 附录和补充材料不是论文本身。文件名里没有 appendix 的 supplement 也一样
+        if _not_the_paper(path):
+            continue
         # 名字里没有刊号的，要像论文那样标着「PDF (89 Pages)」或者「PDF」才算
         if named or label.startswith("PDF"):
-            found.append((("appendix" not in path, bool(named)), url, pages))
+            found.append(((bool(named),), url, pages))
             # 侧栏没写刊号时以文件名为准，好核对这一页是不是这篇论文的
             detail.series = detail.series or (named.group(1) if named else "")
     if found:
@@ -803,8 +843,8 @@ class BisClient:
             if expected and detail.series != expected and (detail.series or moved or unlike_a_paper):
                 log.warning(_("Rejected paper page %s: it names WP%s, not %s"), response.url, detail.series or "?", path)
                 return PaperDetail()
-            # A 200 error page can name the paper and still be nobody's abstract.
-            if unlike_a_paper and _interstitial(detail.abstract):
+            # A 200 error page can name the paper, and can even carry a section heading.
+            if _error_page(detail):
                 log.warning(_("Rejected paper page %s: the body is not the paper"), response.url)
                 return PaperDetail()
             return detail
@@ -817,6 +857,9 @@ class BisClient:
             if response.url.path.startswith("/publications/"):
                 moved = parse_publication_detail(response.text)
                 if expected and moved.series == expected:
+                    if _error_page(moved):
+                        log.warning(_("Rejected paper page %s: the body is not the paper"), response.url)
+                        return PaperDetail()
                     return moved
                 log.warning(
                     _("Rejected redirect of %s to %s: the page names WP%s"),
