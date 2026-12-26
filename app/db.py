@@ -856,22 +856,39 @@ def sending_external(conn: sqlite3.Connection) -> sqlite3.Row | None:
     ).fetchone()
 
 
+def unreported_paths(conn: sqlite3.Connection, delivery: sqlite3.Row) -> list[str]:
+    """Paths of this delivery whose papers are still waiting to be reported."""
+    found = []
+    for path in json.loads(delivery["paths"] or "[]"):
+        paper = get_paper(conn, path)
+        if paper is not None and paper["reported_at"] is None:
+            found.append(path)
+    return found
+
+
 def waiting_external(conn: sqlite3.Connection) -> sqlite3.Row | None:
-    """The external digest that still has unreported papers. A leftover row whose papers are already reported is closed."""
+    """The external digest that still has unreported papers. Already reported papers are taken off the row."""
+    close_reported_external(conn)
     row = sending_external(conn)
-    if row is None:
-        return None
-    if has_unreported(conn, row):
+    if row is None or has_unreported(conn, row):
         return row
     settle_delivery(conn, row["id"], "sent", "The papers of this digest were already reported")
     return None
 
 
 def close_reported_external(conn: sqlite3.Connection) -> None:
-    """Close an external delivery whose papers a late confirmation has already marked."""
-    for row in conn.execute("SELECT * FROM deliveries WHERE status = 'sending' AND channel = 'external'"):
-        if not has_unreported(conn, row):
+    """Close an external delivery whose papers a late confirmation has already marked.
+
+    A newer delivery can also hold a paper that is still unreported. Those papers stay; the reported ones come off.
+    """
+    for row in conn.execute("SELECT * FROM deliveries WHERE status = 'sending' AND channel = 'external'").fetchall():
+        left = unreported_paths(conn, row)
+        paths = json.loads(row["paths"] or "[]")
+        if not left:
             settle_delivery(conn, row["id"], "sent", "The papers of this digest were already reported")
+        elif left != paths:
+            conn.execute("UPDATE deliveries SET paths = ? WHERE id = ?",
+                         (json.dumps(left, ensure_ascii=False), row["id"]))
 
 
 def mailed_since(conn: sqlite3.Connection, moment: datetime) -> bool:

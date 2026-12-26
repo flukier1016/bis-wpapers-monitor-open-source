@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import io
+import json
 import re
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -539,6 +540,26 @@ def test_a_late_confirmation_closes_the_digest_opened_after_the_restart(relay) -
         assert db.get_paper(store, "/publ/work1400")["reported_at"]
     again = relay.post("/admin/prepare-digest", headers=ADMIN).json()
     assert again["count"] == 0
+
+
+def test_a_late_confirmation_does_not_reissue_a_paper_the_newer_digest_still_holds(relay, monkeypatch) -> None:
+    """旧确认迟到时，新一期里已经报告过的那篇不能再交出去；还没报告的那篇要留下。"""
+    from test_pipeline import FakeClient, make_stub, use_client
+
+    first = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    with db.session() as store:
+        db.reconcile_interrupted(store)
+    use_client(monkeypatch, FakeClient([make_stub("1400", "2026-12-20"), make_stub("1401", "2026-12-21")]))
+    second = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    assert set(second["paths"]) == {"/publ/work1400", "/publ/work1401"}
+    relay.post(f"/admin/confirm-delivery?delivery_id={first['delivery_id']}", headers=ADMIN)
+    again = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    assert again["delivery_id"] == second["delivery_id"]
+    assert again["paths"] == ["/publ/work1401"] and again["count"] == 1
+    with db.session() as store:
+        assert db.get_paper(store, "/publ/work1400")["reported_at"]
+        assert db.get_paper(store, "/publ/work1401")["reported_at"] is None
+        assert json.loads(db.get_delivery(store, second["delivery_id"])["paths"]) == ["/publ/work1401"]
 
 
 def test_overlapping_prepares_hand_out_one_delivery(relay, monkeypatch) -> None:

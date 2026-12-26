@@ -968,7 +968,7 @@ def _require_recipients() -> None:
 
 
 def _external_digest(conn: Any, delivery: Any) -> dict[str, Any]:
-    paths = json.loads(delivery["paths"] or "[]")
+    paths = db.unreported_paths(conn, delivery)
     papers = [db.row_to_dict(row) for path in paths if (row := db.get_paper(conn, path))]
     return {
         "delivery_id": delivery["id"],
