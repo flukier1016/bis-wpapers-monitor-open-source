@@ -857,7 +857,7 @@ def _plural(word: str) -> bool:
 def _located_site_finding(sentence: str) -> bool:
     """A website cookie sentence is a finding when it names a panel, a time, an event, or a survey."""
     return bool(re.search(
-        r"\b(?:in the|for the|before (?:login|checkout)|merchant panel|household panel|"
+        r"\b(?:in the|for the|before (?:login|checkout)|panel|across|merchant panel|household panel|"
         r"survey|shows|finds?|study|after|following|during|throughout|sample|in \d{4}|when|once)\b",
         sentence,
     ) and not re.search(r"\b(?:you|your|visitor|visitors)\b", sentence))
@@ -1086,6 +1086,8 @@ def _consent_gate(sentence: str) -> bool:
             return False
         if re.search(r"\bcookies (?:are )?used by\b|\btracking cookies are used by\b", sentence) and _research_declarative(sentence):
             return False
+        if re.search(r"\b(?:websites?|publishers?|merchants?|banks?) that (?:place|use|store) cookies\b", sentence) and _research_declarative(sentence):
+            return False
         return True
     if re.fullmatch(
         r"(?:performance and analytics|third[- ]party|advertising|analytics|marketing) cookies|"
@@ -1143,10 +1145,12 @@ def _browser_or_consent_gate(folded: str) -> bool:
 
 def _academic_you(sentence: str) -> bool:
     """If you or when you frames a research comparison, not a visitor condition."""
-    return bool(re.search(
-        r"\b(?:if|when) you (?:look|compare|examine|consider|study|read|measure|estimate|condition|split|use)\b",
+    if re.search(
+        r"\b(?:when|once|if) you (?:continue|accept|enable|allow|click|proceed|log|sign|are|need|must)\b",
         sentence,
-    ))
+    ):
+        return False
+    return bool(re.search(r"\b(?:if|when) you [a-z]+\b", sentence))
 
 
 def _addresses_visitor(sentence: str) -> bool:
@@ -1197,11 +1201,6 @@ def _page_status(sentence: str) -> bool:
 
 def _session_notice(sentence: str) -> bool:
     """The sentence describes verification, a one-time code, a QR scan, visit tracking, or content after a check."""
-    if re.search(
-        r"\b(?:fees?|costs?|rates?|adoption|pricing|lengths?|records?|fell|rose|grew|changed|predict)\b",
-        sentence,
-    ) and not re.search(r"\b(?:this visit|to continue|was sent|for this visit)\b", sentence):
-        return False
     return bool(re.search(
         r"\b(?:verification|verifying|validating|validation)\b.+\b(?:visitor|access|session|background|finishes|finished|continues|now)\b|"
         r"\b(?:visitor|access rights|session)\b.+\b(?:verification|validating|validation|verifying)\b|"
@@ -1226,7 +1225,33 @@ def _session_notice(sentence: str) -> bool:
         r"\bcookie consent is required\b|"
         r"\bcookies help (?:remember|improve)\b|"
         r"\btracking is enabled\b|"
-        r"\b(?:we|this site|the site|hosts?) use analytics\b",
+        r"\b(?:we|this site|the site|hosts?) use analytics\b|"
+        r"\b(?:passcode|handset|one[- ]time pin|login code)\b|"
+        r"\b(?:unlock|unlocks|unlocking)\b.+\b(?:challenge|check|shortly)\b|"
+        r"\b(?:manuscript|paper|article|publication|content)\b.+\bunlock|"
+        r"\bgated content\b|"
+        r"\bchallenge must be solved\b|"
+        r"\baccess remains locked\b|"
+        r"\b(?:this|the) browser\b.+\blocked\b|"
+        r"\bsession will refresh\b|\brefresh momentarily\b|"
+        r"\bcookies remember\b|"
+        r"\b(?:document|file|records|abstract|results) (?:will be |are |is )?(?:available|show up|loading|underway)\b|"
+        r"\b(?:almost finished |still )?loading the (?:records|file|document|paper|page|abstract)\b|"
+        r"\b(?:momentarily|in a moment|show up in a moment)\b|"
+        r"\b(?:spinner|server) (?:will|needs|is)\b|"
+        r"\bwindow (?:should |must )?(?:remain|stay) open\b|"
+        r"\b(?:pin|code) was issued\b|\btexted a (?:login )?code\b|"
+        r"\b(?:checking|checked) credentials\b|\bcredentials are being checked\b|"
+        r"\b(?:sign[- ]on|sign on|single sign[- ]on) is pending\b|"
+        r"\bguest access has ended\b|\breauthentication is needed\b|"
+        r"\bcookies are active\b|\bvisit tracking remains\b|"
+        r"\banalytics remain enabled\b|\bremember preferences with cookies\b|"
+        r"\bidentifiers are stored\b|\bcookie acceptance\b|\bbanner choices\b|"
+        r"\btracking remains active\b|"
+        r"\b(?:type|tick) the (?:characters|checkbox)\b|"
+        r"\b(?:headless|scripted) (?:browser|client)\b|"
+        r"\b(?:untrusted network|inspecting traffic)\b|"
+        r"\bconsent remains outstanding\b",
         sentence,
     ))
 
@@ -1249,7 +1274,7 @@ def _measured_claim(sentence: str) -> bool:
     """A subject plus a measured or research claim, not a notice about the current visit."""
     if not _has_subject(sentence) or _session_notice(sentence):
         return False
-    if _located_site_finding(sentence) and re.search(r"\b(?:website|site|sites|portal|portals)\b", sentence):
+    if _located_site_finding(sentence) and re.search(r"\b(?:websites?|sites?|portals?)\b", sentence):
         return True
     if re.search(
         r"\b(?:we (?:study|ask|find|examine|show|investigate|argue|offer|use|identify)|"
@@ -1258,23 +1283,24 @@ def _measured_claim(sentence: str) -> bool:
     ) or _academic_you(sentence):
         return True
     if re.search(
-        r"\b(?:fell|rose|grew|changed|changes|predict|predicts|differ|differs|remain|remains|"
+        r"\b(?:fell|fall|falls|rose|rise|grew|changed|changes|change|predict|predicts|differ|differs|"
         r"delay|delays|raise|raises|lower|lowers|reduce|reduces|increase|increases|"
         r"widespread|common|together|rationed|denied|anchored|recover|recovers|"
-        r"see higher|move together|required on|necessary for|used by|need cookies|"
+        r"see higher|saw fewer|move together|lose|slows|identifies|needs|"
+        r"required on|necessary for|used by|need cookies|"
         r"require cookies|requires cookies|allow cookies|accept cookies|enable cookies)\b",
         sentence,
     ):
         return True
     if not _research_declarative(sentence):
         return False
-    words = re.findall(r"[a-z0-9'-]+", sentence)
-    process_subject = words[0] in {"code", "tracking", "content", "verification", "personalization"} or (
-        words[0] in {"a", "the", "this"} and len(words) > 1 and words[1] in {
-            "code", "tracking", "content", "verification", "system", "portal", "download", "page",
-        }
-    )
-    return not process_subject
+    if re.search(
+        r"\b(?:passcode|handset|spinner|checkbox|headless|scripted client|guest access|"
+        r"reauthentication|banner choices|typed characters)\b",
+        sentence,
+    ):
+        return False
+    return True
 
 
 def _research_finding(sentence: str) -> bool:
@@ -1284,11 +1310,12 @@ def _research_finding(sentence: str) -> bool:
     if _status_wait(sentence) and not (
         _measured_claim(sentence)
         and re.search(r"\b(?:fell|rose|grew|changed|predict|can take|will appear|rationed|in progress|bulletin|shortly after|ready for)\b", sentence)
+        and not re.search(r"\b(?:document|file|records|spinner|server|download|content|access)\b.+\b(?:available|moment|soon|ready|underway)\b", sentence)
         and not sentence.startswith("we will")
         and not re.search(r"\b(?:your |the |this )?(?:paper|page|file|document|publication|download|content|access)\b.+\b(?:load|ready|fetched|being|granted|soon|start)\b", sentence)
     ):
         return False
-    if _located_site_finding(sentence) and re.search(r"\b(?:website|site|sites|portal|portals)\b", sentence):
+    if _located_site_finding(sentence) and re.search(r"\b(?:websites?|sites?|portals?)\b", sentence):
         return True
     if re.search(r"\b(?:required|necessary) (?:on|for)\b", sentence) and re.search(
             r"\b(?:merchant|insurer|exporter|marketplace|checkout|filing)\b", sentence):
@@ -1323,7 +1350,7 @@ def _protected_research(sentence: str) -> bool:
     if _visitor_instruction(sentence) or _addresses_visitor(sentence) or _page_status(sentence) or _session_notice(sentence):
         return False
     if (
-        (_located_site_finding(sentence) and re.search(r"\b(?:website|site|sites|portal|portals)\b", sentence))
+        (_located_site_finding(sentence) and re.search(r"\b(?:websites?|sites?|portals?)\b", sentence))
         or _noun_check(sentence)
         or _wait_noun(sentence)
     ):
@@ -1384,9 +1411,12 @@ def _error_phrase(text: str) -> bool:
     folded = _folded(text)
     if not folded:
         return False
-    return (any(phrase in folded for phrase in _ERROR_PAGE)
-            or bool(_CHALLENGE.search(folded))
-            or _only_an_instruction(text))
+    if any(phrase in folded for phrase in _ERROR_PAGE) or _only_an_instruction(text):
+        return True
+    if _CHALLENGE.search(folded):
+        sentences = _sentences(folded) or [folded]
+        return not all(_research_finding(sentence.replace("[...]", " ").strip() or sentence) for sentence in sentences)
+    return False
 
 
 def _interstitial(text: str) -> bool:
