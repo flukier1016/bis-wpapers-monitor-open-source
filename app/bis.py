@@ -490,12 +490,19 @@ _GATE = re.compile(
 _FEATURE = r"(?:javascript|js|cookies?)"
 _SETTING = r"(?:enabled|accepted|allowed|permitted|switched on|turned on|on)"
 _ASK = r"(?:enable|allow|accept|activate|permit)"
+# Words a gate can put between the verb and JavaScript or cookies.
+_MOD = r"(?:(?:the use of|your|our|the|third[- ]party|first[- ]party|browser)\s+){0,3}"
+_LEAD = (
+    r"(?:^|[,:;]\s*|"
+    r"(?:please|kindly|need to|have to|must|should)\s+|"
+    r"to\s+(?:continue|proceed|view(?: this page)?|access(?: this page)?)\s+|"
+    r"click(?:\s+here)?\s+to\s+|"
+    r"(?:we\s+)?ask you to\s+)"
+)
 _BROWSER_GATE = re.compile(
-    rf"(?:^|[,:;]\s*|(?:please|need to|have to|must|should) )(?:please )?{_ASK}(?: the use of)? (?:the )?{_FEATURE}\b|"
-    rf"(?:^|[,:;]\s*|please )turn on {_FEATURE}\b|"
-    rf"\bturn {_FEATURE} on\b|"
-    rf"(?:^|[,:;]\s*|please )switch on {_FEATURE}\b|"
-    rf"\bswitch {_FEATURE} on\b|"
+    rf"{_LEAD}(?:(?:please|kindly)\s+)*{_ASK}\s+{_MOD}{_FEATURE}\b|"
+    rf"{_LEAD}(?:(?:please|kindly)\s+)*(?:turn|switch) on\s+{_MOD}{_FEATURE}\b|"
+    rf"\b(?:turn|switch)\s+{_MOD}{_FEATURE}\s+on\b|"
     rf"\b{_FEATURE} (?:must|should|needs? to|have to) be {_SETTING}\b|"
     rf"\b{_FEATURE} (?:is|are) (?:required|necessary|disabled|switched off|turned off|not enabled|not allowed|not permitted)\b|"
     rf"\b{_FEATURE} (?:required|necessary)\b|"
