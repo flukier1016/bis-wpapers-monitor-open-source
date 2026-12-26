@@ -25,6 +25,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import traceback
@@ -183,7 +184,9 @@ def complete_reported(
     just_read：这次检查里刚抓过的，不必马上再问一遍。
     """
     done = 0
-    waiting = [path for path in db.reported_incomplete(conn, limit + len(just_read)) if path not in just_read]
+    held = set(db.get_meta(conn, "held").split())
+    waiting = [path for path in db.reported_incomplete(conn, limit + len(just_read))
+               if path not in just_read and path not in held]
     for path in waiting[:max(limit, 0)]:
         if client.stopped:
             break
@@ -218,7 +221,8 @@ def _never() -> bool:
 
 def backfill_details(conn: sqlite3.Connection, limit: int, interrupted: Callable[[], bool] = _never) -> int:
     """为仪表盘补齐历史论文的摘要。interrupted 见 scheduler.upkeep。"""
-    paths = db.needs_detail(conn, limit)
+    held = set(db.get_meta(conn, "held").split())
+    paths = [path for path in db.needs_detail(conn, limit) if path not in held]
     if not paths:
         return 0
     done = 0
@@ -250,7 +254,8 @@ def refresh_pdf_links(
       * 论文页上只挂着「0 页」坏文件、之前被存进来的（WP1287），清掉 PDF 地址。
     可分批多次调用，直到 refreshed 为 0；remaining 是还没有可用 PDF 链接的篇数。
     """
-    paths = db.stale_pdf_paths(conn, limit)
+    held = set(db.get_meta(conn, "held").split())
+    paths = [path for path in db.stale_pdf_paths(conn, limit) if path not in held]
     refreshed = cleared = failed = 0
     if paths:
         with BisClient(budget=config.CHECK_BUDGET_SECONDS) as client:
@@ -340,6 +345,18 @@ def _take_listing(conn: sqlite3.Connection, stubs: Sequence[PaperStub], notes: l
     listed = {stub.path: _choose_twin(known.get(stub.path), stub, notes) for stub in stubs}
 
     found = identity.match(known, listed)
+    # A digest already handed to the external mailer still names these papers. Do not park or retitle them until it confirms.
+    held_for_mail: set[str] = set()
+    if waiting := db.sending_external(conn):
+        protected = set(json.loads(waiting["paths"] or "[]"))
+        found.dropped = [path for path in found.dropped if path not in protected]
+        found.retitled = [path for path in found.retitled if path not in protected]
+        for path in protected:
+            if path in found.moves or path not in listed or path not in known:
+                continue
+            stub, old = listed[path], known[path]
+            if not (identity._authors_fit(old, stub) and identity.keeps_title(old.title, stub.title)):
+                held_for_mail.add(path)
     replaced = found.dropped + found.retitled
     if config.MIN_LIST_RATIO > 0 and (len(found.moves) > MAX_MOVED or len(replaced) > MAX_REPLACED):
         raise IncompleteListing(
@@ -356,7 +373,8 @@ def _take_listing(conn: sqlite3.Connection, stubs: Sequence[PaperStub], notes: l
         db.renumber(conn, found.moves, found.dropped)
     db.reread(conn, found.retitled, parser=db.DOUBTFUL)
 
-    held = _hold_ambiguous_titles(known, listed, found, notes)
+    held = _hold_ambiguous_titles(known, listed, found, notes) | held_for_mail
+    db.set_meta(conn, "held", " ".join(sorted(held)))
     listed = {path: stub for path, stub in listed.items() if path not in held}
 
     for path, stub in listed.items():
@@ -493,8 +511,9 @@ def _check(
         # 为**所有**未报告的论文补详情，而不只是本次新插入的那批。
         # 上周抓详情失败、或上周发信失败留下来的论文，这次必须一并补齐，
         # 否则它们会带着空摘要被发出去。
+        held = set(db.get_meta(conn, "held").split())
         pending = [r["path"] for r in db.unreported(conn)
-                   if not r["detail_fetched"] or db.is_outdated(r) or db.is_partial(r)]
+                   if r["path"] not in held and (not r["detail_fetched"] or db.is_outdated(r) or db.is_partial(r))]
         for path in pending[: config.MAX_DETAIL_FETCH]:
             if client.stopped:
                 break

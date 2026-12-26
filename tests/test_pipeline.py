@@ -1015,6 +1015,32 @@ def test_unread_authors_hold_a_shared_title_on_the_same_page(conn, monkeypatch) 
     assert db.get_paper(conn, "/publ/work8") is None
 
 
+def test_a_held_paper_is_not_filled_from_the_reused_page(conn, monkeypatch) -> None:
+    """先不收的那次检查，不能再按旧刊号去抓现在那一页，否则旧论文会写上别人的作者和摘要。"""
+    monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)
+    monkeypatch.setattr(config, "RETRY_REPORTED", 20)
+    gold = _paper("1", *GOLD)
+    use_client(monkeypatch, FakeClient([gold]))
+    pipeline.run_check(conn, trigger="baseline")
+    use_client(monkeypatch, FakeClient([gold, _paper("7", "Credit cycles")], {
+        "/publ/work7": PaperDetail(abstract="", authors=[]),
+        "/publ/work1": PaperDetail(abstract="Gold.", authors=["Z. Ejemplo"]),
+    }))
+    pipeline.run_check(conn)
+    conn.execute("UPDATE papers SET authors = '[]', abstract = '', detail_fetched = 0 WHERE path = '/publ/work7'")
+    conn.commit()
+    client = FakeClient([gold, _paper("7", "Credit cycles", "Bo Kim"), _paper("8", "Credit cycles", "Anna Lee")], {
+        "/publ/work7": PaperDetail(abstract="Kim abstract about inflation.", authors=["Bo Kim"]),
+        "/publ/work8": PaperDetail(abstract="Lee abstract.", authors=["Anna Lee"]),
+    })
+    use_client(monkeypatch, client)
+    result = pipeline.run_check(conn)
+    row = db.get_paper(conn, "/publ/work7")
+    assert result.new_paths == [] and "/publ/work7" not in client.fetched
+    assert json.loads(row["authors"]) == [] and row["abstract"] == ""
+    assert db.get_paper(conn, "/publ/work8") is None
+
+
 def test_two_parts_of_one_study_stay_apart() -> None:
     """上篇从列表里消失，下篇的标题改了标点：下篇还是下篇，不能被上篇认领。"""
     known = {f"/publ/work{n}": identity.Known(f"Credit cycles: part {part}", ["A. Lee"], f"https://www.bis.org/publications/{part}")
