@@ -128,12 +128,17 @@ def same_title(old: Known, stub: PaperStub) -> bool:
 
 
 def _claimed_elsewhere(old: Known, path: str, listed: Mapping[str, PaperStub]) -> bool:
-    """Another listing entry has this title and at least one of the stored authors."""
-    if not old.authors:
+    """Another listing entry has this title and at least one of the stored authors.
+
+    Unread authors cannot rule a twin out, so another copy of the title is enough.
+    """
+    twins = [stub for stub in listed.values() if stub.path != path and same_title(old, stub)]
+    if not twins:
         return False
+    if not old.authors:
+        return True
     mine = _people(old.authors)
-    return any(stub.path != path and same_title(old, stub) and bool(mine & _people(stub.authors))
-               for stub in listed.values())
+    return any(mine & _people(stub.authors) for stub in twins)
 
 
 def match(stored: Mapping[str, Known], listed: Mapping[str, PaperStub]) -> Matches:
@@ -170,9 +175,8 @@ def match(stored: Mapping[str, Known], listed: Mapping[str, PaperStub]) -> Match
 
     for path in rest:
         old, entry = stored[path], free.get(path)       # no entry if another paper has just taken it
-        if entry and _authors_fit(old, entry) and (
-                keeps_title(old.title, entry.title)
-                or _same_page(old, entry) and not _claimed_elsewhere(old, path, listed)):
+        if entry and _authors_fit(old, entry) and not _claimed_elsewhere(old, path, listed) and (
+                keeps_title(old.title, entry.title) or _same_page(old, entry)):
             continue
         candidates = [stub for stub in free.values()
                       if _share_an_author(old, stub) and alike(old.title, stub.title)
@@ -189,6 +193,9 @@ def match(stored: Mapping[str, Known], listed: Mapping[str, PaperStub]) -> Match
                 or not any(stub.path != path and alike(old.title, stub.title) for stub in listed.values())):
             result.retitled.append(path)
         elif path in listed:
+            # The old title is still on more than one listing: leave the stored paper until they can be told apart.
+            if sum(same_title(old, stub) for stub in listed.values()) > 1:
+                continue
             result.dropped.append(path)
         elif old.authors and old.pub_date and not any(same_title(old, stub) for stub in listed.values()):
             dated = [stub for stub in free.values()

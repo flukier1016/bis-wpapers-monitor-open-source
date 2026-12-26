@@ -114,7 +114,33 @@ def test_an_unknown_author_is_not_retitled_onto_a_different_paper() -> None:
         "/publ/work9": PaperStub("/publ/work9", "9", "Credit cycles", ["Bo Kim"], source_url="https://www.bis.org/publications/kim"),
     }
     found = identity.match(known, listed)
-    assert found.moves == {} and found.retitled == [] and found.dropped == ["/publ/work7"]
+    assert found.moves == {} and found.retitled == [] and found.dropped == []
+
+
+def test_unread_authors_do_not_retitle_an_old_site_page_when_the_title_is_shared() -> None:
+    known = {"/publ/work7": identity.Known("Credit cycles", [], "https://www.bis.org/publ/work7.htm")}
+    listed = {
+        "/publ/work7": PaperStub("/publ/work7", "7", "Inflation in small economies", ["Bo Kim"]),
+        "/publ/work8": PaperStub("/publ/work8", "8", "Credit cycles", ["Anna Lee"]),
+        "/publ/work9": PaperStub("/publ/work9", "9", "Credit cycles", ["Bo Kim"]),
+    }
+    found = identity.match(known, listed)
+    assert found.moves == {} and found.retitled == [] and found.dropped == []
+
+
+def test_unread_authors_do_not_keep_a_reused_number_when_the_title_is_shared() -> None:
+    page = "https://www.bis.org/publications/working-paper-7-credit-cycles"
+    for old_page, source7, source8 in (
+        (page, page, "https://www.bis.org/publications/working-paper-8-credit-cycles"),
+        ("https://www.bis.org/publ/work7.htm", "", ""),
+    ):
+        known = {"/publ/work7": identity.Known("Credit cycles", [], old_page)}
+        listed = {
+            "/publ/work7": PaperStub("/publ/work7", "7", "Credit cycles", ["Bo Kim"], source_url=source7),
+            "/publ/work8": PaperStub("/publ/work8", "8", "Credit cycles", ["Anna Lee"], source_url=source8),
+        }
+        found = identity.match(known, listed)
+        assert found.moves == {} and found.retitled == [] and found.dropped == []
 
 
 def test_a_settled_paper_still_makes_its_title_ambiguous() -> None:

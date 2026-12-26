@@ -382,21 +382,27 @@ def _all_papers(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
 def _hold_ambiguous_titles(
     known: dict[str, identity.Known], listed: dict[str, PaperStub], found: identity.Matches, notes: list[str]
 ) -> set[str]:
-    """A stored paper left the listing, and two new entries share its title: keep both out until they can be told apart."""
+    """Two listing entries share a stored title and cannot be told apart: leave them out, and do not overwrite the stored paper."""
     held: set[str] = set()
-    gone = [path for path in known if path not in listed and path not in found.moves and path not in found.dropped]
-    for path in gone:
-        twins = [stub for stub in listed.values()
-                 if stub.path not in known and stub.title.casefold() == known[path].title.casefold()]
-        # Authors already tell the new papers apart from the vanished one: both can be stored.
-        if (len(twins) > 1 and known[path].authors and all(stub.authors for stub in twins)
-                and not any(identity._people(known[path].authors) & identity._people(stub.authors) for stub in twins)):
+    for path, old in known.items():
+        if path in found.moves or path in found.retitled:
             continue
-        if len(twins) > 1:
-            held.update(stub.path for stub in twins)
-            notes.append(_("Two listing entries share the title of {path}; both were left out until they can be told apart")
-                         .format(path=path))
-            log.error(_("Left out of this check: %s"), notes[-1])
+        twins = [stub for stub in listed.values()
+                 if stub.title.casefold() == old.title.casefold()
+                 and (stub.path not in known or stub.path == path)]
+        # Authors already tell the new papers apart from the stored one: both can be stored.
+        if (len(twins) > 1 and old.authors and all(stub.authors for stub in twins)
+                and not any(identity._people(old.authors) & identity._people(stub.authors) for stub in twins)):
+            continue
+        if len(twins) <= 1:
+            continue
+        held.update(stub.path for stub in twins)
+        # The number was reused with another title, and this paper was not given up.
+        if path not in found.dropped and path in listed and listed[path].title.casefold() != old.title.casefold():
+            held.add(path)
+        notes.append(_("Two listing entries share the title of {path}; both were left out until they can be told apart")
+                     .format(path=path))
+        log.error(_("Left out of this check: %s"), notes[-1])
     return held
 
 

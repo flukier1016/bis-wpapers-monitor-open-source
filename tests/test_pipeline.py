@@ -983,6 +983,38 @@ def test_two_new_listings_with_a_vanished_title_are_held(conn, monkeypatch) -> N
     assert db.get_paper(conn, "/publ/work8") is None and db.get_paper(conn, "/publ/work9") is None
 
 
+def test_unread_authors_hold_a_reused_number_when_the_old_title_is_shared(conn, monkeypatch) -> None:
+    """作者没读到时，刊号被换上新标题、旧标题又出现在两条记录上：旧论文留着，三条都先不收。"""
+    monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)
+    old = PaperStub("/publ/work7", "7", "Credit cycles", [], "2026-07-16", "https://www.bis.org/publ/work7.htm")
+    use_client(monkeypatch, FakeClient([_paper("1", *GOLD), old]))
+    pipeline.run_check(conn, trigger="baseline")
+    use_client(monkeypatch, FakeClient([
+        _paper("1", *GOLD),
+        PaperStub("/publ/work7", "7", "Inflation in small economies", ["Bo Kim"], "2026-07-16"),
+        _paper("8", "Credit cycles", "Anna Lee"),
+        _paper("9", "Credit cycles", "Bo Kim"),
+    ]))
+    result = pipeline.run_check(conn)
+    assert result.status == "ok" and result.new_paths == []
+    assert db.get_paper(conn, "/publ/work7")["title"] == "Credit cycles"
+    assert db.get_paper(conn, "/publ/work8") is None and db.get_paper(conn, "/publ/work9") is None
+
+
+def test_unread_authors_hold_a_shared_title_on_the_same_page(conn, monkeypatch) -> None:
+    """作者没读到，刊号和标题都没变，同一标题又出现在新刊号上：先不改库里那篇，也不把新刊号当新论文。"""
+    monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)
+    use_client(monkeypatch, FakeClient([_paper("1", *GOLD), _paper("7", "Credit cycles")]))
+    pipeline.run_check(conn, trigger="baseline")
+    use_client(monkeypatch, FakeClient([
+        _paper("1", *GOLD), _paper("7", "Credit cycles", "Bo Kim"), _paper("8", "Credit cycles", "Anna Lee"),
+    ]))
+    result = pipeline.run_check(conn)
+    assert result.status == "ok" and result.new_paths == []
+    assert json.loads(db.get_paper(conn, "/publ/work7")["authors"]) == []
+    assert db.get_paper(conn, "/publ/work8") is None
+
+
 def test_two_parts_of_one_study_stay_apart() -> None:
     """上篇从列表里消失，下篇的标题改了标点：下篇还是下篇，不能被上篇认领。"""
     known = {f"/publ/work{n}": identity.Known(f"Credit cycles: part {part}", ["A. Lee"], f"https://www.bis.org/publications/{part}")
