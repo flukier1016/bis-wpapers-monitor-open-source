@@ -546,6 +546,23 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Your paper is being fetched.</p>",
     "<h4>Abstract</h4><p>Banks record demand while the page loads.</p>",
     "<h4>Abstract</h4><p>Platforms track visits. Are you real?</p>",
+    "<h4>Abstract</h4><p>A code was sent to the registered phone.</p>",
+    "<h4>Abstract</h4><p>Scan the QR code to continue.</p>",
+    "<h4>Abstract</h4><p>Tracking is enabled for this visit and later visits.</p>",
+    "<h4>Abstract</h4><p>Content becomes available after verification finishes.</p>",
+    "<h4>Abstract</h4><p>Banks record demand until a code was sent to the registered phone.</p>",
+    "<h4>Abstract</h4><p>Issuance rose after the announcement while tracking is enabled for this visit.</p>",
+    "<h4>Abstract</h4><p>The content is almost ready.</p>",
+    "<h4>Abstract</h4><p>Access will be granted shortly.</p>",
+    "<h4>Abstract</h4><p>Secure connection established for this visit.</p>",
+    "<h4>Abstract</h4><p>Your download will start soon.</p>",
+    "<h4>Abstract</h4><p>Identity must be confirmed.</p>",
+    "<h4>Abstract</h4><p>Session must be renewed.</p>",
+    "<h4>Abstract</h4><p>You have been signed out.</p>",
+    "<h4>Abstract</h4><p>Cookie consent is required.</p>",
+    "<h4>Abstract</h4><p>Cookies help remember your visit.</p>",
+    "<h4>Abstract</h4><p>Tracking is enabled on this site.</p>",
+    "<h4>Abstract</h4><p>Households record consent until a code was sent.</p>",
     "<h4>Abstract</h4><p>Our partners use cookies.</p>",
     "<h4>Abstract</h4><p>Still loading.</p>",
     "<h4>Abstract</h4><p>Our systems have detected unusual traffic from your computer network.</p>",
@@ -675,6 +692,13 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>Members only discounts grew after cookie banners.</p>",
     "<h4>Abstract</h4><p>This website requires cookies during 2018.</p>",
     "<h4>Abstract</h4><p>Stay lengths of cookie users fell after the ban.</p>",
+    "<h4>Abstract</h4><p>If you look at bank filings, credit access fell after the shock.</p>",
+    "<h4>Abstract</h4><p>When you compare merchant panels, cookie bans changed demand.</p>",
+    "<h4>Abstract</h4><p>This website requires cookies throughout 2017.</p>",
+    "<h4>Abstract</h4><p>The website uses cookies throughout the sample.</p>",
+    "<h4>Abstract</h4><p>Publishers who use cookies lose repeat buyers.</p>",
+    "<h4>Abstract</h4><p>This website requires cookies throughout the merchant sample.</p>",
+    "<h4>Abstract</h4><p>Payment verification required by correspondent banks raises the cost of cross-border remittances. Identity verification by banks reduces fraud in retail payments and changes who can open an account. Cookie consent changes measured demand after a privacy statute.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -690,7 +714,7 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "marketplace", "merchant", "depositor", "saver", "exporter", "insurer",
         "device", "privacy", "website", "grew", "reduces", "choices",
         "wait times", "scans", "shortly", "rationed", "give us", "bulletin",
-        "platform", "issuer"))
+        "platform", "issuer", "filings", "publishers", "sample"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
