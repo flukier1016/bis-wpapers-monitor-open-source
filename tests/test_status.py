@@ -562,6 +562,32 @@ def test_a_late_confirmation_does_not_reissue_a_paper_the_newer_digest_still_hol
         assert json.loads(db.get_delivery(store, second["delivery_id"])["paths"]) == ["/publ/work1401"]
 
 
+def test_a_check_does_not_replace_a_paper_the_mailer_still_has(relay, monkeypatch) -> None:
+    """代发还没确认时，检查不能把这一期里的论文换成另一篇，也不能把投递结掉。"""
+    from app.bis import PaperStub
+    from test_pipeline import FakeClient, use_client
+
+    first = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    kept = PaperStub("/publ/work1366", "1366", "Assessing the effects of recent provisioning rules",
+                     ["F. Gamboa", "C. Sanchez-Quinto"], "2026-07-09")
+    replacement = PaperStub("/publ/work1400", "1400", "Inflation in small economies", ["Bo Kim"], "2026-12-20")
+    use_client(monkeypatch, FakeClient([kept, replacement]))
+    assert relay.post("/admin/run?send_email=false", headers=ADMIN).status_code == 200
+    with db.session() as store:
+        paper = db.get_paper(store, "/publ/work1400")
+        assert paper["title"] == "Paper 1400 on exchange rate dynamics"
+        assert db.get_delivery(store, first["delivery_id"])["status"] == "sending"
+        assert json.loads(db.get_delivery(store, first["delivery_id"])["paths"]) == first["paths"]
+        assert db.parked(store) == {}
+    again = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    assert again["delivery_id"] == first["delivery_id"] and again["paths"] == first["paths"]
+    relay.post(f"/admin/confirm-delivery?delivery_id={first['delivery_id']}", headers=ADMIN)
+    relay.post("/admin/run?send_email=false", headers=ADMIN)
+    with db.session() as store:
+        assert db.get_paper(store, "/publ/work1400")["title"] == "Inflation in small economies"
+        assert db.get_paper(store, "/publ/work1400")["reported_at"] is None
+
+
 def test_overlapping_prepares_hand_out_one_delivery(relay, monkeypatch) -> None:
     """两次 prepare 叠在开投递的那一步：只能有一条在等确认，两边拿到同一个编号。"""
     import threading
