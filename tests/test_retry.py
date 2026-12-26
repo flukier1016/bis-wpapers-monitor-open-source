@@ -905,6 +905,11 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Credit grew after the reform while quire bells rose after the nod.</p>",
     "<h4>Abstract</h4><p>Sales fell while the quire bells rose after the nod.</p>",
     "<h4>Abstract</h4><p>Credit grew after the reform while spinner changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>Javascript is compulsory for the site.</p>",
+    "<h4>Abstract</h4><p>Javascript is vital on our site.</p>",
+    "<h4>Abstract</h4><p>Our site depends on javascript.</p>",
+    "<h4>Abstract</h4><p>Nave rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Transept grew after the swipe.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay lit.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay on the hatch.</p>",
     "<h4>Abstract</h4><p>Cookies used by merchants stay on the sacrist pin.</p>",
@@ -1219,6 +1224,21 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>The card spend fell after the swipe.</p>",
     "<h4>Abstract</h4><p>The payroll tax rose after the chime.</p>",
     "<h4>Abstract</h4><p>This demand fell after the chime.</p>",
+    "<h4>Abstract</h4><p>Repeat readers rose after the chime.</p>",
+    "<h4>Abstract</h4><p>Inventories fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>Orders rose after the chime.</p>",
+    "<h4>Abstract</h4><p>Delinquencies rose after the swipe.</p>",
+    "<h4>Abstract</h4><p>Originations fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>Writeoffs rose after the chime.</p>",
+    "<h4>Abstract</h4><p>Inventories fell after the nod.</p>",
+    "<h4>Abstract</h4><p>Borrowings fell after the nod.</p>",
+    "<h4>Abstract</h4><p>Grants fell after the nod.</p>",
+    "<h4>Abstract</h4><p>Yields on gilts fell after the chime.</p>",
+    "<h4>Abstract</h4><p>The velocity rose after the swipe.</p>",
+    "<h4>Abstract</h4><p>This unemployment fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>This surplus rose after the stamp.</p>",
+    "<h4>Abstract</h4><p>The dilution fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>The impairment rose after the chime.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -1249,7 +1269,10 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "visits", "savings", "ownership", "buys", "fees", "remittances",
         "interest", "coupons", "premiums", "refunds",
         "liquidity", "leverage", "solvency", "duration", "premia", "markup",
-        "coupon", "spend", "payroll", "demand", "remittances"))
+        "coupon", "spend", "payroll", "demand", "remittances",
+        "readers", "inventories", "orders", "delinquencies", "originations",
+        "writeoffs", "borrowings", "grants", "yields", "gilts", "velocity",
+        "unemployment", "surplus", "dilution", "impairment"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:

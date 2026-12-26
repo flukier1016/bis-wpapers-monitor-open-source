@@ -877,22 +877,16 @@ def _cookie_page_requirement(sentence: str) -> bool:
         return False
     visit_need = re.search(r"\b(?:login|checkout)\b", sentence) and not re.search(r"\bcheckout starts\b", sentence)
     research_site = re.search(
-        r"\b(?:merchant panel|merchant sample|exporter panel|panel|sample|survey shows|"
+        r"\b(?:merchant panel|merchant sample|exporter panel|panel|sample|survey shows|survey|"
         r"privacy statute|consent statute|statute|measured|conversion|"
-        r"checkout starts|during \d{4}|throughout \d{4}|in \d{4})\b",
+        r"households consent|adopted consent|adopt consent|"
+        r"checkout starts|during \d{4}|throughout(?: \d{4}| the)?|in \d{4})\b",
         sentence,
     )
-    if re.search(r"\bthis (?:website|site|page)\b", sentence):
+    if re.search(r"\b(?:this|the|our) (?:website|site|page)\b", sentence):
         if research_site and not visit_need:
             return False
         if re.search(r"\b(?:merchant panel|merchant sample|exporter panel)\b", sentence):
-            return False
-        return True
-    if re.search(r"\b(?:the|our) (?:website|site|page)\b", sentence) and re.search(
-            r"\b(?:essential|required|necessary|needed|needs|using|browsing|viewing|enable|function)\b", sentence):
-        if research_site and not visit_need:
-            return False
-        if re.search(r"\b(?:merchant panel|merchant sample|exporter panel|merchant sites?)\b", sentence):
             return False
         return True
     if visit_need:
@@ -1327,13 +1321,17 @@ def _change_head(sentence: str) -> str:
     if not words:
         return ""
     head = words[-1]
-    if _quantity_head(head):
+    if _quantity_head(head) and "on" not in words:
         return head
-    for prep in ("at", "among", "of"):
+    for prep in ("at", "among", "of", "on"):
         if prep in words:
             before = words[:words.index(prep)]
-            if before and _quantity_head(before[-1]):
+            if before and _quantity_head(before[-1]) and not _quantity_head(head):
                 return before[-1]
+            if prep == "on" and before and _quantity_head(before[-1]):
+                return before[-1]
+    if _quantity_head(head):
+        return head
     return head
 
 
@@ -1424,8 +1422,15 @@ def _status_change(sentence: str) -> bool:
     ))
 
 
+def _page_object_head(word: str) -> bool:
+    """A head noun is a page object when its meaning is a concrete object, fixture, plant, or building part."""
+    if not word or _quantity_head(word):
+        return False
+    return _noun_flag(word) == "o"
+
+
 def _page_object_change(sentence: str) -> bool:
-    """A short report that something rose, grew, or changed is a page status unless the subject is a measured quantity."""
+    """A short report that a page object rose, grew, or changed is a notice, not a measured finding."""
     if sentence.startswith(("we will ", "if you ", "when you ", "we ask ", "we study ")):
         return False
     if re.search(r"\bwhether\b", sentence) and not _status_change(sentence):
@@ -1434,10 +1439,7 @@ def _page_object_change(sentence: str) -> bool:
         return False
     if re.search(r"\b(?:statute|reform|disclosure|survey|paper shows)\b", sentence):
         return False
-    head = _change_head(sentence)
-    if _quantity_head(head):
-        return False
-    return True
+    return _page_object_head(_change_head(sentence))
 
 
 def _measured_economic_change(sentence: str) -> bool:
