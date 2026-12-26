@@ -781,6 +781,26 @@ def test_codes_in_the_abstract_survive_a_section_below_it() -> None:
      "BIS Working Paper 1404", ("costs-of-risk.pdf", 12)),
     ('<a href="/publications/working-paper-1404-online-appendix.pdf" title="PDF (5 Pages)">PDF (5 Pages)</a>',
      "BIS Working Paper 1404", ("", None)),
+    ('<a href="/publications/working-paper-1404-annex.pdf" title="PDF (8 Pages)">PDF (8 Pages)</a>',
+     "BIS Working Paper 1404", ("", None)),
+    ('<a href="/publications/working-paper-1404-suppl.pdf" title="PDF (40 Pages)">PDF (40 Pages)</a>',
+     "BIS Working Paper 1404", ("", None)),
+    ('<a href="/publications/working-paper-1404-sup.pdf" title="PDF (8 Pages)">PDF (8 Pages)</a>',
+     "BIS Working Paper 1404", ("", None)),
+    ('<a href="/publications/working-paper-1404-annex.pdf" title="PDF (8 Pages)">PDF (8 Pages)</a>'
+     '<a href="/publications/working-paper-1404-costs.pdf" title="PDF (12 Pages)">PDF (12 Pages)</a>',
+     "BIS Working Paper 1404", ("working-paper-1404-costs.pdf", 12)),
+    ('<a href="/publications/working-paper-1404-costs.pdf" title="PDF (12 Pages)">PDF (12 Pages)</a>'
+     '<a href="/publications/working-paper-1404-annex.pdf" title="PDF (8 Pages)">PDF (8 Pages)</a>',
+     "BIS Working Paper 1404", ("working-paper-1404-costs.pdf", 12)),
+    ('<a href="/publications/working-paper-1404-suppl.pdf" title="PDF (40 Pages)">PDF (40 Pages)</a>'
+     '<a href="/publications/working-paper-1404-costs.pdf" title="PDF (12 Pages)">PDF (12 Pages)</a>',
+     "BIS Working Paper 1404", ("working-paper-1404-costs.pdf", 12)),
+    ('<a href="/publications/working-paper-1404-costs.pdf" title="PDF (12 Pages)">PDF (12 Pages)</a>'
+     '<a href="/publications/working-paper-1404-suppl.pdf" title="PDF (40 Pages)">PDF (40 Pages)</a>',
+     "BIS Working Paper 1404", ("working-paper-1404-costs.pdf", 12)),
+    ('<a href="/publications/supply-of-credit.pdf" title="PDF (12 Pages)">PDF (12 Pages)</a>',
+     "BIS Working Paper 1404", ("supply-of-credit.pdf", 12)),
 ])
 def test_pdf_link_without_a_number_or_a_page_count(link, sidebar, found) -> None:
     page = (f'<div class="publication-sidebar__tags">{sidebar}</div><h6 class="publication-sidebar__heading">Topics</h6>'

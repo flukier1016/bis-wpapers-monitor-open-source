@@ -357,6 +357,15 @@ def reread(conn: sqlite3.Connection, paths: Iterable[str], *, parser: str = "") 
                      [(parser, path) for path in paths])
 
 
+def discard_error_text(conn: sqlite3.Connection, path: str) -> None:
+    """旧解析器把报错页存成了摘要。清掉那几段，下次检查再抓真正的正文。"""
+    conn.execute(
+        "UPDATE papers SET focus = '', contribution = '', findings = '', abstract = '',"
+        " detail_fetched = 0 WHERE path = ?",
+        (path,),
+    )
+
+
 def clear_detail(conn: sqlite3.Connection, path: str) -> None:
     conn.execute(
         "UPDATE papers SET focus = '', contribution = '', findings = '', abstract = '', jel_codes = '[]', keywords = '[]',"

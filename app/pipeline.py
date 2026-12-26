@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from . import config, db, exporter, identity, mailer, ranking, scoring, search
+from . import bis
 from .bis import BisClient, PaperDetail, PaperStub
 from .i18n import _, _n
 
@@ -97,6 +98,9 @@ def fetch_and_store_detail(
         if row is not None and db.is_outdated(row):
             if detail.moved_to:                             # BIS 把它的地址跳到了别的论文，再抓也没有
                 db.mark_current(conn, path)
+            # 旧解析器把报错页存成了摘要。这一页现在仍是报错页时，那句不能继续留着
+            elif detail.error_page and bis.stored_error(row):
+                db.discard_error_text(conn, path)
             if row["jel_codes"] not in ("", "[]"):          # 库里的带释义，不换
                 found = replace(detail, jel_codes=[])
         else:
@@ -132,6 +136,11 @@ def _store(conn: sqlite3.Connection, row: sqlite3.Row | None, detail: PaperDetai
         detail = replace(detail, jel_codes=stored["jel_codes"] + [
             label for label in detail.jel_codes if search.jel_code(label) not in known])
     db.update_detail(conn, path, detail)
+    # 重读成功但这一页没有论文 PDF 时，旧解析器存下的补充材料地址不能继续留着
+    if (row is not None and db.is_outdated(row) and not detail.pdf_url
+            and bis.not_paper_pdf(row["pdf_url"])):
+        conn.execute(
+            "UPDATE papers SET pdf_url = '', pdf_pages = NULL WHERE path = ?", (path,))
     _rank(conn, path)
 
 

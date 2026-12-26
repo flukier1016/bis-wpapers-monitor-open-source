@@ -119,6 +119,7 @@ class PaperDetail:
     series: str = ""                # 新站论文页侧栏标明的刊号，用来核对抓到的是不是这篇
     moved_to: str = ""              # 旧地址被 BIS 跳到了别的论文时，那篇的刊号（此时其余字段为空）
     authors: list[str] = field(default_factory=list)
+    error_page: bool = False        # 200 页其实是维护、拒绝访问或人机验证，不是这篇论文
 
     @property
     def has_summary(self) -> bool:
@@ -441,9 +442,15 @@ _ERROR_PAGE = (
     "scheduled maintenance",
     "undergoing maintenance",
     "access denied",
-    "verify that you are a human",
-    "verify you are a human",
+    "you are a human",
     "are you a human",
+    "not a robot",
+    "unusual traffic",
+    "checking your browser",
+    "just a moment",
+    "403 forbidden",
+    "down for repairs",
+    "site is down",
 )
 
 
@@ -453,7 +460,9 @@ def _folded(text: str) -> str:
 
 def _error_phrase(text: str) -> bool:
     folded = _folded(text)
-    return bool(folded) and any(phrase in folded for phrase in _ERROR_PAGE)
+    if not folded:
+        return False
+    return any(phrase in folded for phrase in _ERROR_PAGE)
 
 
 def _interstitial(text: str) -> bool:
@@ -472,7 +481,19 @@ def _error_page(detail: PaperDetail) -> bool:
     if any(_error_phrase(getattr(detail, name)) for name in ("focus", "contribution", "findings", "abstract")):
         return True
     unlike_a_paper = not (detail.focus or detail.contribution or detail.findings)
+    if unlike_a_paper and "please try again later" in _folded(detail.abstract):
+        return True
     return unlike_a_paper and _interstitial(detail.abstract)
+
+
+def stored_error(row: object) -> bool:
+    """库里已经存着的正文，是不是一张报错页留下来的。"""
+    return _error_page(PaperDetail(
+        focus=row["focus"] or "",
+        contribution=row["contribution"] or "",
+        findings=row["findings"] or "",
+        abstract=row["abstract"] or "",
+    ))
 
 
 def parse_publication_detail(page_html: str) -> PaperDetail:
@@ -521,11 +542,18 @@ def parse_publication_detail(page_html: str) -> PaperDetail:
     return detail
 
 
-_NOT_PAPER = re.compile(r"appendix|supplement|(?:^|[-_])supp(?:[-_.]|$)")
+_NOT_PAPER = re.compile(
+    r"appendix|supplement|annex|(?:^|[-_])(?:suppl|supp|sup)(?:[-_.]|$)"
+)
 
 
 def _not_the_paper(path: str) -> bool:
     return bool(_NOT_PAPER.search(path))
+
+
+def not_paper_pdf(url: str) -> bool:
+    """已经存下的 PDF 地址，是不是附录、附件或补充材料，而不是论文本身。"""
+    return bool(url) and _not_the_paper(urlparse(url).path.lower())
 
 
 def _read_pdf_link(soup: BeautifulSoup, detail: PaperDetail) -> None:
@@ -846,7 +874,7 @@ class BisClient:
             # A 200 error page can name the paper, and can even carry a section heading.
             if _error_page(detail):
                 log.warning(_("Rejected paper page %s: the body is not the paper"), response.url)
-                return PaperDetail()
+                return PaperDetail(error_page=True)
             return detail
 
         detail = PaperDetail()
@@ -859,7 +887,7 @@ class BisClient:
                 if expected and moved.series == expected:
                     if _error_page(moved):
                         log.warning(_("Rejected paper page %s: the body is not the paper"), response.url)
-                        return PaperDetail()
+                        return PaperDetail(error_page=True)
                     return moved
                 log.warning(
                     _("Rejected redirect of %s to %s: the page names WP%s"),

@@ -490,6 +490,51 @@ def test_papers_read_again_for_a_new_parser_count_as_done(older, monkeypatch) ->
     assert pipeline.backfill_details(older, 50) == waiting > 3 and db.needs_detail(older, 50) == []
 
 
+def test_a_parser_reread_drops_a_stored_supplement_when_the_page_has_no_paper_pdf(conn, monkeypatch) -> None:  # noqa: F811
+    """旧解析器把补充材料存成了论文 PDF。重读时这一页没有论文文件，那个地址要清掉。"""
+    db.insert_stub(conn, make_stub("7"), baseline=False)
+    db.update_detail(conn, "/publ/work7", PaperDetail(
+        abstract="Old abstract about credit cycles.",
+        pdf_url="https://www.bis.org/publications/working-paper-7-supp.pdf",
+        pdf_pages=40,
+    ))
+    conn.execute("UPDATE papers SET parser = '2' WHERE path = '/publ/work7'")
+    conn.commit()
+    use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(
+        abstract="Credit cycles widen when banks lend against rising collateral values.")}))
+    pipeline.backfill_details(conn, 5)
+    row = db.get_paper(conn, "/publ/work7")
+    assert (row["pdf_url"], row["pdf_pages"], row["parser"]) == ("", None, db.PARSER_VERSION)
+    assert row["abstract"].startswith("Credit cycles widen")
+
+
+def test_a_parser_reread_clears_a_stored_error_abstract_when_the_page_is_still_an_error(conn, monkeypatch) -> None:  # noqa: F811
+    """旧解析器把维护页存成了摘要。重读时仍是报错页，那句话不能继续留在库里。"""
+    stored = "The Bank for International Settlements website is undergoing scheduled maintenance."
+    db.insert_stub(conn, make_stub("7"), baseline=False)
+    db.update_detail(conn, "/publ/work7", PaperDetail(abstract=stored))
+    conn.execute("UPDATE papers SET parser = '2' WHERE path = '/publ/work7'")
+    conn.commit()
+    use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))
+    pipeline.backfill_details(conn, 5)
+    row = db.get_paper(conn, "/publ/work7")
+    assert row["abstract"] == "" and row["detail_fetched"] == 0
+    assert stored not in (row["abstract"] or "")
+
+
+def test_a_parser_reread_keeps_a_real_abstract_when_the_page_is_temporarily_an_error(conn, monkeypatch) -> None:  # noqa: F811
+    """真正的摘要不能因为这一次抓到报错页就被清掉。"""
+    real = "Credit cycles widen when banks lend against rising collateral values."
+    db.insert_stub(conn, make_stub("7"), baseline=False)
+    db.update_detail(conn, "/publ/work7", PaperDetail(abstract=real))
+    conn.execute("UPDATE papers SET parser = '2' WHERE path = '/publ/work7'")
+    conn.commit()
+    use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))
+    pipeline.backfill_details(conn, 5)
+    row = db.get_paper(conn, "/publ/work7")
+    assert row["abstract"] == real and row["detail_fetched"] == 1 and row["parser"] == "2"
+
+
 def test_missing_parts_are_not_awaited_forever(conn) -> None:  # noqa: F811
     db.insert_stub(conn, make_stub("1370"), baseline=False)
     db.update_detail(conn, "/publ/work1370", PaperDetail(abstract="A."))
