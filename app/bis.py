@@ -485,73 +485,178 @@ _GATE = re.compile(
 )
 
 
-# A short page is a gate when it addresses the visitor or the browser.
-# A short page is a finding when a firm, household, bank, or similar subject
-# makes a research claim. A finding word must not save a visitor instruction.
-_BROWSER_TOPIC = re.compile(
-    r"\b(?:javascript|js|scripts?|scripting|cookies?|local storage|site data)\b"
+# A short page is a gate when any sentence instructs the visitor, acknowledges
+# a banner, or is an interstitial, browser check, session check, or consent
+# notice. A declarative research claim stays even when its subject is not on a
+# noun list. `your` alone is not a visitor instruction.
+_ACTION = (
+    r"enable|allow|accept|decline|deny|refuse|reject|permit|activate|authorize|"
+    r"unblock|consent|agree|manage|save|update|review|confirm|turn|switch|"
+    r"select|choose|opt|whitelist|close"
 )
-_ECON_SUBJECT = re.compile(
-    r"\b(?:firms?|households?|banks?|investors?|retailers?|shops?|consumers?|"
-    r"borrowers?|lenders?|applicants?|customers?|surveys?|laws?|countries|"
-    r"payment apps?|payment pages?|online shops?)\b"
-)
-_RESEARCH = re.compile(
-    r"\b(?:ask whether|examine whether|asks? households|measur\w*|differ|changes?|"
-    r"raises?|falls?|predicts?|reduces?|lowers?|widespread|remain|often|"
-    r"field experiment|stud(?:y|ies)|estimates?|buy more|collect more)\b"
-)
-_IMPERATIVE = re.compile(
-    r"^(?:please |kindly |ok,? )?(?:enable|allow|accept|decline|deny|refuse|reject|"
-    r"permit|activate|authorize|unblock|consent|agree|manage|save|update|review|"
-    r"confirm|turn|switch|select|choose|opt|whitelist)\b|"
-    r"^(?:please |kindly )?(?:click|tap)(?=\s|$)"
-)
+_FEATURE = r"(?:javascript|js|scripts?|scripting|cookies?|local storage|site data|browser)"
 _CHECK_GATE = re.compile(
     r"\b(?:security|bot) check\b|"
     r"\bsolve the puzzle\b"
 )
 
 
-def _visitor_instruction(folded: str) -> bool:
-    """The page tells the visitor or the browser what to do."""
-    if _IMPERATIVE.search(folded):
+def _sentences(folded: str) -> list[str]:
+    return [part.strip(" .!?") for part in re.split(r"(?<=[.!?])\s+", folded) if part.strip(" .!?")]
+
+
+def _command_core(sentence: str) -> str:
+    """Drop a purpose clause or a politeness lead so the verb of a command is first."""
+    text = sentence
+    text = re.sub(
+        r"^(?:to (?:continue|view|see|access|open)(?: this (?:page|site|publication))?,?\s+|"
+        r"before (?:continuing|viewing),?\s+|"
+        r"in order to continue,?\s+|"
+        r"continue after (?:you )?(?:enable|enabling|allow|allowing|accept|accepting)\s+)",
+        "",
+        text,
+    )
+    for _pass in range(3):
+        text = re.sub(r"^(?:please|kindly|simply|just|now|ok,?|do)\s+", "", text)
+    text = re.sub(r"^(?:click|tap)(?: here| below)?(?: to)?\s+", "", text)
+    text = re.sub(r"^go to \w+ and\s+", "", text)
+    return text
+
+
+def _visitor_instruction(sentence: str) -> bool:
+    """The sentence tells the visitor to do something."""
+    core = _command_core(sentence)
+    if re.match(rf"(?:{_ACTION})\b", core) or re.match(r"(?:click|tap)(?=\s|$)", core):
         return True
-    if re.search(r"\b(?:you|your)\b", folded) and (
-            _BROWSER_TOPIC.search(folded) or re.search(r"\b(?:privacy|consent|cookies?)\b", folded)):
+    if re.search(r"\bmake sure\b", sentence) and re.search(rf"\b{_FEATURE}\b", sentence):
         return True
-    if re.search(r"\b(?:please|kindly)\b", folded) and _BROWSER_TOPIC.search(folded):
+    if re.search(
+        rf"\b(?:must|should|need to|needs to|have to|has to)\s+(?:be\s+)?"
+        rf"(?:{_ACTION}|enabled|allowed|accepted|permitted|activated|switched|turned|on|off|active)\b",
+        sentence,
+    ):
         return True
-    if re.search(r"\b(?:users|visitors) (?:must|should|need to|have to)\b", folded):
+    if re.search(r"\bneeds? (?:enabling|accepting|allowing)\b", sentence):
         return True
-    if re.search(r"\b(?:required|must) to (?:view|see|continue)\b", folded):
+    if re.search(r"\byou (?:must|should|need to|have to|are asked|agree)\b", sentence):
+        return True
+    if re.search(rf"\byou (?:{_ACTION}|enabling|allowing|accepting)\b", sentence):
+        return True
+    if re.search(r"\b(?:ask|asks|need|needs|require|requires) (?:that )?you to\b", sentence):
+        return True
+    if re.search(r"\bask that you\b", sentence):
+        return True
+    if re.search(r"\b(?:required|must|necessary) to (?:view|see|continue|access|open)\b", sentence):
+        return True
+    if re.search(r"\bcontinue\b", sentence) and re.search(r"\b(?:accept|consent|agree)\w*\b", sentence):
+        return True
+    if re.search(r"\bcontinue after (?:you )?(?:enable|enabling|allow|allowing|accept|accepting)\b", sentence):
         return True
     return False
 
 
-def _research_claim(folded: str) -> bool:
-    return bool(_ECON_SUBJECT.search(folded) or _RESEARCH.search(folded))
+def _banner_acknowledgement(sentence: str) -> bool:
+    """A cookie-banner button, acknowledgement, or category label."""
+    if re.fullmatch(
+        r"(?:i (?:consent|agree|understand)(?: and continue)?|"
+        r"got it|continue(?: to the site)?|ok|decline all|accept all|"
+        r"one more step|cookie notice|cookie banner|cookie choices)",
+        sentence,
+    ):
+        return True
+    if re.search(r"\bclose this banner\b", sentence):
+        return True
+    if re.fullmatch(r"by continuing you agree(?: to cookies)?", sentence):
+        return True
+    return bool(re.fullmatch(
+        r"(?:strictly )?(?:only )?(?:necessary|essential)(?: cookies)?(?: only)?",
+        sentence,
+    ))
 
 
-def _browser_or_consent_gate(folded: str) -> bool:
-    """A short visitor instruction, browser requirement, blocked setting, or cookie banner."""
-    if _visitor_instruction(folded):
+def _interstitial_or_check(sentence: str) -> bool:
+    """A browser check, session check, or wait interstitial."""
+    if re.search(r"\byour browser\b", sentence):
         return True
-    if _research_claim(folded):
-        return False
-    if _BROWSER_TOPIC.search(folded):
+    if re.search(r"\b(?:unsupported browser|browser (?:check|verification)|this browser)\b", sentence):
         return True
-    if re.search(r"\bcontinue\b", folded) and re.search(r"\b(?:accept|consent|agree)\w*\b", folded):
+    if re.search(r"\bchecking\b.+\b(?:secure|browser|connection)\b", sentence):
         return True
-    if re.search(r"\b(?:cookie|privacy) (?:notice|banner|choices|preferences|settings)\b", folded):
+    if re.search(r"\bplease wait\b|\bverify your session\b|\bverification in progress\b", sentence):
         return True
-    if re.search(r"\b(?:we value your privacy|strictly necessary|only essential cookies)\b", folded):
+    return False
+
+
+def _browser_state(sentence: str) -> bool:
+    """The sentence's subject is the browser setting, not an economic actor."""
+    if re.fullmatch(r"no javascript", sentence):
+        return True
+    if re.search(
+        rf"\b{_FEATURE}\b.+\b(?:unavailable|unsupported|blocked|disabled|outdated|"
+        rf"not supported|not enabled|switched off|turned off)\b",
+        sentence,
+    ):
+        return True
+    if re.search(
+        r"\b(?:javascript|js|scripts?|scripting|cookies?|local storage|site data) "
+        r"(?:must|should|needs? to|have to|has to) be\b",
+        sentence,
+    ):
+        return True
+    if re.search(r"\b(?:javascript|js|cookies?|scripts?) (?:is|are) (?:off|required|necessary)\b", sentence):
+        return True
+    if re.search(r"\bmust have (?:javascript|js|cookies?)\b", sentence):
+        return True
+    if re.search(r"\b(?:javascript|js|cookies?) required\b|\bconsent required\b", sentence):
+        return True
+    if re.search(r"\bbrowser (?:javascript|cookies?|scripting) (?:is |are )?(?:off|disabled|unavailable)\b", sentence):
+        return True
+    return False
+
+
+def _site_banner(sentence: str) -> bool:
+    """The current site is telling the visitor that it uses cookies or tracking."""
+    if re.search(
+        r"^(?:this|the) (?:website|site|page|publication|payment page)\b.+"
+        r"\b(?:uses?|needs?|requires?|cannot|will not|can not)\b",
+        sentence,
+    ):
+        return True
+    if re.search(r"^(?:we(?: and our partners)?|this site|this website) uses? (?:cookies?|tracking)\b", sentence):
+        return True
+    if re.search(r"\bcookies (?:help this site|are used on this site)\b", sentence):
+        return True
+    if re.search(r"\bthis (?:page|site|website) (?:will not work|cannot be displayed)\b", sentence):
+        return True
+    if re.search(r"\bwithout (?:javascript|js|cookies?)\b", sentence) and re.search(
+            r"\b(?:will not work|cannot be displayed|does not work)\b", sentence):
+        return True
+    if re.search(r"\bwe value your privacy\b", sentence):
+        return True
+    if re.search(r"\byour privacy\b", sentence) and len(sentence.split()) <= 6:
+        return True
+    if re.search(r"\b(?:cookie|privacy) (?:notice|banner|choices|preferences|settings)\b", sentence) and len(sentence) < 48:
         return True
     return bool(re.fullmatch(
         r"(?:please )?(?:manage|update|review|save|confirm) (?:your )?(?:cookie |privacy )?"
-        r"(?:preferences|settings|choices)(?: to continue)?\.?",
-        folded,
+        r"(?:preferences|settings|choices)(?: to continue)?",
+        sentence,
     ))
+
+
+def _gate_sentence(sentence: str) -> bool:
+    return (
+        _visitor_instruction(sentence)
+        or _banner_acknowledgement(sentence)
+        or _interstitial_or_check(sentence)
+        or _browser_state(sentence)
+        or _site_banner(sentence)
+    )
+
+
+def _browser_or_consent_gate(folded: str) -> bool:
+    """Reject a short page if any sentence is a visitor instruction or a banner acknowledgement."""
+    return any(_gate_sentence(sentence) for sentence in _sentences(folded)) or _gate_sentence(folded)
 
 
 def _only_an_instruction(text: str) -> bool:

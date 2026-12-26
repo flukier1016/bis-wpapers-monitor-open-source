@@ -536,6 +536,9 @@ def test_a_parser_reread_clears_a_stored_error_abstract_when_the_page_is_still_a
     "JavaScript must be on.",
     "Accept cookies to see advertising.",
     "We and our partners use cookies.",
+    "Your browser is outdated.",
+    "Our study of demand uses cookies. Enable JavaScript.",
+    "Customers must enable JavaScript.",
 ])
 def test_a_current_parser_reread_clears_a_stored_browser_gate(conn, monkeypatch, stored) -> None:  # noqa: F811
     """当前解析器如果已经把浏览器门槛存成摘要，重读时这一页仍是门槛，那句要清掉。"""
@@ -562,12 +565,12 @@ def test_backfill_rereads_a_parser_3_browser_gate_and_clears_it(conn, monkeypatc
     assert row["abstract"] == "" and row["detail_fetched"] == 0
 
 
-def test_backfill_rereads_a_parser_5_browser_gate_and_clears_it(conn, monkeypatch) -> None:  # noqa: F811
+def test_backfill_rereads_a_parser_6_browser_gate_and_clears_it(conn, monkeypatch) -> None:  # noqa: F811
     """当前版本号之前存下的浏览器门槛也要再读一次，页面仍是门槛就清掉。"""
-    stored = "Users must enable JavaScript."
+    stored = "Your browser is outdated."
     db.insert_stub(conn, make_stub("7"), baseline=False)
     db.update_detail(conn, "/publ/work7", PaperDetail(abstract=stored))
-    conn.execute("UPDATE papers SET parser = '5' WHERE path = '/publ/work7'")
+    conn.execute("UPDATE papers SET parser = '6' WHERE path = '/publ/work7'")
     conn.commit()
     assert "/publ/work7" in db.needs_detail(conn, 5)
     use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))

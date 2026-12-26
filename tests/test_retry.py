@@ -393,6 +393,35 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Confirm cookie choices.</p>",
     "<h4>Abstract</h4><p>Save cookie choices.</p>",
     "<h4>Abstract</h4><p>Cookie choices.</p>",
+    "<h4>Abstract</h4><p>Our study of demand uses cookies. Enable JavaScript.</p>",
+    "<h4>Abstract</h4><p>Firms in this sample. Accept cookies to continue.</p>",
+    "<h4>Abstract</h4><p>Banks require a secure session. Allow cookies.</p>",
+    "<h4>Abstract</h4><p>This payment page uses cookies. Enable them to continue.</p>",
+    "<h4>Abstract</h4><p>Changes in demand require cookies. Turn JavaScript on.</p>",
+    "<h4>Abstract</h4><p>Cookies remain blocked. Enable them to continue.</p>",
+    "<h4>Abstract</h4><p>Customers must enable JavaScript.</p>",
+    "<h4>Abstract</h4><p>Households browsing this site must accept cookies.</p>",
+    "<h4>Abstract</h4><p>I understand. Continue.</p>",
+    "<h4>Abstract</h4><p>Got it. Decline all.</p>",
+    "<h4>Abstract</h4><p>Close this banner and continue.</p>",
+    "<h4>Abstract</h4><p>Your browser is outdated.</p>",
+    "<h4>Abstract</h4><p>Unsupported browser.</p>",
+    "<h4>Abstract</h4><p>This browser is not supported.</p>",
+    "<h4>Abstract</h4><p>Browser check required.</p>",
+    "<h4>Abstract</h4><p>By continuing you agree.</p>",
+    "<h4>Abstract</h4><p>I consent.</p>",
+    "<h4>Abstract</h4><p>Necessary only.</p>",
+    "<h4>Abstract</h4><p>Only necessary.</p>",
+    "<h4>Abstract</h4><p>Essential only.</p>",
+    "<h4>Abstract</h4><p>Got it.</p>",
+    "<h4>Abstract</h4><p>I understand and continue.</p>",
+    "<h4>Abstract</h4><p>Continue to the site.</p>",
+    "<h4>Abstract</h4><p>One more step.</p>",
+    "<h4>Abstract</h4><p>Checking if the site connection is secure.</p>",
+    "<h4>Abstract</h4><p>Browser verification in progress.</p>",
+    "<h4>Abstract</h4><p>Please wait while we verify your session.</p>",
+    "<h4>Abstract</h4><p>We use tracking technologies.</p>",
+    "<h4>Abstract</h4><p>This site uses tracking technologies.</p>",
     "<h4>Abstract</h4><p>Our systems have detected unusual traffic from your computer network.</p>",
     "<h4>Abstract</h4><p>403 Forbidden. You do not have permission to access this page.</p>",
     "<h4>Abstract</h4><p>Just a moment... Checking your browser before accessing the site.</p>",
@@ -443,6 +472,19 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>Firms enable cookies after users create an account.</p>",
     "<h4>Abstract</h4><p>Payment verification required by correspondent banks raises the cost of cross-border remittances.</p>",
     "<h4>Abstract</h4><p>Identity verification by banks reduces fraud in retail payments and changes who can open an account.</p>",
+    "<h4>Abstract</h4><p>A bank website requires cookies before login.</p>",
+    "<h4>Abstract</h4><p>Online marketplaces require cookies before checkout can finish.</p>",
+    "<h4>Abstract</h4><p>Merchants that accept cookies sell more in a checkout trial.</p>",
+    "<h4>Abstract</h4><p>Depositors allow cookies on banking sites after a password reset.</p>",
+    "<h4>Abstract</h4><p>Savers consent to cookies when they open an account.</p>",
+    "<h4>Abstract</h4><p>Banks record your consent to cookies in account openings.</p>",
+    "<h4>Abstract</h4><p>Merchants that enable cookies see higher repeat purchases.</p>",
+    "<h4>Abstract</h4><p>Exporters require JavaScript for electronic customs filing.</p>",
+    "<h4>Abstract</h4><p>Insurers accept cookies on online quote pages.</p>",
+    "<h4>Abstract</h4><p>Platforms that allow cookies track repeat visits.</p>",
+    "<h4>Abstract</h4><p>Credit card issuers permit cookies during account login.</p>",
+    "<h4>Abstract</h4><p>Online marketplaces need cookies before checkout can finish.</p>",
+    "<h4>Abstract</h4><p>A payment page can run without JavaScript.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -454,7 +496,9 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     shown = (detail.abstract + detail.focus).lower()
     assert any(word in shown for word in (
         "access", "human capital", "robot adoption", "challenge", "verification",
-        "cookie", "javascript", "retailer", "household", "bank", "investor", "payment"))
+        "cookie", "javascript", "retailer", "household", "bank", "investor", "payment",
+        "marketplace", "merchant", "depositor", "saver", "exporter", "insurer",
+        "platform", "issuer"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
