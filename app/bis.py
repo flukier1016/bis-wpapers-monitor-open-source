@@ -869,7 +869,8 @@ def _site_research_context(sentence: str) -> bool:
 def _cookie_page_requirement(sentence: str) -> bool:
     """A cookie or javascript requirement before login or checkout tells the visitor what the page needs."""
     return bool(re.search(
-        r"\b(?:require|requires|required|use|uses|need|needs) (?:cookies|javascript) before (?:login|checkout)\b",
+        r"\b(?:require|requires|required|use|uses|need|needs) (?:cookies|javascript) before (?:login|checkout)\b|"
+        r"\b(?:cookies|javascript) (?:is|are) (?:necessary|required|needed) before (?:login|checkout)\b",
         sentence,
     ))
 
@@ -901,7 +902,7 @@ def _study_question(sentence: str) -> bool:
         and re.search(r"\bwhether\b", sentence)
         and (
             (
-                re.search(r"\b(?:volumes?|sales|demand|prices?|incomes?|payrolls?|balances?|margins?|wages|spreads?|yields?|turnover|withdrawals?|arrears?|overdrafts?|defaults?|purchases?|consent)\b", sentence)
+                re.search(r"\b(?:volumes?|sales|demand|prices?|incomes?|payrolls?|balances?|margins?|wages|spreads?|yields?|turnover|withdrawals?|arrears?|overdrafts?|defaults?|purchases?|rents?|deposits?|invoices?|chargebacks?|shipments?|quotes?|applications?|consent)\b", sentence)
                 and _research_outcome(sentence)
                 and re.search(r"\b(?:disclosure|statutes?|rules?|bans?|shocks?|reforms?|privacy|laws?)\b", sentence)
             )
@@ -1297,7 +1298,7 @@ def _research_quantity(sentence: str) -> bool:
         return True
     if re.search(rf"\b(?:credit|loan|measured|bank|firm|household)\s+(?:demand|incomes?|payrolls?|volumes?)\b(?:\s+\w+){{0,3}}\s+(?:still\s+)?{outcome}\b", sentence):
         return True
-    if re.search(rf"\b(?:incomes?|payrolls?|volumes?|sales|prices?|balances?|waits?|margins?|wages|spreads?|yields?|turnover|withdrawals?|arrears?|overdrafts?|defaults?|purchases?)\b(?:\s+still)?\s+{outcome}\b", sentence):
+    if re.search(rf"\b(?:incomes?|payrolls?|volumes?|sales|prices?|balances?|waits?|margins?|wages|spreads?|yields?|turnover|withdrawals?|arrears?|overdrafts?|defaults?|purchases?|rents?|deposits?|invoices?|chargebacks?|shipments?|quotes?|applications?)\b(?:\s+still)?\s+{outcome}\b", sentence):
         return True
     if re.search(rf"\bdemand\b(?:\s+still)?\s+{outcome}\b", sentence) and not re.search(r"\bboard\b", sentence) and not re.search(
             r"\b\w+\s+demand\b", sentence):
@@ -1342,7 +1343,8 @@ def _cookie_research(sentence: str) -> bool:
         return True
     if re.search(r"\b(?:widespread|common|together|differ|differs)\b", sentence):
         return True
-    if re.search(r"\bcookie tracking\b", sentence) and re.search(r"\b(?:disclosure|privacy|household)\b", sentence):
+    if re.search(r"\bcookie tracking\b", sentence) and re.search(r"\b(?:disclosure|privacy|household)\b", sentence) and (
+            _research_quantity(sentence) or re.search(r"\b(?:needs?|protect|measure)\b", sentence)):
         return True
     if re.search(r"\bcookies?\b", sentence) and re.search(
             r"\b(?:surveys?|identification|quotes?|sell more|see higher|lose sales|customer data|"
@@ -1356,7 +1358,8 @@ def _cookie_research(sentence: str) -> bool:
         return True
     if re.search(r"\bscan(?:s|ned)? browser history\b", sentence) and re.search(r"\bafter consent\b", sentence):
         return True
-    if re.search(r"\b(?:often|must) require cookies\b", sentence):
+    if re.search(r"\b(?:often|must) require cookies\b", sentence) and re.search(
+            r"\b(?:payment pages?|merchant sites?|sample|panel|during \d{4})\b", sentence):
         return True
     if re.search(r"\b(?:marketplaces?|panels?)\b", sentence) and re.search(
             r"\b(?:require|requires|need|needs) cookies (?:during \d{4}|after (?:households|disclosure|a consent statute|a privacy statute|the privacy statute))\b",
@@ -1682,7 +1685,8 @@ def _research_finding(sentence: str) -> bool:
     """A declarative research finding with a subject and a measured claim."""
     if _cookie_page_requirement(sentence):
         return False
-    if re.search(r"\btracking cookies\b", sentence) and not _cookie_research(sentence) and not _research_quantity(sentence):
+    if re.search(r"\b(?:tracking cookies|cookie tracking)\b", sentence) and not _research_quantity(sentence) and not (
+            _cookie_research(sentence) and re.search(r"\b(?:used by|after consent|needs?|protect|disclosure)\b", sentence)):
         return False
     if _addresses_visitor(sentence) or _page_status(sentence) or _session_notice(sentence) or _visit_state(sentence):
         return False

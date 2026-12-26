@@ -591,6 +591,10 @@ def test_a_parser_reread_clears_a_stored_error_abstract_when_the_page_is_still_a
     "A bank website requires cookies before login.",
     "Cookie banners changed tests.",
     "Tracking cookies changed after privacy on the hatch.",
+    "JavaScript is necessary before login on this website.",
+    "Cookie tracking changed after privacy on the hatch.",
+    "Websites often require cookies at the hatch.",
+    "Tracking cookies changed after household on the hatch.",
     "The catalog sits behind a closed shutter. The badge reader wants another swipe. This host keeps a preference file. The camera requests a slow blink. The archive finishes compiling after lunch. Records remain queued behind the counter. Directory approval sits with the duty officer.",
 ])
 def test_a_current_parser_reread_clears_a_stored_browser_gate(conn, monkeypatch, stored) -> None:  # noqa: F811
@@ -618,12 +622,12 @@ def test_backfill_rereads_a_parser_3_browser_gate_and_clears_it(conn, monkeypatc
     assert row["abstract"] == "" and row["detail_fetched"] == 0
 
 
-def test_backfill_rereads_a_parser_25_browser_gate_and_clears_it(conn, monkeypatch) -> None:  # noqa: F811
+def test_backfill_rereads_a_parser_26_browser_gate_and_clears_it(conn, monkeypatch) -> None:  # noqa: F811
     """当前版本号之前存下的浏览器门槛也要再读一次，页面仍是门槛就清掉。"""
-    stored = "This merchant website requires cookies before checkout."
+    stored = "JavaScript is necessary before login on this website."
     db.insert_stub(conn, make_stub("7"), baseline=False)
     db.update_detail(conn, "/publ/work7", PaperDetail(abstract=stored))
-    conn.execute("UPDATE papers SET parser = '25' WHERE path = '/publ/work7'")
+    conn.execute("UPDATE papers SET parser = '26' WHERE path = '/publ/work7'")
     conn.commit()
     assert "/publ/work7" in db.needs_detail(conn, 5)
     use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))
