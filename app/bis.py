@@ -489,20 +489,15 @@ _GATE = re.compile(
 # A paper can mention cookies, a browser, or a website without asking that.
 _FEATURE = r"(?:javascript|js|cookies?)"
 _SETTING = r"(?:enabled|accepted|allowed|permitted|switched on|turned on|on)"
-_ASK = r"(?:enable|allow|accept|activate|permit)"
-# Words a gate can put between the verb and JavaScript or cookies.
-_MOD = r"(?:(?:the use of|your|our|the|third[- ]party|first[- ]party|browser)\s+){0,3}"
-_LEAD = (
-    r"(?:^|[,:;]\s*|"
-    r"(?:please|kindly|need to|have to|must|should)\s+|"
-    r"to\s+(?:continue|proceed|view(?: this page)?|access(?: this page)?)\s+|"
-    r"click(?:\s+here)?\s+to\s+|"
-    r"(?:we\s+)?ask you to\s+)"
-)
+_ASK_VERB = re.compile(r"\b(?:enable|allow|accept|permit|activate)\b")
+_TURN_VERB = re.compile(r"\b(?:turn|switch)\b")
+_FEATURE_WORD = re.compile(rf"\b{_FEATURE}\b")
+# Softeners and connectors can stand in front of an imperative. A subject noun cannot.
+_SOFTENER = frozenset({
+    "please", "kindly", "just", "simply", "do", "now", "then", "so",
+    "and", "also", "only", "first", "to", "a", "the",
+})
 _BROWSER_GATE = re.compile(
-    rf"{_LEAD}(?:(?:please|kindly)\s+)*{_ASK}\s+{_MOD}{_FEATURE}\b|"
-    rf"{_LEAD}(?:(?:please|kindly)\s+)*(?:turn|switch) on\s+{_MOD}{_FEATURE}\b|"
-    rf"\b(?:turn|switch)\s+{_MOD}{_FEATURE}\s+on\b|"
     rf"\b{_FEATURE} (?:must|should|needs? to|have to) be {_SETTING}\b|"
     rf"\b{_FEATURE} (?:is|are) (?:required|necessary|disabled|switched off|turned off|not enabled|not allowed|not permitted)\b|"
     rf"\b{_FEATURE} (?:required|necessary)\b|"
@@ -514,6 +509,47 @@ _BROWSER_GATE = re.compile(
     rf"\byour browser (?:must (?:accept|allow|enable|have|permit)|does not allow|doesn't allow) {_FEATURE}\b|"
     rf"\bbrowser {_FEATURE} must be (?:allowed|enabled|accepted|permitted)\b"
 )
+
+
+def _visitor_lead(prefix: str) -> bool:
+    """True when the words before the verb address the visitor, not a paper's subject."""
+    lead = prefix.strip(" ,;:.")
+    if not lead:
+        return True
+    if lead.startswith("to ") or lead.endswith(" to") or lead.endswith(" and"):
+        return True
+    if re.search(r"\b(?:you|click|tap|press)\b", lead):
+        return True
+    if re.search(r"\bgo\b", lead):
+        return True
+    words = [word.strip(".,;:") for word in lead.split()]
+    return bool(words) and all(word in _SOFTENER for word in words)
+
+
+def _feature_follows(text: str, start: int) -> bool:
+    """JavaScript or cookies can follow the verb after a few modifier words."""
+    found = _FEATURE_WORD.search(text, start)
+    if not found or found.start() - start > 48:
+        return False
+    between = text[start:found.start()].split()
+    return len(between) <= 4
+
+
+def _asks_to_allow_browser(folded: str) -> bool:
+    """A short visitor instruction to turn JavaScript or cookies on."""
+    for match in _ASK_VERB.finditer(folded):
+        if _visitor_lead(folded[:match.start()]) and _feature_follows(folded, match.end()):
+            return True
+    for match in _TURN_VERB.finditer(folded):
+        if not _visitor_lead(folded[:match.start()]):
+            continue
+        rest = folded[match.end():]
+        if rest.lstrip().startswith("on") and _feature_follows(folded, match.end()):
+            return True
+        found = _FEATURE_WORD.search(rest)
+        if found and len(rest[:found.start()].split()) <= 3 and re.match(r"\s+on\b", rest[found.end():]):
+            return True
+    return False
 _CHECK_GATE = re.compile(
     r"\b(?:security|bot) check\b|"
     r"\bsolve the puzzle\b"
@@ -525,7 +561,7 @@ def _only_an_instruction(text: str) -> bool:
     folded = _folded(text)
     if not folded or len(folded) > 240:
         return False
-    if _BROWSER_GATE.search(folded) or _CHECK_GATE.search(folded):
+    if _asks_to_allow_browser(folded) or _BROWSER_GATE.search(folded) or _CHECK_GATE.search(folded):
         return True
     return bool(_INSTRUCTION.search(folded) and _GATE.search(folded))
 
