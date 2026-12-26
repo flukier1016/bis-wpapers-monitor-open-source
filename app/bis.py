@@ -1169,7 +1169,7 @@ def _research_subject(sentence: str) -> bool:
         r"\b(?:households?|firms?|banks?|merchants?|exporters?|insurers?|buyers?|issuers?|"
         r"publishers?|investors?|retailers?|borrowers?|lenders?|depositors?|savers?|"
         r"sample|panel|panels|filings?|weights|atms?|portals?|demand|credit|spending|"
-        r"deposits?|quotes?|ownership|failures?|delays?|costs?|"
+        r"deposits?|quotes?|ownership|failures?|costs?|"
         r"payments?|loans?|regulators?|platforms?|customs|checkout|markets?|"
         r"settlement|invoices?|statutes?|visits|advertising|conversion|websites?|"
         r"supervisors?|series|interviews?|risks?|conditions)\b",
@@ -1179,21 +1179,57 @@ def _research_subject(sentence: str) -> bool:
 
 def _research_outcome(sentence: str) -> bool:
     """The sentence reports a measured change, delay, cost, or recovery."""
+    if re.search(r"\bfall(?:s)?\s+into\b", sentence):
+        without_motion = re.sub(r"\bfall(?:s)?\s+into\b", " ", sentence)
+    else:
+        without_motion = sentence
     if re.search(
         r"\b(?:rose|rise|rises|fell|fall|falls|grew|grow|grows|changed|change|changes|"
         r"recover|recovers|recovered|predict|predicts|predicted|"
         r"delay|delays|delayed|costs?|failures?|ownership|lose|lost|loses|"
         r"speeds?|spent|spend|spends|lowered|lowers|reduced|reduces|"
         r"raised|raises|increased|increases|lengthen|lengthens|shifts?|shifted)\b",
-        sentence,
+        without_motion,
     ):
         return True
     return bool(re.search(r"\blower(?:s|ed)?\s+(?:the|a|an|their|its|our)\b", sentence))
 
 
+def _delay_noun(sentence: str) -> bool:
+    """Delay used as a measured research noun, not as a verb about the current visit."""
+    return bool(re.search(
+        r"\b(?:filing|invoice|login[- ]code|card|quote|wait|identity|handset|passcode) delays?\b|"
+        r"\bdelays? (?:grew|fell|lengthen|lengthens|rose|at|on|after|among)\b",
+        sentence,
+    ))
+
+
+def _research_measure(sentence: str) -> bool:
+    """The sentence names a research subject the measured change is about."""
+    if _research_actor(sentence) or _wait_noun(sentence) or _delay_noun(sentence):
+        return True
+    if re.search(r"\bmembers only\b", sentence) and _research_outcome(sentence):
+        return True
+    if _research_subject(sentence) and not re.search(r"\bstatutes?\b", sentence):
+        return True
+    if _research_subject(sentence) and _research_outcome(sentence) and re.search(
+            r"\b(?:fell|fall|falls|rose|grew|changed|recover|recovers)\b", sentence):
+        return True
+    if re.search(
+            r"\b[a-z]+s\s+(?:still\s+)?(?:fell|fall|falls|rose|grew|changed)\b",
+            sentence,
+    ) and not re.search(r"\bfall(?:s)?\s+into\b", sentence):
+        return True
+    return bool(
+        _research_outcome(sentence)
+        and re.search(r"\b(?:reform|statute|rule|ban|shock|disclosure|breach|privacy)\b", sentence)
+    )
+
+
 def _measured_research(sentence: str) -> bool:
-    """A measured finding, including academic if-you framing. A listed subject is not required."""
-    if _research_outcome(sentence) and (_research_declarative(sentence) or _has_subject(sentence)):
+    """A measured finding needs a research subject and a measured change about that subject."""
+    if _research_outcome(sentence) and _research_measure(sentence) and (
+            _research_declarative(sentence) or _has_subject(sentence)):
         return True
     if _located_site_finding(sentence) and re.search(r"\b(?:websites?|sites?|portals?)\b", sentence):
         return True
@@ -1376,12 +1412,15 @@ def _measured_claim(sentence: str) -> bool:
     if re.search(
         r"\b(?:fell|fall|falls|rose|rise|grew|changed|changes|change|predict|predicts|differ|differs|"
         r"delay|delays|delayed|raise|raises|lowers|lowered|reduce|reduces|increase|increases|"
-        r"fall|falls|spent|spend|"
+        r"spent|spend|"
         r"widespread|common|together|rationed|denied|anchored|recover|recovers|"
         r"see higher|saw fewer|move together|lose|slows|identifies|"
         r"required on|necessary for|used by|need cookies|needs? cookies|"
         r"require cookies|requires cookies|allow cookies|accept cookies|enable cookies)\b",
         sentence,
+    ) and (
+        _research_measure(sentence)
+        or not re.search(r"\b(?:fell|fall|falls|delays?|delayed|lowers|lowered)\b", sentence)
     ):
         return True
     if _measured_research(sentence) or (_academic_you(sentence) and _research_outcome(sentence)):
@@ -1493,8 +1532,8 @@ def _notice_clause(clause: str, whole: str = "") -> bool:
         or (
             not _research_finding(clause)
             and not _research_actor(clause)
-            and not _research_outcome(clause)
-            and not re.search(r"\b(?:spread|tighten|tightened|grew|fell|rose|falls)\b", clause)
+            and not (_research_outcome(clause) and _research_measure(clause))
+            and not re.search(r"\b(?:spread|tighten|tightened)\b", clause)
         )
     )
 

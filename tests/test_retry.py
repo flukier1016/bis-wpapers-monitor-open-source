@@ -648,6 +648,14 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Firms saw the passphrase dispatched.</p>",
     "<h4>Abstract</h4><p>Merchants sell more while checkout remains sealed.</p>",
     "<h4>Abstract</h4><p>Banks record demand while households see the chooser still open.</p>",
+    "<h4>Abstract</h4><p>The shutter falls after the blink.</p>",
+    "<h4>Abstract</h4><p>Queue position lowers the tray.</p>",
+    "<h4>Abstract</h4><p>Displayed digits fall into the lower tray.</p>",
+    "<h4>Abstract</h4><p>The vault delays the folio.</p>",
+    "<h4>Abstract</h4><p>Banks record demand while the shutter falls after the blink.</p>",
+    "<h4>Abstract</h4><p>Cookie bans changed demand until queue position lowers the tray.</p>",
+    "<h4>Abstract</h4><p>Wait times fell after the reform. Displayed digits fall into the lower tray.</p>",
+    "<h4>Abstract</h4><p>Household spending recovers after the shock while the vault delays the folio.</p>",
     "<h4>Abstract</h4><p>Our partners use cookies.</p>",
     "<h4>Abstract</h4><p>Still loading.</p>",
     "<h4>Abstract</h4><p>Our systems have detected unusual traffic from your computer network.</p>",
@@ -805,6 +813,10 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>If you wait for cookie consent, measured demand still falls.</p>",
     "<h4>Abstract</h4><p>Login code friction on bank portals delayed card openings.</p>",
     "<h4>Abstract</h4><p>If you wait until filings arrive, credit access still recovers.</p>",
+    "<h4>Abstract</h4><p>Farm incomes fall when login codes delay warehouse filings.</p>",
+    "<h4>Abstract</h4><p>If you reload the customs sample, filing delays fall after the rule.</p>",
+    "<h4>Abstract</h4><p>Municipal bond spreads fell after the statute.</p>",
+    "<h4>Abstract</h4><p>Pension fund withdrawals rose after the funding shock.</p>",
     "<h4>Abstract</h4><p>Payment verification required by correspondent banks raises the cost of cross-border remittances. Identity verification by banks reduces fraud in retail payments and changes who can open an account. Cookie consent changes measured demand after a privacy statute.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
@@ -822,7 +834,8 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "device", "privacy", "website", "grew", "reduces", "choices",
         "wait times", "scans", "shortly", "rationed", "give us", "bulletin",
         "platform", "issuer", "filings", "publishers", "sample",
-        "atm", "portal", "buyer", "panel", "handset"))
+        "atm", "portal", "buyer", "panel", "handset",
+        "farm", "municipal", "pension", "customs"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
