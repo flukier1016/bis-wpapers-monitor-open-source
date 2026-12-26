@@ -458,11 +458,24 @@ def _folded(text: str) -> str:
     return " ".join((text or "").casefold().split())
 
 
+# Challenge pages change their sentence. These marks are the check itself,
+# not ordinary abstract words such as "human capital" or "robot adoption".
+_CHALLENGE = re.compile(
+    r"captcha|"
+    r"\bi am (?:a )?human\b|"
+    r"human verification|"
+    r"verification required|"
+    r"complete the challenge|"
+    r"challenge below|"
+    r"click the box"
+)
+
+
 def _error_phrase(text: str) -> bool:
     folded = _folded(text)
     if not folded:
         return False
-    return any(phrase in folded for phrase in _ERROR_PAGE)
+    return any(phrase in folded for phrase in _ERROR_PAGE) or bool(_CHALLENGE.search(folded))
 
 
 def _interstitial(text: str) -> bool:

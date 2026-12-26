@@ -247,6 +247,9 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Please prove you are a human before viewing this publication.</p>",
     "<h4>Abstract</h4><p>Please confirm you are a human before viewing this publication.</p>",
     "<h4>Abstract</h4><p>Please confirm that you are not a robot before viewing this publication.</p>",
+    "<h4>Abstract</h4><p>Please complete the CAPTCHA to continue to the paper page.</p>",
+    "<h4>Abstract</h4><p>Click the box to confirm that I am human and continue to the publication.</p>",
+    "<h4>Abstract</h4><p>Human verification required. Complete the challenge below to access this page.</p>",
     "<h4>Abstract</h4><p>Our systems have detected unusual traffic from your computer network.</p>",
     "<h4>Abstract</h4><p>403 Forbidden. You do not have permission to access this page.</p>",
     "<h4>Abstract</h4><p>Just a moment... Checking your browser before accessing the site.</p>",
@@ -265,15 +268,18 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>Credit access is denied when collateral values fall, and banks then cut lending to firms that had borrowed against those assets.</p>",
     "<h4>Focus</h4><p>We ask whether access to credit changes after a funding shock.</p>"
     "<h4>Abstract</h4><p>Households denied a mortgage delay purchases. Access to bank credit is the margin we study.</p>",
+    "<h4>Abstract</h4><p>Human capital and schooling raise wages, and the return is larger where credit access is denied to poorer households.</p>",
+    "<h4>Abstract</h4><p>Robot adoption lowers routine employment and raises demand for workers who do non-routine tasks.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
-    """access 和 denied 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
+    """access、denied、human 和 robot 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
     text = f'<div class="publication-sidebar__tags">BIS Working Paper 1400</div><div class="text__component">{body}</div>'
     session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=text)))
     with session, bis.BisClient(session) as client:
         detail = client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs")
     assert detail.has_summary and not detail.error_page
-    assert "access" in (detail.abstract + detail.focus).lower()
+    shown = (detail.abstract + detail.focus).lower()
+    assert any(word in shown for word in ("access", "human capital", "robot adoption"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
