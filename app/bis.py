@@ -545,6 +545,8 @@ def _command_core(sentence: str) -> str:
 
 def _visitor_instruction(sentence: str) -> bool:
     """The sentence tells the visitor to do something."""
+    if _academic_you(sentence) and _research_outcome(sentence) and _research_subject(sentence):
+        return False
     core = _command_core(sentence)
     # A command names its object. An action word followed by another noun is a research noun.
     command = re.match(
@@ -951,6 +953,8 @@ def _imperative_wait(sentence: str) -> bool:
     """The visitor is told to wait, stay, keep the page open, or not leave."""
     if _wait_noun(sentence) and _research_declarative(sentence):
         return False
+    if _academic_you(sentence) and _measured_research(sentence):
+        return False
     return bool(re.search(
         r"\b(?:please |kindly )?(?:wait|await|hold on|hold tight|hold still|sit still)\b|"
         r"\b(?:please |kindly )?(?:remain|stay) (?:on|with|here|calm|seated|put|tuned|online|patient|in place)\b|"
@@ -1049,6 +1053,9 @@ def _check_gate(sentence: str) -> bool:
     """The page scans or checks the browser, device, compatibility, or human."""
     if _noun_check(sentence):
         return False
+    if _research_declarative(sentence) and _research_subject(sentence) and re.search(
+            r"\bscan(?:s|ning)? browser history\b", sentence):
+        return False
     if re.search(
         r"\b(?:browser|device|human|client|fingerprint|compatibility)s? "
         r"(?:\w+ )?(?:checks?|scans?|tests?|challenges?|screening|detection|integrity|fingerprint)\b|"
@@ -1143,14 +1150,48 @@ def _browser_or_consent_gate(folded: str) -> bool:
     return _gate_sentence(folded)
 
 
+def _research_subject(sentence: str) -> bool:
+    """The sentence is about households, firms, banks, buyers, a sample, or another research subject."""
+    return bool(re.search(
+        r"\b(?:households?|firms?|banks?|merchants?|exporters?|insurers?|buyers?|issuers?|"
+        r"publishers?|investors?|retailers?|borrowers?|lenders?|depositors?|savers?|"
+        r"sample|panel|panels|filings?|weights|atms?|portals?|demand|credit|spending|"
+        r"deposits?|quotes?|ownership|failures?|delays?|costs?|"
+        r"payments?|loans?|regulators?|platforms?|customs|checkout|markets?|"
+        r"settlement|invoices?|statutes?|visits|advertising|conversion|websites?|"
+        r"supervisors?|series|interviews?|risks?|conditions)\b",
+        sentence,
+    ))
+
+
+def _research_outcome(sentence: str) -> bool:
+    """The sentence reports a measured change, delay, cost, or recovery."""
+    return bool(re.search(
+        r"\b(?:rose|fell|grew|changed|recover|recovers|recovered|predict|predicts|"
+        r"delay|delays|costs?|failures?|ownership|lose|lost|saw|see|speeds?|shows?)\b",
+        sentence,
+    ))
+
+
+def _measured_research(sentence: str) -> bool:
+    """A measured finding about a research subject, including academic if-you framing."""
+    if _research_outcome(sentence) and _research_subject(sentence):
+        return True
+    if _located_site_finding(sentence) and re.search(r"\b(?:websites?|sites?|portals?)\b", sentence):
+        return True
+    return False
+
+
 def _academic_you(sentence: str) -> bool:
     """If you or when you frames a research comparison, not a visitor condition."""
-    if re.search(
-        r"\b(?:when|once|if) you (?:continue|accept|enable|allow|click|proceed|log|sign|are|need|must)\b",
-        sentence,
-    ):
+    if not re.search(r"\b(?:if|when) you [a-z]+\b", sentence):
         return False
-    return bool(re.search(r"\b(?:if|when) you [a-z]+\b", sentence))
+    if re.search(
+        r"\b(?:when|once|if) you (?:continue|accept|enable|allow|click|proceed|log|sign|are|need|must|wait|reload)\b",
+        sentence,
+    ) and not (_research_outcome(sentence) and _research_subject(sentence)):
+        return False
+    return True
 
 
 def _addresses_visitor(sentence: str) -> bool:
@@ -1159,6 +1200,8 @@ def _addresses_visitor(sentence: str) -> bool:
         return True
     if sentence.startswith(("do not ", "please ", "kindly ", "keep ", "leave ")):
         return True
+    if _academic_you(sentence) and _research_outcome(sentence) and _research_subject(sentence):
+        return False
     if re.search(
         r"\b(?:are you|do you|prove you|if you are|you are|you must|you need|"
         r"visitors must|members must|users must|"
@@ -1199,8 +1242,34 @@ def _page_status(sentence: str) -> bool:
     ))
 
 
+def _visit_state(sentence: str) -> bool:
+    """The sentence describes the current page, visit, browser, or sign-in, not a measured finding."""
+    if _measured_research(sentence) or (_academic_you(sentence) and _research_outcome(sentence)):
+        return False
+    if re.search(r"\b(?:bulletin|working paper)\b", sentence):
+        return False
+    if _research_subject(sentence) and re.search(r"\b(?:is being|rationed|identifies|panel)\b", sentence):
+        return False
+    return bool(re.search(
+        r"\bwe are \w+ing\b|"
+        r"\bwill (?:appear|refresh|update|open|surface|unlock)\b|"
+        r"\b(?:is|are) (?:waiting|still|being|underway)\b|"
+        r"\bwas (?:dispatched|mailed|issued|sent)\b|"
+        r"\b(?:is|are|have|has) (?:locked|expired|unanswered|unsaved)\b|"
+        r"\bmust be (?:restored|entered|solved|confirmed|renewed)\b|"
+        r"\bthis (?:browser|client|visit)\b|"
+        r"\bstill (?:open|unanswered|owed)\b|"
+        r"\bhave not been\b",
+        sentence,
+    ))
+
+
 def _session_notice(sentence: str) -> bool:
     """The sentence describes verification, a one-time code, a QR scan, visit tracking, or content after a check."""
+    if _measured_research(sentence):
+        return False
+    if _visit_state(sentence):
+        return True
     return bool(re.search(
         r"\b(?:verification|verifying|validating|validation)\b.+\b(?:visitor|access|session|background|finishes|finished|continues|now)\b|"
         r"\b(?:visitor|access rights|session)\b.+\b(?:verification|validating|validation|verifying)\b|"
@@ -1276,6 +1345,8 @@ def _measured_claim(sentence: str) -> bool:
         return False
     if _located_site_finding(sentence) and re.search(r"\b(?:websites?|sites?|portals?)\b", sentence):
         return True
+    if _wait_noun(sentence) and _research_declarative(sentence):
+        return True
     if re.search(
         r"\b(?:we (?:study|ask|find|examine|show|investigate|argue|offer|use|identify)|"
         r"the paper shows)\b",
@@ -1292,24 +1363,30 @@ def _measured_claim(sentence: str) -> bool:
         sentence,
     ):
         return True
-    if not _research_declarative(sentence):
+    if _measured_research(sentence) or (_academic_you(sentence) and _research_outcome(sentence)):
+        return True
+    if not _research_declarative(sentence) or _visit_state(sentence):
         return False
-    if re.search(
-        r"\b(?:passcode|handset|spinner|checkbox|headless|scripted client|guest access|"
-        r"reauthentication|banner choices|typed characters)\b",
+    if _research_subject(sentence) or re.search(r"\b(?:bulletin|working paper|rationed)\b", sentence):
+        return True
+    words = re.findall(r"[a-z0-9'-]+", sentence)
+    return len(words) >= 8 and bool(re.search(
+        r"\b(?:paper|study|studies|data|growth|prices?|evidence|effects?|analys[ei]s|"
+        r"markets?|shocks?|reform|productivity|automation|gold|dollars?|borrowing|profits?|"
+        r"businesses|promises|accelerate|fluctuations|risks?|conditions|financial|"
+        r"returns?|relationship|associated)\b",
         sentence,
-    ):
-        return False
-    return True
+    ))
 
 
 def _research_finding(sentence: str) -> bool:
     """A declarative research finding with a subject and a measured claim."""
-    if _addresses_visitor(sentence) or _page_status(sentence) or _session_notice(sentence):
+    if _addresses_visitor(sentence) or _page_status(sentence) or _session_notice(sentence) or _visit_state(sentence):
         return False
     if _status_wait(sentence) and not (
         _measured_claim(sentence)
         and re.search(r"\b(?:fell|rose|grew|changed|predict|can take|will appear|rationed|in progress|bulletin|shortly after|ready for)\b", sentence)
+        and (_research_subject(sentence) or re.search(r"\b(?:bulletin|paper|spending|issuance|settlement|credit|statute|market)\b", sentence))
         and not re.search(r"\b(?:document|file|records|spinner|server|download|content|access)\b.+\b(?:available|moment|soon|ready|underway)\b", sentence)
         and not sentence.startswith("we will")
         and not re.search(r"\b(?:your |the |this )?(?:paper|page|file|document|publication|download|content|access)\b.+\b(?:load|ready|fetched|being|granted|soon|start)\b", sentence)
@@ -1366,12 +1443,27 @@ def _protected_research(sentence: str) -> bool:
     return True
 
 
+def _notice_clause(clause: str) -> bool:
+    """A while or until clause is a notice when it is not itself a research finding."""
+    return (
+        _addresses_visitor(clause) or _page_status(clause) or _session_notice(clause)
+        or _visit_state(clause)
+        or (_gate_sentence(clause) and not _research_finding(clause))
+        or (
+            not _research_finding(clause)
+            and not _research_subject(clause)
+            and not re.search(r"\b(?:spread|tighten|tightened|grew|fell|rose)\b", clause)
+        )
+    )
+
+
 def _only_an_instruction(text: str) -> bool:
     """Keep a short page only when every sentence is a research finding with a subject and a measured claim."""
     folded = _folded(text)
-    if not folded or len(folded) > 240:
+    if not folded:
         return False
     sentences = _sentences(folded) or [folded]
+    long_page = len(folded) > 240
     saw_finding = False
     for sentence in sentences:
         excerpt = "[...]" in sentence or sentence.endswith("...")
@@ -1382,25 +1474,25 @@ def _only_an_instruction(text: str) -> bool:
             or _page_status(judge)
             or _cookie_announcement(judge)
             or _session_notice(judge)
+            or _visit_state(judge)
         ):
             return True
         if excerpt and not _research_finding(judge):
             if _gate_sentence(judge) and not _protected_research(judge):
                 return True
             continue
-        if not _research_finding(judge):
+        if not long_page and not _research_finding(judge):
             return True
-        saw_finding = True
-        if _gate_sentence(judge) and not _protected_research(judge):
+        if _research_finding(judge):
+            saw_finding = True
+        if not long_page and _gate_sentence(judge) and not _protected_research(judge):
+            return True
+        if long_page and _gate_sentence(judge) and not _research_finding(judge) and not _protected_research(judge):
             return True
         for clause in re.split(r"\s+(?:while|until)\s+", judge):
-            if clause != judge and (
-                _addresses_visitor(clause) or _page_status(clause) or _session_notice(clause) or (
-                    _gate_sentence(clause) and not _research_finding(clause)
-                )
-            ):
+            if clause != judge and _notice_clause(clause):
                 return True
-    if not saw_finding and folded:
+    if not long_page and not saw_finding and folded:
         return True
     if _CHECK_GATE.search(folded):
         return True
