@@ -986,7 +986,7 @@ def _external_digest(conn: Any, delivery: Any) -> dict[str, Any]:
 def admin_prepare_digest(admin: None = Depends(require_admin)) -> dict[str, Any]:
     _require_recipients()
     with db.session() as conn:
-        if delivery := db.sending_external(conn):
+        if delivery := db.waiting_external(conn):
             # 代发方还没确认。再跑一次检查会另开一条投递，同一期就会寄两遍
             return _external_digest(conn, delivery)
 
@@ -997,7 +997,7 @@ def admin_prepare_digest(admin: None = Depends(require_admin)) -> dict[str, Any]
         raise HTTPException(status_code=409, detail=_("A check is already running; try again later."))
 
     with db.session() as conn:
-        if delivery := db.sending_external(conn):
+        if delivery := db.waiting_external(conn):
             return _external_digest(conn, delivery)
         rows = db.unreported(conn)
         if not rows:
@@ -1073,6 +1073,7 @@ def admin_confirm_delivery(
         db.mark_reported(conn, paths)
         db.set_email_status(conn, row["run_id"] or 0, _("sent by the external mailer"))
         db.settle_delivery(conn, delivery_id, "sent", _("Delivery confirmed by the external mailer"))
+        db.close_reported_external(conn)
         conn.commit()
     log.info(_("The external mailer confirmed delivery; %d papers marked as reported"), len(paths))
     return {"ok": True, "marked": len(paths), "paths": paths}

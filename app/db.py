@@ -184,6 +184,18 @@ def init(conn: sqlite3.Connection) -> None:
     ensure_columns(conn, "runs", RUN_ADDED_COLUMNS)
     ensure_columns(conn, "deliveries", DELIVERY_ADDED_COLUMNS)
     ensure_columns(conn, "papers", PAPER_ADDED_COLUMNS)
+    # One external digest may wait for confirmation. An older build could leave two.
+    conn.execute(
+        "UPDATE deliveries SET status = 'failed', settled_at = ?,"
+        " detail = CASE WHEN detail = '' THEN ? ELSE detail END"
+        " WHERE status = 'sending' AND channel = 'external' AND id NOT IN ("
+        " SELECT MAX(id) FROM deliveries WHERE status = 'sending' AND channel = 'external')",
+        (utcnow(), "replaced by a newer external delivery"),
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_one_external_sending"
+        " ON deliveries(channel) WHERE status = 'sending' AND channel = 'external'"
+    )
     conn.commit()
 
 
@@ -805,6 +817,12 @@ def open_delivery(
             ),
         )
         conn.commit()
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        # Two prepares raced. Hand back the delivery that is already waiting.
+        if channel == "external" and (row := sending_external(conn)):
+            return int(row["id"])
+        raise
     except sqlite3.Error:
         conn.rollback()
         raise
@@ -836,6 +854,24 @@ def sending_external(conn: sqlite3.Connection) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT * FROM deliveries WHERE status = 'sending' AND channel = 'external' ORDER BY id DESC LIMIT 1"
     ).fetchone()
+
+
+def waiting_external(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """The external digest that still has unreported papers. A leftover row whose papers are already reported is closed."""
+    row = sending_external(conn)
+    if row is None:
+        return None
+    if has_unreported(conn, row):
+        return row
+    settle_delivery(conn, row["id"], "sent", "The papers of this digest were already reported")
+    return None
+
+
+def close_reported_external(conn: sqlite3.Connection) -> None:
+    """Close an external delivery whose papers a late confirmation has already marked."""
+    for row in conn.execute("SELECT * FROM deliveries WHERE status = 'sending' AND channel = 'external'"):
+        if not has_unreported(conn, row):
+            settle_delivery(conn, row["id"], "sent", "The papers of this digest were already reported")
 
 
 def mailed_since(conn: sqlite3.Connection, moment: datetime) -> bool:

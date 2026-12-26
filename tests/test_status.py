@@ -526,6 +526,54 @@ def test_a_restart_before_the_confirmation_does_not_send_twice(relay) -> None:
     assert relay.post("/admin/prepare-digest", headers=ADMIN).json()["count"] == 0
 
 
+def test_a_late_confirmation_closes_the_digest_opened_after_the_restart(relay) -> None:
+    """重启后已经另开了一期，旧确认才到：论文标上之后，不能再把同一期交出去。"""
+    first = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    with db.session() as store:
+        db.reconcile_interrupted(store)
+    second = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    assert second["delivery_id"] != first["delivery_id"] and second["count"] == 1
+    relay.post(f"/admin/confirm-delivery?delivery_id={first['delivery_id']}", headers=ADMIN)
+    with db.session() as store:
+        assert db.get_delivery(store, second["delivery_id"])["status"] == "sent"
+        assert db.get_paper(store, "/publ/work1400")["reported_at"]
+    again = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    assert again["count"] == 0
+
+
+def test_overlapping_prepares_hand_out_one_delivery(relay, monkeypatch) -> None:
+    """两次 prepare 叠在开投递的那一步：只能有一条在等确认，两边拿到同一个编号。"""
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+    real = db.open_delivery
+
+    def held(*args, **kwargs):
+        started.set()
+        release.wait(2)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(db, "open_delivery", held)
+    answers: list = []
+
+    def call() -> None:
+        answers.append(relay.post("/admin/prepare-digest", headers=ADMIN))
+
+    first, second = threading.Thread(target=call), threading.Thread(target=call)
+    first.start()
+    assert started.wait(2)
+    second.start()
+    second.join(0.4)
+    release.set()
+    first.join(2)
+    second.join(2)
+    bodies = [answer.json() for answer in answers if answer.status_code == 200]
+    assert bodies and len({body["delivery_id"] for body in bodies}) == 1
+    with db.session() as store:
+        rows = store.execute("SELECT id, status FROM deliveries WHERE channel = 'external'").fetchall()
+        assert [(row["id"], row["status"]) for row in rows] == [(bodies[0]["delivery_id"], "sending")]
+
+
 def test_a_failed_smtp_delivery_cannot_be_confirmed(client) -> None:  # noqa: F811
     with db.session() as store:
         delivery = db.open_delivery(store, 1, ["/publ/work1366"])
