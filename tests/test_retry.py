@@ -507,6 +507,17 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>We use essential and analytics cookies.</p>",
     "<h4>Abstract</h4><p>Authentication required.</p>",
     "<h4>Abstract</h4><p>A bank website requires cookies before login. Hang on.</p>",
+    "<h4>Abstract</h4><p>Almost ready.</p>",
+    "<h4>Abstract</h4><p>Login required.</p>",
+    "<h4>Abstract</h4><p>Compatibility check in progress.</p>",
+    "<h4>Abstract</h4><p>This website requires cookies.</p>",
+    "<h4>Abstract</h4><p>The website uses cookies.</p>",
+    "<h4>Abstract</h4><p>Please stand by while banks record demand.</p>",
+    "<h4>Abstract</h4><p>Login required. Banks record consent.</p>",
+    "<h4>Abstract</h4><p>One second.</p>",
+    "<h4>Abstract</h4><p>Please log in.</p>",
+    "<h4>Abstract</h4><p>Merchants sell more after consent. One second.</p>",
+    "<h4>Abstract</h4><p>Almost ready. A bank website requires cookies before login.</p>",
     "<h4>Abstract</h4><p>Our partners use cookies.</p>",
     "<h4>Abstract</h4><p>Still loading.</p>",
     "<h4>Abstract</h4><p>Our systems have detected unusual traffic from your computer network.</p>",
@@ -608,6 +619,11 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>Device check fees rose after the privacy reform.</p>",
     "<h4>Abstract</h4><p>Preparing a loan file requires cookie consent.</p>",
     "<h4>Abstract</h4><p>Verifying cookie consent lowers fraud in retail payments.</p>",
+    "<h4>Abstract</h4><p>Verifying bank identities reduces payment fraud.</p>",
+    "<h4>Abstract</h4><p>Insurers confirm cookie choices on quote pages.</p>",
+    "<h4>Abstract</h4><p>Checking accounts at banks grew after cookie bans.</p>",
+    "<h4>Abstract</h4><p>Checking account overdrafts grew after a cookie ban.</p>",
+    "<h4>Abstract</h4><p>Our survey shows this website requires cookies.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -621,7 +637,7 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "access", "human capital", "robot adoption", "challenge", "verification",
         "cookie", "javascript", "retailer", "household", "bank", "investor", "payment",
         "marketplace", "merchant", "depositor", "saver", "exporter", "insurer",
-        "device", "privacy",
+        "device", "privacy", "website", "grew", "reduces", "choices",
         "platform", "issuer"))
 
 

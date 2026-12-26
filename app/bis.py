@@ -542,6 +542,14 @@ def _visitor_instruction(sentence: str) -> bool:
     )
     if command or re.match(r"(?:click|tap)(?=\s|$)", core):
         return True
+    if re.search(r"\b(?:please|kindly)\b", sentence) and re.match(rf"(?:{_ACTION})\b", core) and not _research_declarative(sentence):
+        return True
+    if (
+        re.match(rf"(?:{_ACTION})\b", core)
+        and re.search(r"\b(?:cookies?|javascript|js|consent|preferences?)\b", core)
+        and not _research_declarative(sentence)
+    ):
+        return True
     if re.search(r"\bmake sure\b", sentence) and re.search(rf"\b{_FEATURE}\b", sentence):
         return True
     if re.search(
@@ -636,7 +644,10 @@ def _interstitial_or_check(sentence: str) -> bool:
         return True
     if re.search(r"\b(?:unsupported|outdated) browser\b", sentence):
         return True
-    if re.search(r"\bbrowser (?:compatibility )?(?:check|verification)\b|\bsession check\b", sentence):
+    if (
+        re.search(r"\bbrowser (?:compatibility )?(?:checks?|verification)\b|\bsession checks?\b", sentence)
+        and not _noun_check(sentence)
+    ):
         return True
     if re.search(r"\bchecking\b.+\b(?:secure|browser|connection|session)\b", sentence):
         return True
@@ -648,7 +659,7 @@ def _interstitial_or_check(sentence: str) -> bool:
         return True
     if re.search(r"\bpress and hold\b|\bhold the button\b", sentence):
         return True
-    if len(sentence.split()) <= 8 and re.search(
+    if re.search(
         r"^(?:hang tight|hang on|almost there|please stand by|stand by|working|stay with us|"
         r"just a second|hold on|one moment|please be patient|still working|connecting)\b",
         sentence,
@@ -664,21 +675,25 @@ def _interstitial_or_check(sentence: str) -> bool:
         r"\b(?:browser|session|client|device|request) (?:\w+ )?(?:check|validation|verification|"
         r"attestation|screening|challenge)\b",
         sentence,
+    ) and not _noun_check(sentence):
+        return True
+    if re.search(
+        r"\b(?:validat|verif|check|inspect|confirm)\w* (?:the|your|this) (?:browser|session|client|device|request)\b",
+        sentence,
     ) and not _research_declarative(sentence):
         return True
     if re.search(
-        r"\b(?:validat|verif|check|inspect|confirm)\w* (?:the |your |this )?(?:browser|session|client|device|request)\b",
+        r"\b(?:validat|verif|check|inspect|confirm)\w* (?:browser|session|client|device|request)\b",
         sentence,
-    ):
+    ) and not _research_declarative(sentence) and not re.search(r"\b(?:browser|session|device) (?:logs?|data|files?)\b", sentence):
         return True
     if re.search(r"\b(?:session|request) (?:is being |has )?(?:checked|verified|expired)\b", sentence):
         return True
     if re.search(r"\bsecurity verification\b|\bsign in again\b", sentence):
         return True
-    if len(sentence.split()) <= 8 and re.search(
-        r"\b(?:moment|sit tight|bear with|give us)\b",
-        sentence,
-    ):
+    if re.search(r"\b(?:sit tight|bear with me|give us)\b", sentence):
+        return True
+    if re.search(r"\bmoment\b", sentence) and not re.search(r"\b(?:a )?moment of\b", sentence):
         return True
     if re.search(
         r"\b(?:still loading|is loading|are loading|being verified|being checked|"
@@ -720,6 +735,9 @@ def _browser_state(sentence: str) -> bool:
         rf"\b{_FEATURE}\b.+\b(?:unavailable|unsupported|blocked|disabled|outdated|"
         rf"not supported|not enabled|switched off|turned off)\b",
         sentence,
+    ) and not (
+        _research_declarative(sentence)
+        and not re.search(r"\b(?:your|this) (?:browser|page|site|website)\b", sentence)
     ):
         return True
     if re.search(
@@ -745,15 +763,17 @@ def _browser_state(sentence: str) -> bool:
 def _site_banner(sentence: str) -> bool:
     """The current site is telling the visitor that it uses cookies or tracking."""
     if re.search(
-        r"^(?:this|our) (?:website|site|page|publication|payment page|portal|service|application)\b.+"
-        r"\b(?:uses?|stores?|sets?|needs?|requires?|relies|cannot|will not|can not)\b",
+        r"^(?:this|our|the) (?:website|site|page|publication|payment page|portal|service|"
+        r"application|app|domain)\b.+"
+        r"\b(?:uses?|places?|stores?|sets?|needs?|requires?|relies|cannot|will not|can not)\b",
         sentence,
-    ):
+    ) and not _located_site_finding(sentence):
         return True
     if re.search(
         r"^(?:we(?: and our \w+)?|partners|our partners|this site|this website|this portal|"
-        r"this service|this application|the application|our site|our website) "
-        r"(?:uses?|stores?|sets?) .*\b(?:cookies?|tracking)\b",
+        r"this service|this application|the application|the website|our site|our website|"
+        r"our service|vendors|third part(?:y|ies)) "
+        r"(?:uses?|places?|stores?|sets?) .*\b(?:cookies?|tracking)\b",
         sentence,
     ):
         return True
@@ -772,7 +792,11 @@ def _site_banner(sentence: str) -> bool:
         return True
     if re.search(r"\byour privacy\b", sentence) and len(sentence.split()) <= 6:
         return True
-    if re.search(r"\b(?:cookie|privacy) (?:notice|banner|choices|preferences|settings)\b", sentence) and len(sentence) < 48:
+    if (
+        re.search(r"\b(?:cookie|privacy) (?:notice|banner|choices|preferences|settings)\b", sentence)
+        and len(sentence) < 48
+        and not _research_declarative(sentence)
+    ):
         return True
     return bool(re.fullmatch(
         r"(?:please )?(?:manage|update|review|save|confirm) (?:your )?(?:cookie |privacy )?"
@@ -781,44 +805,220 @@ def _site_banner(sentence: str) -> bool:
     ))
 
 
-_CLAIM_VERB = re.compile(
-    r"\b(?:fell|fall|falls|rose|rise|differ|differs|differed|changed|change|changes|"
-    r"predict|predicts|show|shows|showed|move|moves|moved|slow|slows|slowed|"
-    r"lower|lowers|raise|raises|deposit|deposits|identify|identifies|"
-    r"increase|increases|increased|sell|sells|record|records|track|tracks|"
-    r"find|finds|file|files|lose|loses|lost|require|requires)\b"
-)
+_STOP = {
+    "and", "or", "of", "for", "in", "on", "at", "to", "by", "with", "from",
+    "after", "before", "the", "a", "an", "this", "that", "these", "those",
+    "your", "our", "their", "its", "as", "than", "then", "when", "while",
+    "into", "onto", "over", "under", "about", "across", "among", "between",
+    "is", "are", "was", "were", "be", "been", "being", "do", "does", "did",
+}
+_IRREGULAR = {
+    "fell", "rose", "grew", "held", "made", "took", "saw", "began", "became",
+    "shown", "kept", "left", "found", "lost", "went", "came", "bought", "sold",
+    "paid", "spent", "wrote", "ran", "led", "met", "got", "put", "set", "cut",
+}
+
+
+def _plural(word: str) -> bool:
+    return word.endswith("s") and not word.endswith(("ss", "us", "is", "ous")) and len(word) > 3
+
+
+def _located_site_finding(sentence: str) -> bool:
+    """A website cookie sentence is a finding when it names a panel, a later step, or a survey."""
+    return bool(re.search(
+        r"\b(?:in the|for the|before (?:login|checkout)|merchant panel|household panel|"
+        r"survey|shows|finds?|study)\b",
+        sentence,
+    ))
+
+
+def _noun_check(sentence: str) -> bool:
+    """A check word used as a research noun, not as a live browser or session gate."""
+    if re.search(r"\b(?:required|in progress|failed|are required|is required)\b", sentence):
+        return False
+    if not _research_declarative(sentence):
+        return False
+    return bool(re.search(
+        r"\b(?:checks?|check) (?:by|of|deposits|fees|data|logs|log)\b|"
+        r"\b(?:browser|session|device) checks? (?:by|of)\b",
+        sentence,
+    ))
 
 
 def _research_declarative(sentence: str) -> bool:
-    """A later claim verb means the opening word is a noun or a research gerund."""
+    """A later finite predicate means the opening word is a noun or a research gerund."""
     if re.search(r"\b(?:to view|to continue|to access|this page)\b", sentence):
         return False
-    if sentence.startswith("do not "):
+    if sentence.startswith(("do not ", "please ", "kindly ")):
         return False
-    words = sentence.split()
+    if _located_site_finding(sentence) and re.search(r"\b(?:website|site|portal)\b", sentence):
+        return True
+    words = re.findall(r"[a-z0-9'-]+", sentence)
     if len(words) < 5:
         return False
-    return bool(_CLAIM_VERB.search(" ".join(words[1:])))
+    for index, word in enumerate(words):
+        if index == 0:
+            continue
+        prev = words[index - 1]
+        if word in _IRREGULAR or (word.endswith("ed") and len(word) > 4):
+            return True
+        if word.endswith(("es", "ies")) and len(word) > 4 and _plural(prev):
+            return True
+        if word.endswith("es") and len(word) > 4 and prev not in _STOP and not word.endswith(("ches", "shes", "sses")):
+            nxt = words[index + 1] if index + 1 < len(words) else ""
+            if nxt and nxt not in {"and", "or"}:
+                return True
+        if _plural(prev) and word not in _STOP and not _plural(word):
+            return True
+        if _plural(word) and _plural(prev) and word.endswith(("s", "es")) and not word.endswith(("ers", "ors", "ies")):
+            return True
+        if word.endswith("s") and not word.endswith(("ings", "ments")) and prev not in _STOP and not _plural(prev) and index + 1 < len(words):
+            if words[index + 1] in {"on", "in", "to", "for", "after", "before", "when", "the", "a", "more"}:
+                return True
+        if word not in _STOP and not _plural(word) and prev not in _STOP and index + 1 < len(words):
+            if words[index + 1] in {"together", "after", "before", "across", "when"}:
+                return True
+    if re.match(r"^[a-z]+ing\b", sentence) and not re.search(
+        r"\b(?:your|the) (?:session|browser|request|page|paper|document|device|client|publication|application)\b|"
+        r"\bin progress\b|\bis being\b|\bif the\b|\byou to\b",
+        sentence,
+    ):
+        return True
+    return False
+
+
+def _wait_gate(sentence: str) -> bool:
+    """The page tells the visitor to wait, stay, hold, or not leave, or says the page is not ready."""
+    if re.search(r"\b(?:waiting|hold|please-wait) (?:periods?|times?|costs?)\b", sentence) and _research_declarative(sentence):
+        return False
+    if re.search(
+        r"\b(?:please |kindly )?(?:wait|hold on|hold tight)\b|"
+        r"\b(?:please |kindly )?(?:remain|stay) (?:on|with|here|calm|seated|put)\b|"
+        r"\bdo not (?:navigate|leave|refresh|close|go away)\b|"
+        r"\bstand ?by\b|\bhang (?:on|tight|in)\b|\bhold the line\b",
+        sentence,
+    ):
+        return True
+    if re.search(r"^(?:please |kindly )?(?:remain|stay)\b", sentence) and not _research_declarative(sentence):
+        return True
+    if re.search(
+        r"\b(?:almost (?:ready|there|done)|shortly|one sec(?:ond)?|just a (?:tick|second|moment)|"
+        r"in progress|is being \w+|will appear|will be with you|right back|on its way|"
+        r"can take|give us|bear with|sit tight|this can take|right with you|be right)\b",
+        sentence,
+    ) and not re.search(r"\b(?:a )?moment of\b", sentence):
+        return True
+    if re.search(r"\bwe (?:are|will) (?:be )?\w+", sentence) and not _research_declarative(sentence):
+        if re.search(r"\bwe (?:are|will) (?:scanning|checking|opening|preparing|be|with)\b|\bshortly\b|\bright back\b", sentence):
+            return True
+    if re.fullmatch(r"(?:standby|patience|initializing|booting|warming up|back shortly|coming right up|content is coming)", sentence):
+        return True
+    started = re.match(r"^([a-z]+ing)\b(?:\s+(\S+))?", sentence)
+    if started and not _research_declarative(sentence):
+        nxt = started.group(2) or ""
+        if not nxt or nxt in {"the", "your", "this", "a", "while"}:
+            return True
+    return False
+
+
+def _login_gate(sentence: str) -> bool:
+    """The page requires the visitor to log in, sign in, or authenticate."""
+    if re.search(
+        r"\b(?:login|sign[- ]in|authentication|session) (?:rates?|friction|costs?|demand|length|checks?)\b",
+        sentence,
+    ) and _research_declarative(sentence):
+        return False
+    if re.search(r"\bbefore login\b|\bduring account login\b|\bafter (?:a )?(?:successful )?login\b", sentence) and _research_declarative(sentence):
+        if not re.search(r"\b(?:log in|sign in|login required|please authenticate)\b", sentence):
+            return False
+    return bool(re.search(
+        r"\b(?:please |kindly )?(?:log in|sign in|authenticate)\b|"
+        r"\b(?:login|sign[- ]?in|authentication|sso|re-login|account login) (?:required|needed|failed)\b|"
+        r"\bauthentication (?:needed|failed|required)\b|"
+        r"\b(?:not signed in|unauthorized|two-factor|identity check|"
+        r"enter your password|verify your identity|access requires login|"
+        r"must sign in|continue to login|you must log in)\b|"
+        r"\b(?:credentials?|password|token|session)\b.+\b(?:expired|missing|not found|unavailable|ended|invalid)\b|"
+        r"\bsession (?:not found|unavailable|ended|timeout|timed out)\b",
+        sentence,
+    ))
+
+
+def _check_gate(sentence: str) -> bool:
+    """The page scans or checks the browser, device, compatibility, or human."""
+    if _noun_check(sentence):
+        return False
+    if re.search(
+        r"\b(?:browser|device|human|client|fingerprint|compatibility)s? "
+        r"(?:\w+ )?(?:checks?|scans?|tests?|challenges?|screening|detection|integrity)\b|"
+        r"\b(?:scanning|detecting|screening) (?:your |the )?(?:browser|device|client)\b|"
+        r"\b(?:your |this )?(?:browser|device|client) (?:needs|is not|is being|detection|not)\b|"
+        r"\b(?:unknown browser|javascript challenge|human check|browser not allowed|"
+        r"device (?:is )?not (?:trusted|recognized)|checking compatibility|compatibility tests?)\b",
+        sentence,
+    ):
+        return True
+    return False
+
+
+def _consent_gate(sentence: str) -> bool:
+    """A cookie or consent notice, not a research claim about consent."""
+    if re.search(
+        r"\b(?:places? cookies|cookies (?:are )?placed|vendors use cookies|third part(?:y|ies) use cookies|"
+        r"we (?:value|collect|use) cookies|cookies (?:help us|collect)|"
+        r"cookie wall|consent wall|cookie information|about cookies|cookie categories|"
+        r"cookie consent banner|cookie settings|marketing preferences|implied consent|"
+        r"reject optional|i decline|i understand cookies|"
+        r"got it|your choices|learn more|better with cookies|essential cookies|"
+        r"accept recommended cookies|(?:advertising|analytics|performance|marketing|functional) cookies)\b",
+        sentence,
+    ):
+        if re.search(r"\bcookies collect\b", sentence) and _research_declarative(sentence) and not re.search(
+                r"\bcookies collect data\b", sentence):
+            return False
+        return True
+    if re.fullmatch(
+        r"(?:performance and analytics|third[- ]party|advertising|analytics|marketing) cookies|"
+        r"i decline|reject optional|learn more|your choices|ok,? got it",
+        sentence,
+    ):
+        return True
+    return False
 
 
 def _gate_sentence(sentence: str) -> bool:
-    if _research_declarative(sentence) and not _visitor_instruction(sentence):
-        # A research claim stays even when a wait, check, or banner word is a noun.
-        if not re.search(r"\b(?:hang on|hang tight|give us a moment|sit tight)\b", sentence):
-            return False
-    return (
+    """A gate wins even when the same sentence also states a research claim."""
+    if (
         _visitor_instruction(sentence)
         or _banner_acknowledgement(sentence)
         or _interstitial_or_check(sentence)
         or _browser_state(sentence)
         or _site_banner(sentence)
-    )
+        or _wait_gate(sentence)
+        or _login_gate(sentence)
+        or _check_gate(sentence)
+        or _consent_gate(sentence)
+    ):
+        return True
+    for clause in re.split(r"\s+while\s+", sentence):
+        if clause != sentence and (
+            _wait_gate(clause)
+            or _login_gate(clause)
+            or _check_gate(clause)
+            or _consent_gate(clause)
+            or _interstitial_or_check(clause)
+            or _site_banner(clause)
+            or _visitor_instruction(clause)
+        ):
+            return True
+    return False
 
 
 def _browser_or_consent_gate(folded: str) -> bool:
-    """Reject a short page if any sentence is a visitor instruction or a banner acknowledgement."""
-    return any(_gate_sentence(sentence) for sentence in _sentences(folded)) or _gate_sentence(folded)
+    """Reject a short page if any sentence or clause is a wait, login, check, or consent gate."""
+    if any(_gate_sentence(sentence) for sentence in _sentences(folded)):
+        return True
+    return _gate_sentence(folded)
 
 
 def _only_an_instruction(text: str) -> bool:
