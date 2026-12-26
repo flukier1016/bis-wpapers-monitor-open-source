@@ -47,13 +47,23 @@ def test_each_paper_is_recognized(stored, listed, expected) -> None:
 
 
 def test_a_reused_number_does_not_keep_the_old_paper_when_the_authors_changed() -> None:
-    known = {"/publ/work7": identity.Known("Credit cycles", ["Anna Lee"], "https://www.bis.org/publications/old")}
+    # BIS puts the number and the title in the slug, so a reused number with the same title keeps the old address
+    page = "https://www.bis.org/publications/working-paper-7-credit-cycles"
+    known = {"/publ/work7": identity.Known("Credit cycles", ["Anna Lee"], page)}
     listed = {
-        "/publ/work7": PaperStub("/publ/work7", "7", "Credit cycles", ["Bo Kim"], source_url="https://www.bis.org/publications/kim"),
-        "/publ/work8": PaperStub("/publ/work8", "8", "Credit cycles", ["Anna Lee"], source_url="https://www.bis.org/publications/lee"),
+        "/publ/work7": PaperStub("/publ/work7", "7", "Credit cycles", ["Bo Kim"], source_url=page),
+        "/publ/work8": PaperStub("/publ/work8", "8", "Credit cycles", ["Anna Lee"],
+                                source_url="https://www.bis.org/publications/working-paper-8-credit-cycles"),
     }
     found = identity.match(known, listed)
     assert found.moves == {"/publ/work7": listed["/publ/work8"]} and found.dropped == [] and found.retitled == []
+
+
+def test_an_author_correction_on_the_same_number_keeps_the_paper() -> None:
+    page = "https://www.bis.org/publications/working-paper-7-credit-cycles"
+    known = {"/publ/work7": identity.Known("Credit cycles", ["Anna Lee"], page)}
+    listed = {"/publ/work7": PaperStub("/publ/work7", "7", "Credit cycles", ["Bo Kim"], source_url=page)}
+    assert identity.match(known, listed) == identity.Matches()
 
 
 def test_an_unknown_author_is_not_retitled_onto_a_different_paper() -> None:

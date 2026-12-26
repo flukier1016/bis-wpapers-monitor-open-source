@@ -66,12 +66,24 @@ def same_title(old: Known, stub: PaperStub) -> bool:
     return old.title.casefold() == stub.title.casefold()
 
 
+def _claimed_elsewhere(old: Known, path: str, listed: Mapping[str, PaperStub]) -> bool:
+    """Another listing entry has this title and at least one of the stored authors."""
+    if not old.authors:
+        return False
+    mine = _people(old.authors)
+    return any(stub.path != path and same_title(old, stub) and bool(mine & _people(stub.authors))
+               for stub in listed.values())
+
+
 def match(stored: Mapping[str, Known], listed: Mapping[str, PaperStub]) -> Matches:
     """stored: papers by path, and under any other key those that have no number at the moment."""
     result = Matches()
+    # Same number is the same paper only while the authors still fit. The page address of a
+    # reused number often stays the same, because BIS puts the number and the title in the slug.
     settled = {path for path in stored.keys() & listed.keys()
-               if same_title(stored[path], listed[path]) and _share_an_author(stored[path], listed[path])
-               or stored[path].page == listed[path].abstract_url and _related(stored[path], listed[path])}
+               if (same_title(stored[path], listed[path]) and _share_an_author(stored[path], listed[path])
+                   or stored[path].page == listed[path].abstract_url and _related(stored[path], listed[path]))
+               and not _claimed_elsewhere(stored[path], path, listed)}
     free = {path: stub for path, stub in listed.items() if path not in settled}
     by_page = {stub.abstract_url: stub.path for stub in free.values()}
     titles: dict[str, list[str]] = {}
@@ -87,7 +99,7 @@ def match(stored: Mapping[str, Known], listed: Mapping[str, PaperStub]) -> Match
                 result.retitled.append(path)
             continue
         page, title = free.get(by_page.get(old.page, "")), free.get(by_title.get(old.title.casefold(), ""))
-        if page and _related(old, page):
+        if page and page.path != path and _related(old, page):
             result.moves[path] = free.pop(page.path)
         elif title and _share_an_author(old, title):
             result.moves[path] = free.pop(title.path)
@@ -96,7 +108,9 @@ def match(stored: Mapping[str, Known], listed: Mapping[str, PaperStub]) -> Match
 
     for path in rest:
         old, entry = stored[path], free.get(path)       # no entry if another paper has just taken it
-        if entry and alike(old.title, entry.title) and (_share_an_author(old, entry) or old.page == entry.abstract_url):
+        if entry and alike(old.title, entry.title) and (
+                _share_an_author(old, entry)
+                or old.page == entry.abstract_url and not _claimed_elsewhere(old, path, listed)):
             continue
         candidates = [stub for stub in free.values()
                       if _share_an_author(old, stub) and alike(old.title, stub.title)

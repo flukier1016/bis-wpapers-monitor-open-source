@@ -937,6 +937,30 @@ def test_the_page_address_tells_papers_apart() -> None:
     assert identity.match(known, {reused.path: reused}) == identity.Matches()
 
 
+def test_a_reused_number_keeps_each_abstract_with_its_own_paper(conn, monkeypatch) -> None:
+    """同一刊号、同一标题换了作者，原来那篇出现在另一个刊号上：摘要跟着作者走，新的那篇要报。"""
+    lee, kim = ("Credit cycles", "Anna Lee"), ("Credit cycles", "Bo Kim")
+    assert _checks(conn, monkeypatch, {"1": GOLD, "7": lee}, {"1": GOLD, "7": kim, "8": lee}) == [[], [kim[0]]]
+    moved, replacement = db.get_paper(conn, "/publ/work8"), db.get_paper(conn, "/publ/work7")
+    assert json.loads(moved["authors"]) == ["Anna Lee"] and moved["reported_at"]
+    assert json.loads(replacement["authors"]) == ["Bo Kim"]
+    assert replacement["abstract"] == "Text of Credit cycles."
+
+
+def test_two_new_listings_with_a_vanished_title_are_held(conn, monkeypatch) -> None:
+    """原来那篇从列表消失，作者又没读到，两条新记录标题相同：两条都先不收，免得寄重、网站上出现两份。"""
+    monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)
+    use_client(monkeypatch, FakeClient([_paper("1", *GOLD), _paper("7", "Credit cycles")]))
+    pipeline.run_check(conn, trigger="baseline")
+    use_client(monkeypatch, FakeClient([_paper("1", *GOLD), _paper("8", "Credit cycles", "Anna Lee"),
+                                        _paper("9", "Credit cycles", "Bo Kim")]))
+    result = pipeline.run_check(conn)
+    assert result.status == "ok" and result.new_paths == []
+    assert result.left_out == ["Two listing entries share the title of /publ/work7; both were left out until they can be told apart"]
+    assert db.get_paper(conn, "/publ/work7")["title"] == "Credit cycles"
+    assert db.get_paper(conn, "/publ/work8") is None and db.get_paper(conn, "/publ/work9") is None
+
+
 def test_two_parts_of_one_study_stay_apart() -> None:
     """上篇从列表里消失，下篇的标题改了标点：下篇还是下篇，不能被上篇认领。"""
     known = {f"/publ/work{n}": identity.Known(f"Credit cycles: part {part}", ["A. Lee"], f"https://www.bis.org/publications/{part}")
