@@ -867,12 +867,17 @@ def _site_research_context(sentence: str) -> bool:
 
 
 def _cookie_page_requirement(sentence: str) -> bool:
-    """A cookie or javascript requirement before login or checkout tells the visitor what the page needs."""
-    return bool(re.search(
-        r"\b(?:require|requires|required|use|uses|need|needs) (?:cookies|javascript) before (?:login|checkout)\b|"
-        r"\b(?:cookies|javascript) (?:is|are) \w+ before (?:login|checkout)\b",
+    """A cookie or javascript requirement for login or checkout tells the visitor what the page needs."""
+    claim = sentence.rstrip(" .")
+    if re.fullmatch(r"(?:payment pages?|merchant sites?) often require cookies", claim):
+        return False
+    if re.search(
+        r"\b(?:require|requires|required|use|uses|need|needs) (?:cookies|javascript) (?:before|for) (?:login|checkout)\b|"
+        r"\b(?:cookies|javascript) (?:is|are) \w+ (?:before|for) (?:login|checkout)\b",
         sentence,
-    ))
+    ):
+        return True
+    return bool(re.search(r"\b(?:often|must) require (?:cookies|javascript)\b", claim))
 
 
 def _specific_site_finding(sentence: str) -> bool:
@@ -902,7 +907,7 @@ def _study_question(sentence: str) -> bool:
         and re.search(r"\bwhether\b", sentence)
         and (
             (
-                re.search(r"\b(?:volumes?|sales|demand|prices?|incomes?|payrolls?|balances?|margins?|wages|spreads?|yields?|turnover|withdrawals?|arrears?|overdrafts?|defaults?|purchases?|rents?|deposits?|invoices?|chargebacks?|shipments?|quotes?|applications?|transfers?|closings?|openings?|fraud|spending|costs?|consent)\b", sentence)
+                (_research_quantity(sentence) or re.search(r"\bconsent\b", sentence))
                 and _research_outcome(sentence)
                 and re.search(r"\b(?:disclosure|statutes?|rules?|bans?|shocks?|reforms?|privacy|laws?)\b", sentence)
             )
@@ -1269,6 +1274,24 @@ def _delay_noun(sentence: str) -> bool:
     ))
 
 
+def _measured_economic_change(sentence: str) -> bool:
+    """A measured change in an economic quantity is a finding unless the change is a page or visit status."""
+    if re.search(r"\bfall(?:s|en)?\s+into\b|\bfell\s+into\b", sentence):
+        return False
+    if re.search(
+        r"\b(?:tracking cookies|cookie tracking|cookie banners?|lights?|lamps?|folios?|"
+        r"turnstiles?|shutters?|boards?|hatch|lobby|vestibule|annex)\b",
+        sentence,
+    ):
+        return False
+    if re.search(r"\bthe (?:logins?|panel|weights|sample|checkout)\b", sentence):
+        return False
+    return bool(re.search(
+        r"\b[a-z]{3,}\b(?:\s+[a-z]+){0,3}\s+(?:still\s+)?(?:fell|fall|rose|rise|grew|grow|changed|change)\b",
+        sentence,
+    ))
+
+
 def _research_quantity(sentence: str) -> bool:
     """The sentence reports a change in a measured quantity, not a noun that only appears nearby."""
     quantity = (
@@ -1299,6 +1322,8 @@ def _research_quantity(sentence: str) -> bool:
     if re.search(rf"\b(?:credit|loan|measured|bank|firm|household)\s+(?:demand|incomes?|payrolls?|volumes?)\b(?:\s+\w+){{0,3}}\s+(?:still\s+)?{outcome}\b", sentence):
         return True
     if re.search(rf"\b(?:incomes?|payrolls?|volumes?|sales|prices?|balances?|waits?|margins?|wages|spreads?|yields?|turnover|withdrawals?|arrears?|overdrafts?|defaults?|purchases?|rents?|deposits?|invoices?|chargebacks?|shipments?|quotes?|applications?|transfers?|closings?|openings?|fraud|spending|costs?)\b(?:\s+still)?\s+{outcome}\b", sentence):
+        return True
+    if _measured_economic_change(sentence):
         return True
     if re.search(rf"\bdemand\b(?:\s+still)?\s+{outcome}\b", sentence) and not re.search(r"\bboard\b", sentence) and not re.search(
             r"\b\w+\s+demand\b", sentence):
@@ -1360,6 +1385,8 @@ def _cookie_research(sentence: str) -> bool:
         return True
     if re.fullmatch(r"(?:payment pages?|merchant sites?) often require cookies", claim):
         return True
+    if _cookie_page_requirement(sentence):
+        return False
     if re.search(r"\b(?:marketplaces?|panels?)\b", sentence) and re.search(
             r"\b(?:require|requires|need|needs) cookies (?:during \d{4}|after (?:households|disclosure|a consent statute|a privacy statute|the privacy statute))\b",
             sentence,
