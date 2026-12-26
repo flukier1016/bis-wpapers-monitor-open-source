@@ -526,6 +526,8 @@ def test_a_parser_reread_clears_a_stored_error_abstract_when_the_page_is_still_a
     "JavaScript must be switched on.",
     "Allow cookies to view this page.",
     "This website needs cookies.",
+    "To continue, enable JavaScript.",
+    "Cookies should be enabled.",
 ])
 def test_a_current_parser_reread_clears_a_stored_browser_gate(conn, monkeypatch, stored) -> None:  # noqa: F811
     """当前解析器如果已经把浏览器门槛存成摘要，重读时这一页仍是门槛，那句要清掉。"""
