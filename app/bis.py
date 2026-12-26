@@ -485,11 +485,25 @@ _GATE = re.compile(
 )
 
 
+# Browser, cookie, and check gates often omit please and click.
+_BROWSER_GATE = re.compile(
+    r"\b(?:enable|turn on)\b.{0,48}\b(?:javascript|cookies?)\b|"
+    r"\b(?:javascript|cookies?)\b.{0,48}\b(?:required|continue|enabled|enable)\b|"
+    r"\bjavascript and cookies\b"
+)
+_CHECK_GATE = re.compile(
+    r"\b(?:security|bot) check\b|"
+    r"\bsolve the puzzle\b"
+)
+
+
 def _only_an_instruction(text: str) -> bool:
-    """短摘要如果只是让访客过验证，就不是论文正文。换一种说法也一样。"""
+    """短摘要如果只是让访客过验证，就不是论文正文。没有 please 也一样。"""
     folded = _folded(text)
     if not folded or len(folded) > 240:
         return False
+    if _BROWSER_GATE.search(folded) or _CHECK_GATE.search(folded):
+        return True
     return bool(_INSTRUCTION.search(folded) and _GATE.search(folded))
 
 
