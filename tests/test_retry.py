@@ -839,6 +839,14 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Cookie tracking changed after privacy on the hatch.</p>",
     "<h4>Abstract</h4><p>Websites often require cookies at the hatch.</p>",
     "<h4>Abstract</h4><p>Tracking cookies changed after household on the hatch.</p>",
+    "<h4>Abstract</h4><p>JavaScript is essential before checkout on this website.</p>",
+    "<h4>Abstract</h4><p>JavaScript is mandatory before login on this website.</p>",
+    "<h4>Abstract</h4><p>Merchant sites often require cookies at the hatch.</p>",
+    "<h4>Abstract</h4><p>Payment pages often require cookies before the folio opens.</p>",
+    "<h4>Abstract</h4><p>Payment pages often require cookies at the hatch.</p>",
+    "<h4>Abstract</h4><p>Tracking cookies changed after disclosure on the hatch.</p>",
+    "<h4>Abstract</h4><p>Cookie tracking changed after disclosure on the hatch.</p>",
+    "<h4>Abstract</h4><p>Cookie bans changed demand until cookie tracking changed after disclosure on the hatch.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay lit.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay on the hatch.</p>",
     "<h4>Abstract</h4><p>Cookies used by merchants stay on the sacrist pin.</p>",
@@ -1099,6 +1107,16 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>We will study whether rents fell after the statute.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks quote households.</p>",
     "<h4>Abstract</h4><p>Marketplaces require cookies during 2024.</p>",
+    "<h4>Abstract</h4><p>Transfers fell after the chime.</p>",
+    "<h4>Abstract</h4><p>Transfers rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Closings fell after the nod.</p>",
+    "<h4>Abstract</h4><p>Closings fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>Openings rose after the stamp.</p>",
+    "<h4>Abstract</h4><p>Openings fell after the chime.</p>",
+    "<h4>Abstract</h4><p>Fraud fell after the chime.</p>",
+    "<h4>Abstract</h4><p>Spending fell after the nod.</p>",
+    "<h4>Abstract</h4><p>Costs rose after the swipe.</p>",
+    "<h4>Abstract</h4><p>We will study whether transfers fell after the statute.</p>",
     "<h4>Abstract</h4><p>Municipal bond spreads fell after the statute.</p>",
     "<h4>Abstract</h4><p>Pension fund withdrawals rose after the funding shock.</p>",
     "<h4>Abstract</h4><p>Payment verification required by correspondent banks raises the cost of cross-border remittances. Identity verification by banks reduces fraud in retail payments and changes who can open an account. Cookie consent changes measured demand after a privacy statute.</p>",
@@ -1126,7 +1144,8 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "sales", "volumes", "households", "banners", "prices", "waits", "balances", "chandler",
         "margins", "wages", "spreads", "yields", "turnover", "withdrawals",
         "arrears", "overdrafts", "defaults", "purchases",
-        "rents", "deposits", "invoices", "chargebacks", "shipments", "quotes", "applications"))
+        "rents", "deposits", "invoices", "chargebacks", "shipments", "quotes", "applications",
+        "transfers", "closings", "openings", "fraud", "spending", "costs"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
