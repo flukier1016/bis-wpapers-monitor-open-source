@@ -59,11 +59,51 @@ def test_a_reused_number_does_not_keep_the_old_paper_when_the_authors_changed() 
     assert found.moves == {"/publ/work7": listed["/publ/work8"]} and found.dropped == [] and found.retitled == []
 
 
-def test_an_author_correction_on_the_same_number_keeps_the_paper() -> None:
+def test_an_added_coauthor_on_the_same_number_keeps_the_paper() -> None:
     page = "https://www.bis.org/publications/working-paper-7-credit-cycles"
     known = {"/publ/work7": identity.Known("Credit cycles", ["Anna Lee"], page)}
-    listed = {"/publ/work7": PaperStub("/publ/work7", "7", "Credit cycles", ["Bo Kim"], source_url=page)}
+    listed = {"/publ/work7": PaperStub("/publ/work7", "7", "Credit cycles", ["Anna Lee", "Bo Kim"], source_url=page)}
     assert identity.match(known, listed) == identity.Matches()
+
+
+def test_a_full_author_change_on_the_same_number_is_another_paper() -> None:
+    page = "https://www.bis.org/publications/working-paper-7-credit-cycles"
+    known = {"/publ/work7": identity.Known("Credit cycles", ["Anna Lee"], page)}
+    listed = {"/publ/work7": PaperStub("/publ/work7", "7", "Credit cycles.", ["Bo Kim"], source_url=page)}
+    found = identity.match(known, listed)
+    assert found.dropped == ["/publ/work7"] and found.moves == {} and found.retitled == []
+
+
+def test_the_next_part_of_a_study_is_not_the_same_paper() -> None:
+    known = {"/publ/work7": identity.Known("Credit cycles: part one", ["Anna Lee"],
+                                          "https://www.bis.org/publications/working-paper-7-credit-cycles-part-one")}
+    listed = {"/publ/work7": PaperStub("/publ/work7", "7", "Credit cycles, part two", ["Anna Lee"],
+                                      source_url="https://www.bis.org/publications/working-paper-7-credit-cycles-part-two")}
+    found = identity.match(known, listed)
+    assert found.dropped == ["/publ/work7"] and found.retitled == []
+
+
+def test_two_papers_that_swap_numbers_follow_their_authors() -> None:
+    known = {
+        "/publ/work7": identity.Known("Credit cycles", ["Anna Lee"], "https://www.bis.org/publications/working-paper-7-credit-cycles"),
+        "/publ/work8": identity.Known("Credit cycles", ["Bo Kim"], "https://www.bis.org/publications/working-paper-8-credit-cycles"),
+    }
+    listed = {
+        "/publ/work7": PaperStub("/publ/work7", "7", "Credit cycles", ["Bo Kim"],
+                                source_url="https://www.bis.org/publications/working-paper-7-credit-cycles"),
+        "/publ/work8": PaperStub("/publ/work8", "8", "Credit cycles", ["Anna Lee"],
+                                source_url="https://www.bis.org/publications/working-paper-8-credit-cycles"),
+    }
+    found = identity.match(known, listed)
+    assert {old: stub.path for old, stub in found.moves.items()} == {"/publ/work7": "/publ/work8", "/publ/work8": "/publ/work7"}
+
+
+def test_a_working_title_follows_the_author_when_the_number_and_page_change() -> None:
+    known = {"/publ/work1324": identity.Known("Working title", ["A. Lee"],
+                                             "https://www.bis.org/publications/working-paper-1324-working-title", "2026-07-16")}
+    moved = PaperStub("/publ/work1325", "1325", "Credit cycles and banks", ["A. Lee"], "2026-07-16",
+                      "https://www.bis.org/publications/working-paper-1325-credit-cycles")
+    assert identity.match(known, {moved.path: moved}).moves == {"/publ/work1324": moved}
 
 
 def test_an_unknown_author_is_not_retitled_onto_a_different_paper() -> None:

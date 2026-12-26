@@ -434,6 +434,17 @@ def _sidebar_topics(soup: BeautifulSoup) -> list[str]:
     return []
 
 
+def _interstitial(text: str) -> bool:
+    """A BIS error page repeats one short sentence. A real abstract does not."""
+    folded = " ".join((text or "").casefold().split())
+    if not folded:
+        return False
+    if "technical difficulties" in folded or "service unavailable" in folded or "temporarily unavailable" in folded:
+        return True
+    sentence = folded.split(".")[0].strip()
+    return bool(sentence) and folded.count(sentence) >= 3 and len(sentence) < 80
+
+
 def parse_publication_detail(page_html: str) -> PaperDetail:
     """新站论文页 -> PaperDetail（四段正文、JEL、关键词、PDF 地址与页数）。"""
     soup = BeautifulSoup(page_html, "html.parser")
@@ -496,7 +507,7 @@ def _read_pdf_link(soup: BeautifulSoup, detail: PaperDetail) -> None:
             continue
         # 名字里没有刊号的，要像论文那样标着「PDF (89 Pages)」或者「PDF」才算
         if named or label.startswith("PDF"):
-            found.append(((bool(named), "appendix" not in path), url, pages))
+            found.append((("appendix" not in path, bool(named)), url, pages))
             # 侧栏没写刊号时以文件名为准，好核对这一页是不是这篇论文的
             detail.series = detail.series or (named.group(1) if named else "")
     if found:
@@ -791,6 +802,10 @@ class BisClient:
             unlike_a_paper = not (detail.focus or detail.contribution or detail.findings)
             if expected and detail.series != expected and (detail.series or moved or unlike_a_paper):
                 log.warning(_("Rejected paper page %s: it names WP%s, not %s"), response.url, detail.series or "?", path)
+                return PaperDetail()
+            # A 200 error page can name the paper and still be nobody's abstract.
+            if unlike_a_paper and _interstitial(detail.abstract):
+                log.warning(_("Rejected paper page %s: the body is not the paper"), response.url)
                 return PaperDetail()
             return detail
 

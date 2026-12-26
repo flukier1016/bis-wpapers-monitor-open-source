@@ -221,14 +221,15 @@ def test_a_redirect_to_an_unnumbered_page_is_not_trusted(naps) -> None:
     assert direct.has_summary, "没有跳转时，以列表卡片上的刊号为准"
 
 
-@pytest.mark.parametrize("link, accepted", [
-    ("", False), ('<a href="/publications/working-paper-1400-costs.pdf">PDF</a>', True), ('<a href="/publications/working-paper-999-costs.pdf">PDF</a>', False)])
-def test_a_page_without_any_sign_of_the_paper_is_not_its_abstract(naps, link, accepted) -> None:
+@pytest.mark.parametrize("link", [
+    "", '<a href="/publications/working-paper-1400-costs.pdf">PDF</a>', '<a href="/publications/working-paper-999-costs.pdf">PDF</a>'])
+def test_a_page_without_any_sign_of_the_paper_is_not_its_abstract(naps, link) -> None:
     """状态码是 200 的报错页面也是一大段文字。存成摘要的话，这篇就再也不会去补真正的摘要了。"""
-    text = '<div class="text__component"><p>' + "We are experiencing technical difficulties. " * 5 + f"</p></div>{link}"
+    text = ('<div class="publication-sidebar__tags">BIS Working Paper 1400</div>'
+            '<div class="text__component"><p>' + "We are experiencing technical difficulties. " * 5 + f"</p></div>{link}")
     session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=text)))
     with session, bis.BisClient(session) as client:
-        assert client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs").has_summary is accepted
+        assert not client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs").has_summary
 
 
 @pytest.mark.parametrize("heading, accepted", [("Focus", True), ("Contribution", True), ("Findings", True), ("Abstract", False)])

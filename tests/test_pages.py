@@ -872,7 +872,7 @@ def test_run_history_shows_only_what_applies(client, monkeypatch, lang) -> None:
         db.finish_run(store, db.start_run(store, "schedule"), status="ok")
     body = client.get("/runs").text
     schedule = lang("Schedule", "调度")
-    assert f"{schedule} <b>" in body
+    assert f"{schedule} <b" in body
     assert lang(
         "If a recipient was refused, or the mail server took the digest but did not confirm it, the papers still count as reported and the home page keeps saying so.",
         "有人被拒收、或服务器收下了信却没有确认时，论文仍算已报告，首页会一直提示。",
@@ -880,7 +880,7 @@ def test_run_history_shows_only_what_applies(client, monkeypatch, lang) -> None:
     assert re.search(r'<td data-label="[^"]+" class="muted"></td>', body), "空备注在手机上要能收起"
     monkeypatch.setattr(config, "EXTERNAL_MAILER", True)
     body = client.get("/runs").text
-    assert f"{schedule} <b>" not in body, "进程内的定时器关着，不该显示它的时间"
+    assert f"{schedule} <b" not in body, "进程内的定时器关着，不该显示它的时间"
     assert lang("Set by GitHub Actions", "由 GitHub Actions 安排") in body
     assert lang(
         "The external mailer marks the papers as reported only after it confirms the digest.",

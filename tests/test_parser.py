@@ -773,6 +773,9 @@ def test_codes_in_the_abstract_survive_a_section_below_it() -> None:
     ('<a href="/publications/costs.pdf">PDF (9 Pages)</a><a href="/publications/working-paper-1404-online-appendix.pdf">PDF (5 Pages)</a>'
      '<a href="/publications/working-paper-1404-costs.pdf">PDF (12 Pages)</a><a href="/publications/working-paper-1404-old.pdf">PDF (3 Pages)</a>',
      "BIS Working Paper 1404", ("working-paper-1404-costs.pdf", 12)),
+    ('<a href="/publications/costs-of-risk.pdf" title="PDF (12 Pages)">PDF (12 Pages)</a>'
+     '<a href="/publications/working-paper-1404-online-appendix.pdf" title="PDF (5 Pages)">PDF (5 Pages)</a>',
+     "BIS Working Paper 1404", ("costs-of-risk.pdf", 12)),
 ])
 def test_pdf_link_without_a_number_or_a_page_count(link, sidebar, found) -> None:
     page = (f'<div class="publication-sidebar__tags">{sidebar}</div><h6 class="publication-sidebar__heading">Topics</h6>'

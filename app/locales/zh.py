@@ -262,8 +262,8 @@ CATALOG: dict[str, str] = {
     "Sends a sample made from the 3 newest papers to show the layout. Changes nothing.":
         "用库里最近 3 篇排一封样张，看看长什么样、能不能收到。不改动任何状态，不影响去重。",
     "Yes, to all recipients": "会，发给全部收件人",
-    "Runs a real check and sends a digest only if there are new papers. They are marked as reported after delivery.":
-        "正式跑一次检查。只有真的发现新论文才会发信，交出邮件后才标记为已报告。",
+    "Runs a real check and sends a digest only if there are new papers. They are marked as reported after the workflow confirms.":
+        "正式跑一次检查。只有真的发现新论文才会发信，工作流确认之后才标记为已报告。",
     "Only if there are new papers": "有新论文才发",
     "Runs a check without sending or marking anything.": "只跑检查看看有没有新论文，不发信也不标记。",
     "No": "不会",
@@ -556,6 +556,7 @@ CATALOG: dict[str, str] = {
     "BIS listing returned %d working papers (and %d appendices)": "BIS 列表返回 %d 篇工作论文（另有 %d 个附录）",
     "Could not fetch paper page %s: %s": "抓取论文页失败 %s：%s",
     "Rejected paper page %s: it names WP%s, not %s": "论文页 %s 标的是 WP%s，不是 %s，已丢弃",
+    "Rejected paper page %s: the body is not the paper": "论文页 %s 的正文不是这篇论文，已丢弃",
     "Rejected redirect of %s to %s: the page names WP%s": "%s 被跳到 %s，页面标的是 WP%s，已丢弃",
     "Could not fetch abstract page %s: %s": "抓取摘要页失败 %s：%s",
     "Could not fetch metadata %s: %s": "抓取元数据失败 %s：%s",

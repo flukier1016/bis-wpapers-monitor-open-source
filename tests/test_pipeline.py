@@ -947,6 +947,28 @@ def test_a_reused_number_keeps_each_abstract_with_its_own_paper(conn, monkeypatc
     assert replacement["abstract"] == "Text of Credit cycles."
 
 
+def test_two_papers_that_swap_numbers_are_not_mailed_again(conn, monkeypatch) -> None:
+    lee, kim = ("Credit cycles", "Anna Lee"), ("Credit cycles", "Bo Kim")
+    assert _checks(conn, monkeypatch, {"1": GOLD}, {"1": GOLD, "7": lee, "8": kim}, {"1": GOLD, "7": kim, "8": lee}) == [
+        [], [lee[0], kim[0]], []]
+    assert json.loads(db.get_paper(conn, "/publ/work7")["authors"]) == ["Bo Kim"]
+    assert json.loads(db.get_paper(conn, "/publ/work8")["authors"]) == ["Anna Lee"]
+
+
+def test_new_papers_with_a_shared_title_are_kept_when_the_authors_differ(conn, monkeypatch) -> None:
+    monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)
+    use_client(monkeypatch, FakeClient([_paper("1", *GOLD), _paper("7", "Credit cycles", "Anna Lee")]))
+    pipeline.run_check(conn, trigger="baseline")
+    use_client(monkeypatch, FakeClient([_paper("1", *GOLD), _paper("8", "Credit cycles", "Cara Wu"),
+                                        _paper("9", "Credit cycles", "Bo Kim")], {
+        "/publ/work8": PaperDetail(abstract="Text of Credit cycles."),
+        "/publ/work9": PaperDetail(abstract="Text of Credit cycles."),
+    }))
+    result = pipeline.run_check(conn)
+    assert result.status == "ok" and sorted(result.new_paths) == ["/publ/work8", "/publ/work9"]
+    assert result.left_out == []
+
+
 def test_two_new_listings_with_a_vanished_title_are_held(conn, monkeypatch) -> None:
     """原来那篇从列表消失，作者又没读到，两条新记录标题相同：两条都先不收，免得寄重、网站上出现两份。"""
     monkeypatch.setattr(config, "MIN_LIST_RATIO", 0)

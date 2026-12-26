@@ -335,7 +335,7 @@ def _take_listing(conn: sqlite3.Connection, stubs: Sequence[PaperStub], notes: l
     存下的内容跟着论文走，腾出来的刊号按新论文算。notes：要让使用者知道的问题，写进运行历史。
     """
     rows = _all_papers(conn)
-    known = {key: identity.Known(row["title"], row["authors"], row["abstract_url"])
+    known = {key: identity.Known(row["title"], row["authors"], row["abstract_url"], row.get("pub_date") or "")
              for key, row in (rows | {key: db.row_to_dict(row) for key, row in db.parked(conn).items()}).items()}
     listed = {stub.path: _choose_twin(known.get(stub.path), stub, notes) for stub in stubs}
 
@@ -386,10 +386,14 @@ def _hold_ambiguous_titles(
     held: set[str] = set()
     gone = [path for path in known if path not in listed and path not in found.moves and path not in found.dropped]
     for path in gone:
-        twins = [stub.path for stub in listed.values()
+        twins = [stub for stub in listed.values()
                  if stub.path not in known and stub.title.casefold() == known[path].title.casefold()]
+        # Authors already tell the new papers apart from the vanished one: both can be stored.
+        if (len(twins) > 1 and known[path].authors and all(stub.authors for stub in twins)
+                and not any(identity._people(known[path].authors) & identity._people(stub.authors) for stub in twins)):
+            continue
         if len(twins) > 1:
-            held.update(twins)
+            held.update(stub.path for stub in twins)
             notes.append(_("Two listing entries share the title of {path}; both were left out until they can be told apart")
                          .format(path=path))
             log.error(_("Left out of this check: %s"), notes[-1])

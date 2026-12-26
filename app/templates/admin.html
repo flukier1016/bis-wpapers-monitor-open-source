@@ -21,7 +21,7 @@
     <tbody>
     {% for mode, what, sends in [
       ("preview", _("Sends a sample made from the 3 newest papers to show the layout. Changes nothing."), _("Yes, to all recipients")),
-      ("digest", _("Runs a real check and sends a digest only if there are new papers. They are marked as reported after delivery."), _("Only if there are new papers")),
+      ("digest", _("Runs a real check and sends a digest only if there are new papers. They are marked as reported after the workflow confirms."), _("Only if there are new papers")),
       ("dry-run", _("Runs a check without sending or marking anything."), _("No")),
     ] %}
     <tr>

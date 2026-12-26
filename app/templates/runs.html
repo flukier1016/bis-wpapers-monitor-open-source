@@ -6,7 +6,7 @@
   <h1>{{ _("Run history") }}</h1>
   <p class="muted">
     {# 由 GitHub Actions 代发时，进程内的定时器是关着的，不显示它的时间 #}
-    {%- if not external_mailer %}{{ _("Schedule") }} <b>{{ cron }}</b> · {% endif %}{{ _("Next check") }} <b>{{ next_run }}</b></p>
+    {%- if not external_mailer %}{{ _("Schedule") }} <b class="nowrap">{{ cron }}</b> · {% endif %}{{ _("Next check") }} <b class="nowrap">{{ next_run }}</b></p>
   <p class="muted">
     {{ _("Email delivery") }}
     {% if external_mailer %}
