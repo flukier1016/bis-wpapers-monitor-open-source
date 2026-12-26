@@ -155,6 +155,7 @@ def test_a_mail_that_was_not_sent_is_never_reported_as_sent(monkeypatch) -> None
     monkeypatch.setattr(config, "EMAIL_ENABLED", False)
     for send in (mailer.send_empty_notice, lambda: mailer.send_digest([])):
         assert send() == mailer.Outcome(False, "skipped (SMTP not configured)")
+    assert mailer.send_test() == mailer.Outcome(False, "Not set: SMTP_USER, SMTP_PASSWORD, MAIL_TO")
     monkeypatch.setattr(mailer, "_ipv4_for", lambda host: None)
     with pytest.raises(OSError, match="has no A record"):       # 不拦下来，smtplib 会去连本机
         mailer._connect(force_ipv4=True)

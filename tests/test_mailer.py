@@ -125,12 +125,12 @@ def test_the_server_refuses_one_or_all(smtp, monkeypatch, caplog) -> None:
     assert "ann@" not in caplog.text and "bob@" not in caplog.text
 
 
-def test_a_server_that_takes_the_mail_but_does_not_answer(smtp, monkeypatch) -> None:
+def test_a_server_that_takes_the_mail_but_does_not_answer(smtp, caplog) -> None:
     """收下全文之后才断开的，多半已经送达。当成失败的话，每次重试都再寄一封：模拟里四周寄了 16 封同样的。"""
     smtp.leaves = "body"
     probably = mailer.send_digest([], lambda: None)
     assert probably == Outcome(True, "probably sent (the mail server did not confirm it)", confirmed=False)
-    assert probably.state == "assumed_sent" and len(smtp.mails) == 1
+    assert probably.state == "assumed_sent" and len(smtp.mails) == 1 and "did not confirm" in caplog.text
 
 
 def test_a_mail_that_is_turned_down_after_its_text_was_not_sent(smtp) -> None:
