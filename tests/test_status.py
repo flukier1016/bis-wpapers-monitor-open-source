@@ -588,6 +588,31 @@ def test_a_check_does_not_replace_a_paper_the_mailer_still_has(relay, monkeypatc
         assert db.get_paper(store, "/publ/work1400")["reported_at"] is None
 
 
+def test_a_waiting_digest_keeps_the_paper_it_handed_out(relay, monkeypatch) -> None:
+    """作者当时没读到，等待确认期间刊号上换成同标题的另一篇：再取这一期，内容还是交出去的那份。"""
+    from app.bis import PaperDetail, PaperStub
+    from test_pipeline import FakeClient, use_client
+
+    first = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    with db.session() as store:
+        store.execute("UPDATE papers SET authors = '[]', abstract = 'Original cycles without authors.' WHERE path = '/publ/work1400'")
+        store.commit()
+    kept = PaperStub("/publ/work1366", "1366", "Assessing the effects of recent provisioning rules",
+                     ["F. Gamboa", "C. Sanchez-Quinto"], "2026-07-09")
+    replacement = PaperStub("/publ/work1400", "1400", "Paper 1400 on exchange rate dynamics", ["Bo Kim"], "2026-12-20")
+    use_client(monkeypatch, FakeClient([kept, replacement], {
+        "/publ/work1400": PaperDetail(abstract="Kim replacement abstract.", authors=["Bo Kim"]),
+    }))
+    assert relay.post("/admin/run?send_email=false", headers=ADMIN).status_code == 200
+    again = relay.post("/admin/prepare-digest", headers=ADMIN).json()
+    assert again["delivery_id"] == first["delivery_id"]
+    assert "Original cycles without authors." in again["text"]
+    assert "Kim replacement abstract." not in again["text"]
+    with db.session() as store:
+        paper = db.get_paper(store, "/publ/work1400")
+        assert json.loads(paper["authors"]) == [] and paper["abstract"] == "Original cycles without authors."
+
+
 def test_overlapping_prepares_hand_out_one_delivery(relay, monkeypatch) -> None:
     """两次 prepare 叠在开投递的那一步：只能有一条在等确认，两边拿到同一个编号。"""
     import threading

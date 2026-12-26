@@ -176,6 +176,14 @@ def rescore(conn: sqlite3.Connection) -> int:
     return changed
 
 
+def _frozen(conn: sqlite3.Connection) -> set[str]:
+    """Paths whose page must not be read: a held listing, or a paper still waiting for the external mailer."""
+    held = set(db.get_meta(conn, "held").split())
+    if waiting := db.sending_external(conn):
+        held.update(json.loads(waiting["paths"] or "[]"))
+    return held
+
+
 def complete_reported(
     conn: sqlite3.Connection, client: BisClient, limit: int, just_read: Sequence[str] = ()
 ) -> int:
@@ -184,7 +192,7 @@ def complete_reported(
     just_read：这次检查里刚抓过的，不必马上再问一遍。
     """
     done = 0
-    held = set(db.get_meta(conn, "held").split())
+    held = _frozen(conn)
     waiting = [path for path in db.reported_incomplete(conn, limit + len(just_read))
                if path not in just_read and path not in held]
     for path in waiting[:max(limit, 0)]:
@@ -221,7 +229,7 @@ def _never() -> bool:
 
 def backfill_details(conn: sqlite3.Connection, limit: int, interrupted: Callable[[], bool] = _never) -> int:
     """为仪表盘补齐历史论文的摘要。interrupted 见 scheduler.upkeep。"""
-    held = set(db.get_meta(conn, "held").split())
+    held = _frozen(conn)
     paths = [path for path in db.needs_detail(conn, limit) if path not in held]
     if not paths:
         return 0
@@ -254,7 +262,7 @@ def refresh_pdf_links(
       * 论文页上只挂着「0 页」坏文件、之前被存进来的（WP1287），清掉 PDF 地址。
     可分批多次调用，直到 refreshed 为 0；remaining 是还没有可用 PDF 链接的篇数。
     """
-    held = set(db.get_meta(conn, "held").split())
+    held = _frozen(conn)
     paths = [path for path in db.stale_pdf_paths(conn, limit) if path not in held]
     refreshed = cleared = failed = 0
     if paths:
@@ -351,12 +359,9 @@ def _take_listing(conn: sqlite3.Connection, stubs: Sequence[PaperStub], notes: l
         protected = set(json.loads(waiting["paths"] or "[]"))
         found.dropped = [path for path in found.dropped if path not in protected]
         found.retitled = [path for path in found.retitled if path not in protected]
-        for path in protected:
-            if path in found.moves or path not in listed or path not in known:
-                continue
-            stub, old = listed[path], known[path]
-            if not (identity._authors_fit(old, stub) and identity.keeps_title(old.title, stub.title)):
-                held_for_mail.add(path)
+        # Keep the handed-out row as it was. A number change still moves it; the vacated number can take the new paper.
+        held_for_mail = {path for path in protected if path not in found.moves}
+        held_for_mail |= {found.moves[path].path for path in protected if path in found.moves}
     replaced = found.dropped + found.retitled
     if config.MIN_LIST_RATIO > 0 and (len(found.moves) > MAX_MOVED or len(replaced) > MAX_REPLACED):
         raise IncompleteListing(
@@ -373,9 +378,9 @@ def _take_listing(conn: sqlite3.Connection, stubs: Sequence[PaperStub], notes: l
         db.renumber(conn, found.moves, found.dropped)
     db.reread(conn, found.retitled, parser=db.DOUBTFUL)
 
-    held = _hold_ambiguous_titles(known, listed, found, notes) | held_for_mail
+    held = _hold_ambiguous_titles(known, listed, found, notes)
     db.set_meta(conn, "held", " ".join(sorted(held)))
-    listed = {path: stub for path, stub in listed.items() if path not in held}
+    listed = {path: stub for path, stub in listed.items() if path not in held and path not in held_for_mail}
 
     for path, stub in listed.items():
         # 刊号给了另一篇、原来那篇在基线里：多半是旧档案的更正，只换内容，不当新论文报
@@ -511,7 +516,7 @@ def _check(
         # 为**所有**未报告的论文补详情，而不只是本次新插入的那批。
         # 上周抓详情失败、或上周发信失败留下来的论文，这次必须一并补齐，
         # 否则它们会带着空摘要被发出去。
-        held = set(db.get_meta(conn, "held").split())
+        held = _frozen(conn)
         pending = [r["path"] for r in db.unreported(conn)
                    if r["path"] not in held and (not r["detail_fetched"] or db.is_outdated(r) or db.is_partial(r))]
         for path in pending[: config.MAX_DETAIL_FETCH]:
