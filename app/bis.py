@@ -879,35 +879,43 @@ def _script_practice(sentence: str) -> bool:
     ))
 
 
+def _script_research(sentence: str) -> bool:
+    """A JavaScript or cookie sentence reports a measured effect or a study, not this visit."""
+    return bool(re.search(
+        r"\b(?:measured|demand|sales|prices?|survey|sample|panel|statute|disclosure|whether|"
+        r"conversion|advertising|purchases?|households?|measuring|latency|libraries|reform|"
+        r"predict|differs?|widespread|merchant|insurer|marketplace|filing|experiment)\b",
+        sentence,
+    ))
+
+
 def _visitor_script_need(sentence: str) -> bool:
     """The sentence tells the visitor this page needs JavaScript or cookies to appear or be used."""
     if not re.search(r"\b(?:javascript|cookies)\b", sentence):
         return False
-    if _script_practice(sentence):
+    if _script_practice(sentence) or _script_research(sentence):
         return False
     if re.search(r"\bcan (?:run|work|load|display|appear) without\b", sentence):
         return False
-    if re.search(r"\b(?:survey|sample|panel|statute)\b", sentence) and not re.search(
-            r"\b(?:will not|cannot|can't|won't|unless|without|needs?|requires?|compulsory|mandatory|essential|vital|required|needed)\b",
-            sentence):
-        return False
-    depends = re.search(r"\b(?:without|unless|has to|have to|must|needs? to)\b", sentence)
-    page_fails = re.search(
-        r"\b(?:dark|blank|empty|unreadable|appear|load|display|open|enabled|allowed|on)\b",
+    depends = re.search(r"\b(?:without|unless)\b", sentence)
+    blocked = re.search(r"\bif\b.{0,40}\b(?:blocked|off|disabled|refused)\b", sentence)
+    stays_on = re.search(
+        r"\b(?:javascript|cookies)\b.{0,24}\b(?:should|ought to|must|needs? to|has to|have to)\b.{0,16}"
+        r"\b(?:remain|stay|be|kept)\b",
         sentence,
     )
-    stays_on = re.search(
-        r"\b(?:javascript|cookies) (?:has|have|must|needs?) to (?:stay |be |remain )?(?:enabled|on|allowed|active)\b",
+    unavailable = re.search(r"\b(?:will not|cannot|can't|won't)\b", sentence)
+    asks = re.search(
+        r"^(?:please |kindly )?(?:enable|turn on|switch on|permit|allow) (?:javascript|cookies)\b",
         sentence,
     )
     required = re.search(
         r"\b(?:javascript|cookies) (?:is|are) (?:essential|vital|compulsory|mandatory|required|needed|necessary|indispensable)\b|"
         r"\bdepends on (?:javascript|cookies)\b|"
-        r"\b(?:needs?|requires?) (?:javascript|cookies)\b|"
-        r"^(?:please |kindly )?(?:enable|turn on|switch on) (?:javascript|cookies)\b",
+        r"\b(?:needs?|requires?) (?:javascript|cookies)\b",
         sentence,
     )
-    return bool((depends and page_fails) or stays_on or required)
+    return bool(depends or blocked or stays_on or unavailable or asks or required)
 
 
 def _names_visitor_place(sentence: str) -> bool:
@@ -1494,7 +1502,7 @@ def _measured_finding_head(word: str) -> bool:
     flag = _noun_flag(word)
     if flag == "q":
         return True
-    # An abstraction or a research count is a finding. A concrete object is not.
+    # An abstraction or a research count is a finding. A page object is not.
     return flag == "a"
 
 

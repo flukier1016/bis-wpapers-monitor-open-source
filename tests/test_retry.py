@@ -940,6 +940,12 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Signpost rose after the nod.</p>",
     "<h4>Abstract</h4><p>Badge rose after the nod.</p>",
     "<h4>Abstract</h4><p>Sales fell while badge rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The catalog stays shut without javascript.</p>",
+    "<h4>Abstract</h4><p>Javascript should remain switched on.</p>",
+    "<h4>Abstract</h4><p>The listing will not paint without javascript.</p>",
+    "<h4>Abstract</h4><p>Chapter rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Placard rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Sales fell while placard rose after the nod.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay lit.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay on the hatch.</p>",
     "<h4>Abstract</h4><p>Cookies used by merchants stay on the sacrist pin.</p>",
@@ -1289,6 +1295,14 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>This band rose after the nod.</p>",
     "<h4>Abstract</h4><p>The span fell after the stamp.</p>",
     "<h4>Abstract</h4><p>The discount fell after the chime.</p>",
+    "<h4>Abstract</h4><p>The level fell after the nod.</p>",
+    "<h4>Abstract</h4><p>The trend rose after the stamp.</p>",
+    "<h4>Abstract</h4><p>This cycle fell after the chime.</p>",
+    "<h4>Abstract</h4><p>The bid fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>This resistance rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The figure fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>This mile rose after the chime.</p>",
+    "<h4>Abstract</h4><p>This headroom fell after the chime.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -1326,7 +1340,9 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "overhang", "concentration", "utilization", "layoffs",
         "foreclosure", "arrearage", "buffer", "ceiling",
         "exposure", "bonds", "portal", "sales", "ticks", "anchor", "roof",
-        "lot", "handle", "range", "band", "span", "discount"))
+        "lot", "handle", "range", "band", "span", "discount",
+        "level", "trend", "cycle", "bid", "resistance",
+        "figure", "mile", "headroom"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
