@@ -26,7 +26,7 @@
 
   --ink: #16191d;
   --ink-2: #4a5260;
-  --muted: #6b7280;
+  --muted: #5f6673;
   --bg: #f5f6f8;
   --surface: #ffffff;
   --surface-2: #f0f2f5;
@@ -45,7 +45,7 @@
   --shadow-lift: 0 4px 12px rgba(16, 24, 40, .08);
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root {
     --ink: #e7eaef;
     --ink-2: #b8c0cc;
@@ -71,7 +71,8 @@
 
 /* 手动切换优先于系统设置 */
 :root[data-theme="light"] {
-  --ink: #16191d; --ink-2: #4a5260; --muted: #6b7280;
+  color-scheme: light;               /* 下拉框、滚动条也跟着切换 */
+  --ink: #16191d; --ink-2: #4a5260; --muted: #5f6673;
   --bg: #f5f6f8; --surface: #fff; --surface-2: #f0f2f5;
   --line: #e2e5ea; --line-strong: #cbd2db;
   --accent: #0b5fa5; --accent-ink: #084a82; --accent-soft: #e8f1fa;
@@ -80,7 +81,9 @@
   --danger-ink: #a11d1d; --danger-soft: #fdeaea;
   --shadow: 0 1px 2px rgba(16,24,40,.04), 0 1px 3px rgba(16,24,40,.06);
 }
+@media screen {          /* 打印一律用浅色：深色卡片印出来是黑底黑字 */
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --ink: #e7eaef; --ink-2: #b8c0cc; --muted: #949dab;
   --bg: #0f1216; --surface: #171b21; --surface-2: #1e242c;
   --line: #2a313b; --line-strong: #3a434f;
@@ -89,6 +92,7 @@
   --warn-ink: #f2ce85; --warn-soft: #33290f;
   --danger-ink: #f4a3a3; --danger-soft: #3a1a1a;
   --shadow: none; --shadow-lift: 0 4px 16px rgba(0,0,0,.4);
+}
 }
 
 /* ============================================================ 基础 */
@@ -125,7 +129,7 @@ h1 { font-size: var(--t-2xl); letter-spacing: -.01em; }
 h2 { font-size: var(--t-xl); }
 h3 { font-size: var(--t-lg); }
 p { margin: 0 0 var(--s-4); }
-code, .mono {
+code {
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
   font-size: .92em;
 }
@@ -173,7 +177,7 @@ code, .mono {
 }
 .theme-toggle:hover { background: var(--surface-2); color: var(--ink); }
 
-main { padding: var(--s-5) 0 var(--s-7); }
+main.inner { padding-top: var(--s-5); padding-bottom: var(--s-7); }
 
 /* ============================================================ 卡片 */
 .card {
@@ -185,6 +189,7 @@ main { padding: var(--s-5) 0 var(--s-7); }
   box-shadow: var(--shadow);
 }
 .card > :last-child { margin-bottom: 0; }
+.card > h1 + p, .card > h2 + p { margin-top: var(--s-1); }
 .card-head {
   display: flex; align-items: baseline; justify-content: space-between;
   gap: var(--s-3); flex-wrap: wrap; margin-bottom: var(--s-3);
@@ -197,14 +202,18 @@ main { padding: var(--s-5) 0 var(--s-7); }
   background: var(--surface); border: 1px solid var(--line);
   border-radius: var(--r-md); padding: var(--s-3) var(--s-4);
 }
-.stat b { display: block; font-size: var(--t-xl); line-height: 1.25;
-          font-variant-numeric: tabular-nums; }
+.stat b { display: block; font-size: clamp(16px, 2.1vw, var(--t-xl)); line-height: 1.25;
+          font-variant-numeric: tabular-nums; }   /* 五格并排时日期也要放得进一行 */
+.stat .stat-text { font-size: var(--t-sm); line-height: 1.5; }
 .stat span { color: var(--muted); font-size: var(--t-xs); }
 .stat a { color: inherit; }
 
 /* ============================================================ 表单 */
 .search { display: flex; gap: var(--s-2); flex-wrap: wrap; margin-bottom: var(--s-4); }
-input[type=text], input[type=search], input[type=password] {
+.search .search-jel { flex: 0 1 150px; }
+.search-more { display: flex; flex: 1 1 100%; gap: var(--s-2); flex-wrap: wrap; }
+.search-more select { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+input[type=text], input[type=search], input[type=password], select {
   flex: 1 1 240px; min-width: 0;
   padding: 10px var(--s-3);
   border: 1px solid var(--line-strong); border-radius: var(--r-md);
@@ -240,20 +249,38 @@ input::placeholder { color: var(--muted); }
 .tbl th {
   background: var(--surface-2); font-weight: 600; font-size: var(--t-xs);
   color: var(--ink-2); letter-spacing: .02em;
+  word-break: keep-all;                         /* 中文表头不在词中间断开 */
 }
+.nowrap { white-space: nowrap; }
 .tbl tr:last-child td { border-bottom: 0; }
 .tbl tbody tr:hover { background: var(--surface-2); }
 .tbl td.num { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tbl-wrap { overflow-x: auto; }
+
+/* 得分的组成、排序规则 */
+.rule-grid + p { margin-top: var(--s-3); }
+.score-parts { border-collapse: collapse; margin: var(--s-2) 0; font-size: var(--t-sm); }
+.score-parts td, .score-parts th {
+  padding: var(--s-1) var(--s-5) var(--s-1) 0; text-align: left; font-weight: 400;
+  border-bottom: 1px solid var(--line);
+}
+.score-parts .num { padding-right: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.score-parts tr:last-child > * { border-bottom: 0; }
+.rule-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--s-1) var(--s-5); font-size: var(--t-sm);
+}
+.rule-grid > span { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding: var(--s-1) 0; }
+.rule-grid b { font-variant-numeric: tabular-nums; }
 
 /* ============================================================ 徽章与标签 */
 .badge {
   display: inline-block; padding: 2px 9px; border-radius: var(--r-full);
   font-size: var(--t-xs); font-weight: 650; white-space: nowrap; line-height: 1.6;
 }
-.t-High { background: var(--danger-soft); color: var(--danger-ink); }
-.t-Medium { background: var(--warn-soft); color: var(--warn-ink); }
-.t-Low { background: var(--surface-2); color: var(--muted); }
+.t-high { background: var(--danger-soft); color: var(--danger-ink); }
+.t-medium { background: var(--warn-soft); color: var(--warn-ink); }
+.t-low { background: var(--surface-2); color: var(--muted); }
 .badge-zh { background: var(--accent-soft); color: var(--accent-ink); }
 .badge-ok { background: var(--ok-soft); color: var(--ok); }
 
@@ -267,6 +294,7 @@ input::placeholder { color: var(--muted); }
 .prov { color: var(--muted); font-size: var(--t-xs); font-style: italic; margin: 0 0 var(--s-2); }
 .ok { color: var(--ok); font-weight: 600; }
 .bad { color: var(--danger-ink); font-weight: 600; }
+.tbl span.bad { font-weight: 400; }      /* whole sentences in the notes column */
 
 /* ============================================================ 提示块 */
 .note {
@@ -310,7 +338,7 @@ input::placeholder { color: var(--muted); }
 .icon-btn {
   border: 1px solid var(--line); background: var(--surface); color: var(--muted);
   border-radius: var(--r-sm); padding: 2px var(--s-2); font-size: var(--t-xs);
-  cursor: pointer; font-weight: 500;
+  cursor: pointer; font-weight: 500; min-height: 24px;
 }
 .icon-btn:hover { background: var(--surface-2); color: var(--ink); filter: none; }
 
@@ -376,13 +404,11 @@ details.expand > summary {
   font-size: var(--t-sm); display: inline-block;
 }
 details.expand > summary::-webkit-details-marker { display: none; }
-details.expand > summary::after { content: "Show details ▾"; }
-details.expand[open] > summary::after { content: "Hide ▴"; }
+details.expand[open] > summary .when-closed,
+details.expand:not([open]) > summary .when-open { display: none; }
 details.expand[open] .clamp { -webkit-line-clamp: unset; }
 /* 列表页的「排序理由」用更贴切的措辞，也更小 */
 details.expand-why > summary { font-size: var(--t-xs); color: var(--muted); }
-details.expand-why > summary::after { content: "Why this ranking? ▾"; }
-details.expand-why[open] > summary::after { content: "Hide ▴"; }
 details.expand-why > summary:hover { color: var(--accent); }
 
 /* ============================================================ 分页 */
@@ -435,8 +461,18 @@ details.expand-why > summary:hover { color: var(--accent); }
 }
 
 @media (max-width: 640px) {
+  .brand { white-space: normal; overflow-wrap: anywhere; }
+  .tag { overflow-wrap: anywhere; min-width: 0; }
   :root { --measure: 100%; }
   .inner { padding: 0 var(--s-3); }
+  main.inner { padding-top: var(--s-3); }
+  /* 五张统计卡排成两行，别把搜索框挤到第二屏 */
+  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); }
+  .stat { padding: var(--s-2) 10px; }
+  .stat b { font-size: clamp(12px, 3.6vw, 17px); white-space: nowrap; }
+  .stat .stat-text { white-space: normal; }
+  .stat span { display: block; line-height: 1.4; }
+  .stat:last-child { grid-column: span 2; }
   .card { padding: var(--s-4); border-radius: var(--r-md); }
   h1 { font-size: var(--t-xl); }
   h2 { font-size: var(--t-lg); }
@@ -450,13 +486,16 @@ details.expand-why > summary:hover { color: var(--accent); }
     border-radius: var(--r-md); padding: var(--s-3); margin-bottom: var(--s-3);
   }
   .tbl td {
-    display: flex; gap: var(--s-3); border: 0; padding: var(--s-1) 0;
-    align-items: baseline;
+    display: grid; grid-template-columns: 76px minmax(0, 1fr); column-gap: var(--s-3);
+    border: 0; padding: var(--s-1) 0; align-items: baseline;
   }
   .tbl td::before {
-    content: attr(data-label); flex: 0 0 68px;
+    content: attr(data-label); white-space: normal; overflow-wrap: anywhere;
     color: var(--muted); font-size: var(--t-xs); font-weight: 600;
   }
+  .tbl td > * { grid-column: 2; }              /* 一格里有几样东西时上下排，不挤成一行 */
+  .tbl td > .badge { justify-self: start; }
+  .tbl td:not([data-label]) { display: block; }
   .tbl td:empty { display: none; }
   .tbl tbody tr:hover { background: var(--surface); }
 
@@ -494,13 +533,9 @@ details.expand-why > summary:hover { color: var(--accent); }
   font-size: var(--t-xs); color: var(--muted);
   background: var(--surface-2); border: 1px solid var(--line);
   border-radius: var(--r-sm); padding: 1px var(--s-2);
-  cursor: pointer;
+  cursor: pointer; min-height: 24px;
 }
 .evidence-cite:hover { color: var(--ink); border-color: var(--accent); }
-
-/* details 的展开提示可按需改文案 */
-details.expand > summary[data-label-open]::after { content: attr(data-label-open) " ▾"; }
-details.expand[open] > summary[data-label-open]::after { content: "Hide ▴"; }
 
 /* BibTeX 条目：必须保留换行，且长 URL 要能断行不撑破卡片 */
 pre.bibtex {
@@ -519,7 +554,7 @@ pre.bibtex {
 /* 长串负系数（-0.033*、-0.036**、-0.052***）用「、」连起来时，
    浏览器不认为其中有断行机会，375px 下会把整页撑到 409px。
    中文正文本来就该允许任意位置断行。 */
-.prose, .card p, .card li, .evidence-detail, .note {
+.prose, .card p, .card li, .note {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -527,11 +562,11 @@ pre.bibtex {
 /* 深色主题下 --accent (#6cb2f5) 上压白字只有 2.25:1。
    按钮文字颜色改成跟随主题，而不是硬编码 #fff。 */
 :root { --on-accent: #ffffff; }
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root { --on-accent: #06263f; }   /* 对 #6cb2f5 约 8.9:1 */
 }
 :root[data-theme="light"] { --on-accent: #ffffff; }
-:root[data-theme="dark"]  { --on-accent: #06263f; }
+@media screen { :root[data-theme="dark"] { --on-accent: #06263f; } }
 
 .btn, button, .skip { color: var(--on-accent); }
 .btn-ghost { color: var(--ink-2); }
@@ -539,8 +574,7 @@ pre.bibtex {
 /* 触摸目标：正文里的行内链接不强求，但独立的可点元素要够大。
    44px 是 WCAG 2.5.5 与 iOS HIG 的共识值。 */
 @media (pointer: coarse) {
-  .topbar nav a, .toc a, .icon-btn, .evidence-cite,
-  .sum-links a, .pager a {
+  .topbar nav a, .toc a, .icon-btn, .evidence-cite, .pager a {
     min-height: 44px;
     display: inline-flex;
     align-items: center;

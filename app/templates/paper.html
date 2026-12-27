@@ -1,112 +1,136 @@
 {% extends "base.html" %}
+{% from "_macros.html" import expander %}
 {% block title %}{{ paper.title }} · {{ site_title }}{% endblock %}
 {% block content %}
 
-<div class="card">
-  <p class="muted" style="margin-bottom:var(--s-1)">
-    BIS Working Papers No {{ paper.series }} · {{ paper.pub_date }}
-  </p>
-  <h1>{{ paper.title }}</h1>
-  <p class="muted">{{ paper.authors | join(', ') if paper.authors else 'Authors not yet available' }}</p>
-
-  <div class="btn-row" style="margin:var(--s-4) 0 0">
-    {% if paper.pdf_url %}<a class="btn btn-ghost" href="{{ paper.pdf_url }}" target="_blank" rel="noopener">
-      Full PDF ↗{% if paper.pdf_pages %}（{{ paper.pdf_pages }} pages）{% endif %}
-    </a>{% endif %}
-    <a class="btn btn-ghost" href="{{ paper.abstract_url }}" target="_blank" rel="noopener">
-      BIS abstract ↗
-    </a>
-    {% if zh %}
-    <a class="btn btn-ghost" href="/thesis/{{ paper.series }}.md">Export Markdown</a>
-    {% endif %}
-  </div>
-
-  {% if paper.detail_fetched %}
-  <p class="muted" style="margin-top:var(--s-4)">
-    System score <span class="badge t-{{ paper.tier }}">{{ paper.tier }} {{ paper.relevance }}</span>
-    {{ paper.relevance_why }}
-    <i> (calculated from JEL codes and keywords; not the authors’ views)</i>
-  </p>
-  {% endif %}
-
-  {% if paper.jel_codes or paper.keywords %}
-  <div class="tags">
-    {% for c in paper.jel_codes %}<span class="tag">{{ c }}</span>{% endfor %}
-    {% for k in paper.keywords %}<span class="tag">{{ k }}</span>{% endfor %}
-  </div>
-  {% endif %}
-</div>
-
-{% if has_any %}
+{% macro bis_abstract() %}
+{% if sections %}
 <div class="card" id="bis-abstract">
-  <h2>BIS abstract{% if zh %} (original){% endif %}</h2>
+  <h2>{{ _("BIS abstract (original)") if zh else _("BIS abstract", "heading") }}</h2>
   <div class="note">{{ coverage_note }}</div>
   <div class="prose">
-    {# 循环变量不要叫 zh —— 会与Chinese notes对象撞名 #}
-    {% for key, label, provenance in sections %}
-      {% if paper[key] %}
+    {% for label, provenance, text in sections %}
         <div class="sec-head"><h3>{{ label }}</h3></div>
         <p class="prov">{{ provenance }}</p>
-        <p>{{ paper[key] }}</p>
-      {% endif %}
+        <p lang="en">{{ text }}</p>
     {% endfor %}
   </div>
 </div>
 {% elif not zh %}
 <div class="card">
-  <p class="muted">
-    A structured abstract is not available yet. The next check will retry failed fetches. See the <a href="{{ paper.abstract_url }}" target="_blank" rel="noopener">BIS paper page</a>.
+  <p class="muted">{{ _("No abstract is stored for this paper.") }}{% if not paper.is_baseline %} {{ _("The next check will try again.") }}{% endif %}
+    {% if paper.pdf_url or paper.abstract_url %}<a href="{{ paper.pdf_url or paper.abstract_url }}" target="_blank" rel="noopener">{{ _("See the full PDF") if paper.pdf_url else _("See the BIS paper page") }} ↗</a>{% endif %}
   </p>
 </div>
 {% endif %}
+{% endmacro %}
 
+<div class="card">
+  <p class="muted" style="margin-bottom:var(--s-1)">
+    BIS Working Papers No {{ paper.series }} · {{ paper.pub_date }}
+  </p>
+  <h1 lang="en">{{ paper.title }}</h1>
+  <p class="muted">{{ paper.authors | join(', ') if paper.authors else _("Authors not yet available") }}</p>
+
+  <div class="btn-row" style="margin:var(--s-4) 0 0">
+    {% if paper.pdf_url %}<a class="btn btn-ghost" href="{{ paper.pdf_url }}" target="_blank" rel="noopener">
+      {{ _("Full PDF") }}{% if paper.pdf_pages %}{{ _(" ({note})").format(note=_n("{count} page", "{count} pages", paper.pdf_pages)) }}{% endif %} ↗
+    </a>{% endif %}
+    {% if paper.abstract_url %}<a class="btn btn-ghost" href="{{ paper.abstract_url }}" target="_blank" rel="noopener">
+      {{ _("BIS abstract") }} ↗
+    </a>{% endif %}
+    {% if zh %}
+    <a class="btn btn-ghost" href="/thesis/{{ paper.series }}.md">{{ _("Export Markdown") }}</a>
+    {% endif %}
+  </div>
+
+  {% if not paper.abstract_url %}
+  {# BIS 2026-08 换新站后，个别论文不再列出，旧地址还会跳到别的论文（如 WP1323 -> WP1242） #}
+  <p class="muted">{{ _("BIS no longer lists a page for this paper, so no links are shown.") }}</p>
+  {% endif %}
+
+  {% if paper.relevance_why %}
+  <p class="muted" style="margin-top:var(--s-4)">
+    {{ _("System score") }} <span class="badge t-{{ paper.tier }}">{{ tier_label(paper.tier) }} {{ paper.relevance }}</span>
+    {{ paper.relevance_why }}
+    <i>{{ _("(calculated by the system, not the authors)") }}</i>
+  </p>
+  {% if score_parts %}
+  <details class="expand expand-why">
+    {{ expander(_("Show how the score adds up")) }}
+    <table class="score-parts">
+      <caption class="sr-only">{{ _("Parts of the score") }}</caption>
+      {% for text, points in score_parts %}
+      <tr><td>{{ text }}</td><td class="num">{{ "%+d" | format(points) }}</td></tr>
+      {% endfor %}
+      <tr><th scope="row">{{ _("Total") }}</th><td class="num"><b>{{ paper.relevance }}</b></td></tr>
+    </table>
+    <p class="muted"><a href="/ranking">{{ _("All ranking rules") }}</a></p>
+  </details>
+  {% endif %}
+  {% endif %}
+
+  {% if paper.jel_codes or paper.keywords or paper.topics %}
+  <div class="tags">
+    {% for c in paper.jel_codes %}<a class="tag" href="/?jel={{ c | jel_code | urlencode }}">{{ c }}</a>{% endfor %}
+    {% for t in paper.topics %}<a class="tag" href="/?topic={{ t | urlencode }}">{{ t }}</a>{% endfor %}
+    {% for k in paper.keywords %}<span class="tag">{{ k }}</span>{% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+{% if not notes_first %}{{ bis_abstract() }}{% endif %}
 
 {% if zh %}
 <div class="doc-layout">
 
-  <aside class="toc" aria-label="On this page">
-    <div class="toc-title">On this page</div>
+  <aside class="toc" aria-label="{{ _("On this page") }}">
+    <div class="toc-title">{{ _("On this page") }}</div>
     <div class="toc-list">
       {% if zh.review and zh.review.caveats %}
-      <a href="#caveats">Check before citing</a>
+      <a href="#caveats">{{ _("Check before citing") }}</a>
       {% endif %}
-      <a href="#citation">Citation</a>
+      <a href="#citation">{{ _("Citation") }}</a>
       {% for key, label in zh_sections %}
-        {% if zh[key] %}<a href="#s-{{ key }}" >{{ label }}</a>{% endif %}
+        {% if zh[key] %}<a href="#s-{{ key }}">{{ label }}</a>{% endif %}
       {% endfor %}
-      {% if zh.key_takeaway %}<a href="#s-takeaway" >Key Takeaway</a>{% endif %}
-      {% if zh.thesis %}<a href="#thesis-notes">Research notes</a>{% endif %}
-      {% if has_any %}<a href="#bis-abstract">BIS original</a>{% endif %}
+      {% if zh.key_takeaway %}<a href="#s-takeaway">Key Takeaway</a>{% endif %}
+      {% if zh.thesis %}<a href="#thesis-notes">{{ _("Research notes") }}</a>{% endif %}
+      {% if sections %}<a href="#bis-abstract">{{ _("BIS original") }}</a>{% endif %}
     </div>
   </aside>
 
   <div>
     <div class="card">
       <div class="card-head">
-        <h2 style="margin:0">Chinese research notes</h2>
-        <button class="icon-btn" data-copy="#zh-body" data-copy-label="full summary">Copy full summary</button>
+        <h2 style="margin:0">{{ _("Chinese research notes") }}</h2>
+        <button class="icon-btn" data-copy="#zh-body" data-copy-label="{{ _("Full summary") }}">{{ _("Copy full summary") }}</button>
       </div>
       <p class="muted" style="margin-bottom:var(--s-3)">
-        {% if zh.title_zh %}{{ zh.title_zh }}<br>{% endif %}
-        Based on a reading of the full PDF · {{ zh.generated_by }} · {{ zh.generated_at }}<br>These unofficial notes are not BIS translations; BIS does not guarantee their accuracy or completeness. The original is available at the <a href="{{ paper.abstract_url }}">BIS website</a>.
+        {% if zh.title_zh %}<span lang="zh-CN">{{ zh.title_zh }}</span><br>{% endif %}
+        {{ _("Based on a reading of the full PDF") }} · <span lang="zh-CN">{{ zh.generated_by }}</span> · {{ zh.generated_at }}<br>
+        {{ _("Unofficial notes, not a BIS translation; BIS does not guarantee their accuracy or completeness.") }}
+        {% if paper.abstract_url %}<a href="{{ paper.abstract_url }}" target="_blank" rel="noopener">{{ _("Original paper") }} ↗</a>{% endif %}
       </p>
 
+      {% if zh_other %}<div class="note note-warn">⚠️ {{ zh_other }}</div>{% endif %}
       {% if zh.review_ok %}
       <div class="note">
-        Core findings and evidence describe the authors’ results; limitations and implications include the note writer’s judgment. Numbers and attribution were reviewed against the PDF. Check the original tables before citing.
+        {{ _("Core findings and evidence describe the authors’ results; limitations and implications include the note writer’s judgment. Numbers and attribution were checked against the PDF. Check the original tables before citing.") }}
       </div>
       {% else %}
       <div class="note note-warn">
-        <b>⚠️ {{ zh.review_label }}</b>: {{ zh.review_note }}. Verify against the <a href="{{ paper.pdf_url or paper.abstract_url }}" target="_blank" rel="noopener">original paper</a> before use.
+        <b>⚠️ {{ zh.review_label }}</b>{{ _(": ") }}<span lang="zh-CN">{{ zh.review_note }}</span>{{ _(". ") }}{{ _("Verify against the original paper before use.") }}
+        {% if paper.pdf_url or paper.abstract_url %}<a href="{{ paper.pdf_url or paper.abstract_url }}" target="_blank" rel="noopener">{{ _("Original paper") }} ↗</a>{% endif %}
       </div>
       {% endif %}
 
       {% if zh.review and zh.review.caveats %}
       <section class="sec" id="caveats">
         <div class="note note-warn">
-          <b>Check these points before citing</b>
+          <b>{{ _("Check these points before citing") }}</b>
           <ul style="margin:var(--s-2) 0 0;padding-left:var(--s-5)">
-            {% for c in zh.review.caveats %}<li>{{ c | zh_text(zh, paper.pdf_url) }}</li>{% endfor %}
+            {% for c in zh.review.caveats %}<li lang="zh-CN">{{ c | zh_text(zh, paper.pdf_url) }}</li>{% endfor %}
           </ul>
         </div>
       </section>
@@ -115,24 +139,24 @@
       {% if zh.citation %}
       <section class="sec" id="citation">
         <div class="sec-head">
-          <h3>Citation</h3>
+          <h3>{{ _("Citation") }}</h3>
           <div class="sec-actions">
-            <button class="icon-btn" data-copy="#citation-text" data-copy-label="Citation">Copy</button>
+            <button class="icon-btn" data-copy="#citation-text" data-copy-label="{{ _("Citation") }}">{{ _("Copy") }}</button>
           </div>
         </div>
         <div class="citation">
-          <p id="citation-text">{{ zh.citation }}</p>
-          <button class="icon-btn" data-copy="#citation-text" data-copy-label="Citation">Copy</button>
+          <p id="citation-text" lang="en">{{ zh.citation }}</p>
+          <button class="icon-btn" data-copy="#citation-text" data-copy-label="{{ _("Citation") }}">{{ _("Copy") }}</button>
         </div>
         {% if bibtex %}
-        {# 投期刊或用 Zotero 时要的是 BibTeX，只给 APA 一种格式她还得手动重排 #}
+        {# 投期刊或用 Zotero 时要的是 BibTeX，只给 APA 一种格式还得手动重排 #}
         <details class="expand" style="margin-top:var(--s-2)">
-          <summary data-label-open="BibTeX"></summary>
+          {{ expander("BibTeX") }}
           <div class="citation" style="margin-top:var(--s-2)">
             {# 必须是 pre：BibTeX 的 10 个换行在 <p> 里会被折叠成一坨，
-               Copy出来也是单行，粘进 .bib 文件虽仍可解析但完全没法读 #}
-            <pre id="bibtex-text" class="bibtex">{{ bibtex }}</pre>
-            <button class="icon-btn" data-copy="#bibtex-text" data-copy-label="BibTeX">Copy</button>
+               复制出来也是单行，粘进 .bib 文件虽仍可解析但完全没法读 #}
+            <pre id="bibtex-text" class="bibtex" lang="en">{{ bibtex }}</pre>
+            <button class="icon-btn" data-copy="#bibtex-text" data-copy-label="BibTeX">{{ _("Copy") }}</button>
           </div>
         </details>
         {% endif %}
@@ -147,36 +171,37 @@
           <div class="sec-head">
             <h3>{{ label }}</h3>
             <div class="sec-actions">
-              <button class="icon-btn" data-copy="#body-{{ key }}" data-copy-label="{{ label }}">Copy section</button>
-              <a class="icon-btn" href="#s-{{ key }}" aria-label="Section link">#</a>
+              <button class="icon-btn" data-copy="#body-{{ key }}" data-copy-label="{{ label }}">{{ _("Copy section") }}</button>
+              <a class="icon-btn" href="#s-{{ key }}" aria-label="{{ _("Section link") }}">#</a>
             </div>
           </div>
           <div id="body-{{ key }}">
             {% if key == 'core_findings' %}
               <ol style="margin:0;padding-left:var(--s-5)">
-                {% for f in val %}<li style="margin-bottom:var(--s-2)">{{ f | zh_text(zh, paper.pdf_url) }}</li>{% endfor %}
+                {% for f in val %}<li style="margin-bottom:var(--s-2)" lang="zh-CN">{{ f | zh_text(zh, paper.pdf_url) }}</li>{% endfor %}
               </ol>
             {% elif key == 'key_evidence' %}
               {% for e in val %}
               <div class="evidence">
                 <div class="evidence-head">
-                  <span class="tag">{{ e.anchor }}</span>
-                  {# 徽标显示的必须与「Copy citation」是同一个数，否则读者以为Copy错了 #}
+                  {% if e.anchor %}<span class="tag" lang="zh-CN">{{ e.anchor }}</span>{% endif %}
+                  {# 徽标显示的必须与「复制括注」是同一个数，否则读者以为复制错了 #}
                   {% set badge = e | evidence_badge %}
-                  {% if badge %}<span class="evidence-num">{{ badge }}</span>{% endif %}
+                  {% if badge %}<span class="evidence-num" lang="zh-CN">{{ badge }}</span>{% endif %}
                   {% set cite = e | evidence_citation %}
                   {% if cite %}
-                  <button class="evidence-cite" onclick="copyText(this.dataset.cite, 'citation')"
-                          data-cite="{{ cite }}" title="Copy citation">
-                    ⧉ Copy citation
+                  <button class="evidence-cite" type="button"
+                          data-cite="{{ cite }}" data-name="{{ _("Citation", "copied") }}"
+                          title="{{ _("Copy a citation that can be pasted into your text") }}">
+                    ⧉ {{ _("Copy citation") }}
                   </button>
                   {% endif %}
                 </div>
-                <p>{{ e.detail | zh_text(zh, paper.pdf_url) }}</p>
+                <p lang="zh-CN">{{ e.detail | zh_text(zh, paper.pdf_url) }}</p>
               </div>
               {% endfor %}
             {% else %}
-              <p>{{ val | zh_text(zh, paper.pdf_url) }}</p>
+              <p lang="zh-CN">{{ val | zh_text(zh, paper.pdf_url) }}</p>
             {% endif %}
           </div>
         </section>
@@ -188,10 +213,10 @@
         <div class="sec-head">
           <h3>Key Takeaway</h3>
           <div class="sec-actions">
-            <button class="icon-btn" data-copy="#body-takeaway" data-copy-label="Key Takeaway">Copy section</button>
+            <button class="icon-btn" data-copy="#body-takeaway" data-copy-label="Key Takeaway">{{ _("Copy section") }}</button>
           </div>
         </div>
-        <div id="body-takeaway"><p>{{ zh.key_takeaway | zh_text(zh, paper.pdf_url) }}</p></div>
+        <div id="body-takeaway"><p lang="zh-CN">{{ zh.key_takeaway | zh_text(zh, paper.pdf_url) }}</p></div>
       </section>
       {% endif %}
       </div>
@@ -199,24 +224,24 @@
 
     {% if zh.thesis %}
     <div class="card" id="thesis-notes">
-      <h2>Research notes</h2>
+      <h2>{{ _("Research notes") }}</h2>
       <div class="prose">
         {% if zh.thesis.data_sources %}
-          <div class="sec-head"><h3>Data sources and availability</h3></div>
-          <p>{{ zh.thesis.data_sources | zh_text(zh, paper.pdf_url) }}</p>
+          <div class="sec-head"><h3>{{ _("Data sources and availability") }}</h3></div>
+          <p lang="zh-CN">{{ zh.thesis.data_sources | zh_text(zh, paper.pdf_url) }}</p>
         {% endif %}
         {% if zh.thesis.replicability %}
-          <div class="sec-head"><h3>Replication in China</h3></div>
-          <p>{{ zh.thesis.replicability | zh_text(zh, paper.pdf_url) }}</p>
+          <div class="sec-head"><h3>{{ _("Replication in China") }}</h3></div>
+          <p lang="zh-CN">{{ zh.thesis.replicability | zh_text(zh, paper.pdf_url) }}</p>
         {% endif %}
         {% if zh.thesis.research_gaps %}
-          <div class="sec-head"><h3>Research directions</h3></div>
+          <div class="sec-head"><h3>{{ _("Research directions") }}</h3></div>
           <ul style="padding-left:var(--s-5)">
-            {% for g in zh.thesis.research_gaps %}<li style="margin-bottom:var(--s-2)">{{ g | zh_text(zh, paper.pdf_url) }}</li>{% endfor %}
+            {% for g in zh.thesis.research_gaps %}<li style="margin-bottom:var(--s-2)" lang="zh-CN">{{ g | zh_text(zh, paper.pdf_url) }}</li>{% endfor %}
           </ul>
         {% endif %}
         {% if zh.thesis.related_series %}
-          <div class="sec-head"><h3>Related papers</h3></div>
+          <div class="sec-head"><h3>{{ _("Related papers") }}</h3></div>
           <div class="btn-row">
             {% for s in zh.thesis.related_series %}
             <a class="btn btn-ghost" href="/paper/{{ s }}">No {{ s }}</a>
@@ -228,17 +253,17 @@
     {% endif %}
 
     {% if prev_doc or next_doc %}
-    <nav class="pager-docs" aria-label="Navigate research notes">
+    <nav class="pager-docs" aria-label="{{ _("Navigate research notes") }}">
       {% if prev_doc %}
       <a href="/paper/{{ prev_doc.series }}">
-        <span class="dir">← Previous（{{ prev_doc.theme }}）</span>
-        {{ prev_doc.title_zh }}
+        <span class="dir">{{ _("← Previous ({theme})").format(theme=prev_doc.theme) }}</span>
+        <span lang="zh-CN">{{ prev_doc.title_zh }}</span>
       </a>
       {% else %}<span></span>{% endif %}
       {% if next_doc %}
       <a class="next" href="/paper/{{ next_doc.series }}">
-        <span class="dir">Next（{{ next_doc.theme }}）→</span>
-        {{ next_doc.title_zh }}
+        <span class="dir">{{ _("Next ({theme}) →").format(theme=next_doc.theme) }}</span>
+        <span lang="zh-CN">{{ next_doc.title_zh }}</span>
       </a>
       {% endif %}
     </nav>
@@ -247,13 +272,15 @@
 </div>
 {% endif %}
 
+{% if notes_first %}{{ bis_abstract() }}{% endif %}
 
 <p class="muted">
-  First seen {{ paper.first_seen_at }}
-  {% if paper.is_baseline %}· baseline (excluded from new-paper digests)
-  {% elif paper.reported_at %}· reported at {{ paper.reported_at }}
-  {% else %}· not yet reported{% endif %}
-  · <a href="/" data-back>Back to papers</a>
+  {{ _("First seen {time}").format(time=paper.first_seen_at | local_time) }}
+  {% if paper.is_baseline %}· {{ _("baseline (excluded from new-paper digests)") }}
+  {% elif paper.reported_at %}· {{ _("reported {time}").format(time=paper.reported_at | local_time) }}
+  {% else %}· {{ _("not yet reported") }}{% endif %}
+  · {{ _("times in {zone}").format(zone=timezone) }}
+  · <a href="/" data-back>{{ _("Back to papers", "link") }}</a>
 </p>
 
 {% endblock %}

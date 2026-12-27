@@ -1,59 +1,68 @@
 {% extends "base.html" %}
-{% block title %}Run history · {{ site_title }}{% endblock %}
+{% block title %}{{ _("Run history") }} · {{ site_title }}{% endblock %}
 {% block content %}
 
 <div class="card">
-  <h1>Run history</h1>
-  <p class="muted">Schedule <b>{{ cron }}</b> · Next check <b>{{ next_run }}</b></p>
+  <h1>{{ _("Run history") }}</h1>
   <p class="muted">
-    Email delivery
+    {# 由 GitHub Actions 代发时，进程内的定时器是关着的，不显示它的时间 #}
+    {%- if not external_mailer %}{{ _("Schedule") }} <b class="nowrap">{{ cron }}</b> · {% endif %}{{ _("Next check") }} <b class="nowrap">{{ next_run }}</b></p>
+  <p class="muted">
+    {{ _("Email delivery") }}
     {% if external_mailer %}
-      <span class="ok">Sent by GitHub Actions</span>
-      · <a href="/admin">Open admin console</a>
+      <span class="ok">{{ _("Sent by GitHub Actions") }}</span>
+      · {% if recipients %}{{ _n("{count} recipient", "{count} recipients", recipients) }}
+      {%- else %}<span class="bad">{{ _("MAIL_TO is not set") }}</span>{% endif %}
+      · <a href="/admin">{{ _("Open admin console") }}</a>
+    {% elif mail_missing %}
+      <span class="bad">{{ _("{names} is not set; new papers wait until it is set").format(names=mail_missing | join(", ")) }}</span>
     {% elif email_enabled %}
-      <span class="ok">Sent by the application</span>
+      <span class="ok">{{ _("Sent by the application") }}</span> · {{ _n("{count} recipient", "{count} recipients", recipients) }}
     {% else %}
-      <span class="bad">Not configured</span> (configure SMTP_USER / SMTP_PASSWORD / MAIL_TO)
+      <span class="bad">{{ _("Not configured") }}</span> {{ _("(set SMTP_USER, SMTP_PASSWORD and MAIL_TO)") }}
     {% endif %}
   </p>
   {% if external_mailer %}
-  <p class="muted">
-    When external delivery is enabled, GitHub Actions sends mail while this service manages collection, deduplication and archives.
-  </p>
+  <p class="muted">{{ _("GitHub Actions sends the mail; collection, deduplication and archives stay in this service.") }}</p>
   {% endif %}
-  <div class="note">
-    <b>listed</b> is the number returned by BIS; <b>new</b> counts previously unknown papers. Papers are marked as reported after confirmed delivery. Failed deliveries remain eligible for retry.
-  </div>
+  <p class="muted">{{ _("Latest digest") }}
+    <a href="/digest/latest.html">{{ _("Web page") }}</a> · <a href="/digest/latest.txt">{{ _("Plain text") }}</a> ·
+    <a href="/digest/latest.md">Markdown</a></p>
+  <div class="note">{{ _("Listed is the number of papers BIS returned; new is how many were still to be reported. Papers of a failed delivery stay unreported and go out at the next check.") }}
+    {% if external_mailer %}{{ _("The external mailer marks the papers as reported only after it confirms the digest.") }}
+    {% else %}{{ _("If a recipient was refused, or the mail server took the digest but did not confirm it, the papers still count as reported and the home page keeps saying so.") }}{% endif %}</div>
 </div>
 
 <div class="tbl-wrap">
 <table class="tbl">
   <thead>
     <tr>
-      <th scope="col">#</th><th scope="col">Started</th><th scope="col">Trigger</th>
-      <th scope="col">Status</th><th scope="col">listed</th><th scope="col">new</th>
-      <th scope="col">Email</th><th scope="col">Notes</th>
+      <th scope="col">#</th><th scope="col">{{ _("Started ({zone})").format(zone=timezone) }}</th><th scope="col">{{ _("Trigger") }}</th>
+      <th scope="col">{{ _("Status") }}</th><th scope="col">{{ _("Listed") }}</th><th scope="col">{{ _("New") }}</th>
+      <th scope="col">{{ _("Email") }}</th><th scope="col">{{ _("Notes") }}</th>
     </tr>
   </thead>
   <tbody>
   {% for r in runs %}
     <tr>
       <td data-label="#" class="num">{{ r.id }}</td>
-      <td data-label="Time" class="num">{{ r.started_at[:16] | replace('T', ' ') }}</td>
-      <td data-label="Trigger" class="muted">{{ r.trigger }}</td>
-      <td data-label="Status">
-        <b class="{{ 'ok' if r.status == 'ok' else 'bad' }}">{{ r.status }}</b>
+      <td data-label="{{ _("Started ({zone})").format(zone=timezone) }}" class="num">{{ r.started_at | local_time }}</td>
+      <td data-label="{{ _("Trigger") }}" class="muted nowrap">{{ r.trigger | run_word }}</td>
+      <td data-label="{{ _("Status") }}" class="nowrap">
+        <b class="{{ {'ok': 'ok', 'running': 'muted'}.get(r.status, 'bad') }}">{{ r.status | run_word }}</b>
       </td>
-      <td data-label="listed" class="num">{{ r.listed_count }}</td>
-      <td data-label="new" class="num"><b>{{ r.new_count }}</b></td>
-      <td data-label="Email" class="muted">{{ r.email_status or '—' }}</td>
-      <td data-label="Notes" class="muted">
-        {%- if r.is_baseline %}Baseline{% endif %}
-        {%- if r.error %}<span class="bad">{{ r.error }}</span>{% endif %}
+      <td data-label="{{ _("Listed") }}" class="num">{{ r.listed_count }}</td>
+      <td data-label="{{ _("New") }}" class="num"><b>{{ r.new_count }}</b></td>
+      <td data-label="{{ _("Email") }}" class="muted">{{ r.email_status or '—' }}</td>
+      {# 没有备注时要是真正的空格子，手机上才会收起这一行 #}
+      <td data-label="{{ _("Notes") }}" class="muted">
+        {%- if r.is_baseline %}{{ _("Baseline") }} {% endif %}
+        {%- if r.left_out %}<span class="bad">{{ _(" Left out: {entries}").format(entries=r.left_out) }}</span> {% endif %}
+        {%- if r.error %}<span class="bad">{{ r.error }}</span>{% endif -%}
       </td>
     </tr>
   {% else %}
-    <tr><td colspan="8" class="muted">No runs yet.</td></tr>
+    <tr><td colspan="8" class="muted">{{ _("No runs yet.") }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

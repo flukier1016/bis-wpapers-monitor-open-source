@@ -1,0 +1,52 @@
+<?xml version='1.0' encoding='utf-8'?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="zh-CN">
+<id>https://papers.example.org/feed.atom?q=basis</id>
+<title>BIS Working Papers Monitor · basis</title>
+<updated>2026-12-21T01:05:00Z</updated>
+<author>
+<name>BIS Working Papers Monitor</name>
+</author>
+<link rel="self" type="application/atom+xml" href="https://papers.example.org/feed.atom?q=basis" />
+<link rel="alternate" type="text/html" href="https://papers.example.org/?q=basis" />
+<generator>bis-wpapers-monitor</generator>
+<entry>
+<id>https://www.bis.org/publ/work1402.htm</id>
+<title>The dollar basis &amp; its &lt;limits&gt;</title>
+<updated>2026-12-21T01:05:00Z</updated>
+<published>2026-12-18T00:00:00Z</published>
+<author>
+<name>Peter Hördahl</name>
+</author>
+<author>
+<name>Ann Lee</name>
+</author>
+<link rel="alternate" type="text/html" href="https://www.bis.org/publications/dollar-basis" />
+<link rel="related" type="text/html" href="https://papers.example.org/paper/1402" title="BIS Working Papers Monitor" />
+<link rel="enclosure" type="application/pdf" href="https://www.bis.org/publications/dollar-basis.pdf" />
+<category term="E43" />
+<category term="F31 - Foreign Exchange" />
+<category term="Exchange rates" />
+<content type="html">&lt;ul&gt;&lt;li&gt;&lt;b&gt;刊号&lt;/b&gt;：BIS Working Papers No 1402&lt;/li&gt;&lt;li&gt;&lt;b&gt;作者&lt;/b&gt;：Peter Hördahl, Ann Lee&lt;/li&gt;&lt;li&gt;&lt;b&gt;发布日期&lt;/b&gt;：2026-12-18&lt;/li&gt;&lt;li&gt;&lt;b&gt;摘要页&lt;/b&gt;：&lt;a href='https://www.bis.org/publications/dollar-basis'&gt;https://www.bis.org/publications/dollar-basis&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;b&gt;PDF&lt;/b&gt;：&lt;a href='https://www.bis.org/publications/dollar-basis.pdf'&gt;https://www.bis.org/publications/dollar-basis.pdf&lt;/a&gt;（45 页、1234 KB）&lt;/li&gt;&lt;li&gt;&lt;b&gt;JEL 分类&lt;/b&gt;：E43, F31 - Foreign Exchange&lt;/li&gt;&lt;li&gt;&lt;b&gt;主题&lt;/b&gt;：Exchange rates&lt;/li&gt;&lt;li&gt;&lt;b&gt;关键词&lt;/b&gt;：dollar funding, basis&lt;/li&gt;&lt;li&gt;&lt;b&gt;系统评分&lt;/b&gt;：高（71） · JEL 命中 E43/F31；主题词 basis、dollar、funding；四段式摘要完整 （系统计算，非作者观点）&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;研究问题&lt;/h3&gt;&lt;p class='prov'&gt;BIS 官方 Focus 原文&lt;/p&gt;&lt;p&gt;Why the dollar basis moves.&lt;/p&gt;&lt;h3&gt;核心结论&lt;/h3&gt;&lt;p class='prov'&gt;BIS 官方 Findings 原文&lt;/p&gt;&lt;p&gt;A stronger dollar widens the basis by 12%.&lt;/p&gt;&lt;h3&gt;创新与贡献&lt;/h3&gt;&lt;p class='prov'&gt;BIS 官方 Contribution 原文&lt;/p&gt;&lt;p&gt;New data on FX swaps &amp;amp; forwards.&lt;/p&gt;&lt;h3&gt;摘要&lt;/h3&gt;&lt;p class='prov'&gt;BIS 官方 Abstract 原文&lt;/p&gt;&lt;p&gt;We study the dollar basis with trade data. We study the dollar basis with trade data. We study the dollar basis with trade data. We study the dollar basis with trade data. We study the dollar basis with trade data. We study the dollar basis with trade data.&lt;/p&gt;</content>
+</entry>
+<entry>
+<id>https://www.bis.org/publ/work1401.htm</id>
+<title>Forests [draft]</title>
+<updated>2026-12-21T01:05:00Z</updated>
+<published>2026-12-17T00:00:00Z</published>
+<author>
+<name>B. Tree</name>
+</author>
+<link rel="alternate" type="text/html" href="https://www.bis.org/publications/forests" />
+<link rel="related" type="text/html" href="https://papers.example.org/paper/1401" title="BIS Working Papers Monitor" />
+<category term="Q23" />
+<content type="html">&lt;ul&gt;&lt;li&gt;&lt;b&gt;刊号&lt;/b&gt;：BIS Working Papers No 1401&lt;/li&gt;&lt;li&gt;&lt;b&gt;作者&lt;/b&gt;：B. Tree&lt;/li&gt;&lt;li&gt;&lt;b&gt;发布日期&lt;/b&gt;：2026-12-17&lt;/li&gt;&lt;li&gt;&lt;b&gt;摘要页&lt;/b&gt;：&lt;a href='https://www.bis.org/publications/forests'&gt;https://www.bis.org/publications/forests&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;b&gt;JEL 分类&lt;/b&gt;：Q23&lt;/li&gt;&lt;li&gt;&lt;b&gt;系统评分&lt;/b&gt;：低（6） · 与固收、外汇和货币政策关联较弱；篇幅适中（1 页） （系统计算，非作者观点）&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;摘要&lt;/h3&gt;&lt;p class='prov'&gt;BIS 官方 Abstract 原文&lt;/p&gt;&lt;p&gt;Banks and *trees*.&lt;/p&gt;</content>
+</entry>
+<entry>
+<id>https://www.bis.org/publ/work1400.htm</id>
+<title>Only a title so far</title>
+<updated>2026-12-21T01:05:00Z</updated>
+<link rel="alternate" type="text/html" href="https://www.bis.org/publications/title" />
+<link rel="related" type="text/html" href="https://papers.example.org/paper/1400" title="BIS Working Papers Monitor" />
+<content type="html">&lt;ul&gt;&lt;li&gt;&lt;b&gt;刊号&lt;/b&gt;：BIS Working Papers No 1400&lt;/li&gt;&lt;li&gt;&lt;b&gt;作者&lt;/b&gt;：—&lt;/li&gt;&lt;li&gt;&lt;b&gt;发布日期&lt;/b&gt;：—&lt;/li&gt;&lt;li&gt;&lt;b&gt;摘要页&lt;/b&gt;：&lt;a href='https://www.bis.org/publications/title'&gt;https://www.bis.org/publications/title&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;b&gt;系统评分&lt;/b&gt;：低（0） · 暂评（还没有抓到摘要）；与固收、外汇和货币政策关联较弱 （系统计算，非作者观点）&lt;/li&gt;&lt;/ul&gt;&lt;p class='note'&gt;暂时没有摘要，请直接查阅 BIS 网站上的论文。&lt;/p&gt;</content>
+</entry>
+</feed>

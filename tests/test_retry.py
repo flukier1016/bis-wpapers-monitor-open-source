@@ -1,0 +1,314 @@
+"""BIS 抖动时的抓取行为：重试、退避、列表中途变化。全部离线。"""
+from __future__ import annotations
+
+import gzip
+
+import httpx
+import pytest
+
+from app import bis, config
+
+from test_parser import _card, _listing
+
+
+# ---------------------------------------------------------------- 间隔
+def test_requests_keep_their_distance(monkeypatch) -> None:
+    """对 BIS 的礼貌：两个请求至少隔 FETCH_DELAY_MS，重试的那次也一样。"""
+    clock = [1000.0]
+    sent: list[float] = []
+
+    def handler(_request):
+        sent.append(clock[0])
+        clock[0] += 0.25                                # 每个请求自己花掉四分之一秒
+        return httpx.Response(503 if len(sent) == 2 else 200)
+
+    monkeypatch.setattr(config, "FETCH_DELAY_MS", 1000)
+    monkeypatch.setattr(config, "FETCH_RETRIES", 1)
+    monkeypatch.setattr(config, "FETCH_BACKOFF_SECONDS", 0)
+    monkeypatch.setattr(bis.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bis.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    with httpx.Client(transport=httpx.MockTransport(handler)) as session, bis.BisClient(session) as client:
+        for name in "abc":
+            client._get(f"https://www.bis.org/{name}")
+    assert sent == [1000.0, 1001.0, 1002.0, 1003.0], "第一个不用等"
+
+
+# ---------------------------------------------------------------- 重试
+@pytest.fixture
+def naps(monkeypatch) -> list[float]:
+    """把退避的 sleep 换成记录，测试不真等。"""
+    slept: list[float] = []
+    monkeypatch.setattr(config, "FETCH_DELAY_MS", 0)
+    monkeypatch.setattr(config, "FETCH_RETRIES", 3)
+    monkeypatch.setattr(config, "FETCH_BACKOFF_SECONDS", 2)
+    monkeypatch.setattr(config, "FETCH_MAX_WAIT_SECONDS", 60)
+    monkeypatch.setattr(bis.time, "sleep", slept.append)
+    return slept
+
+
+def _scripted(*answers):
+    """按顺序给出响应；异常就抛出。返回 (session, 已请求次数的列表)。"""
+    calls: list[str] = []
+    queue = list(answers)
+
+    def handler(request):
+        calls.append(str(request.url))
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer.status_code, headers=answer.headers, content=answer.content)
+
+    return httpx.Client(transport=httpx.MockTransport(handler)), calls
+
+
+def test_temporary_failures_are_retried_with_growing_waits(naps) -> None:
+    session, calls = _scripted(httpx.Response(503), httpx.ReadTimeout("slow"), httpx.Response(200, text="ok"))
+    with session, bis.BisClient(session) as client:
+        assert client._get("https://www.bis.org/x").text == "ok"
+    assert len(calls) == 3
+    assert naps == [2, 4]
+
+
+def test_permanent_errors_are_not_retried(naps) -> None:
+    session, calls = _scripted(httpx.Response(404))
+    with session, bis.BisClient(session) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            client._get("https://www.bis.org/x")
+    assert len(calls) == 1 and naps == []
+
+
+def test_retry_after_is_respected(naps) -> None:
+    session, calls = _scripted(httpx.Response(429, headers={"Retry-After": "30"}), httpx.Response(200))
+    with session, bis.BisClient(session) as client:
+        client._get("https://www.bis.org/x")
+    assert naps == [30], "对方要求等 30 秒，不能按自己的 2 秒去敲门"
+
+    naps.clear()
+    session, calls = _scripted(httpx.Response(429, headers={"Retry-After": "3600"}))
+    with session, bis.BisClient(session) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            client._get("https://www.bis.org/x")
+        for number in range(5):
+            client.fetch_detail(f"/publ/work{number}", f"https://www.bis.org/publications/p{number}")
+        assert "3600" in client.stopped
+    assert len(calls) == 1 and naps == [], "要等一小时就整次停手，不能换一篇接着敲门"
+
+
+def test_short_retry_after_does_not_stop_the_check(naps, monkeypatch) -> None:
+    monkeypatch.setattr(config, "FETCH_BACKOFF_SECONDS", 100)
+    session, calls = _scripted(httpx.Response(503, headers={"Retry-After": "60"}), httpx.Response(200))
+    with session, bis.BisClient(session) as client:
+        client._get("https://www.bis.org/x")
+    assert naps == [60], "单次等待不超过上限"
+
+
+def test_a_dead_site_is_not_hammered_for_every_paper(naps) -> None:
+    """站点整个挂掉时，每篇都退避一轮会让一次检查拖上几小时。"""
+    session, calls = _scripted(httpx.ConnectError("down"))
+    with session, bis.BisClient(session) as client:
+        for number in range(5):
+            client.fetch_detail(f"/publ/work{number}", f"https://www.bis.org/publications/p{number}")
+    assert len(calls) == 4 + 4 + 3, "头两篇各试 4 次，之后每篇 1 次"
+
+    session, calls = _scripted(httpx.ConnectError("down"), httpx.ConnectError("down"),
+                               httpx.ConnectError("down"), httpx.ConnectError("down"),
+                               httpx.Response(200), httpx.Response(503), httpx.Response(200))
+    with session, bis.BisClient(session) as client:
+        with pytest.raises(httpx.ConnectError):
+            client._get("https://www.bis.org/a")
+        client._get("https://www.bis.org/b")
+        client._get("https://www.bis.org/c")
+    assert len(calls) == 7, "成功一次之后恢复正常重试"
+
+
+def test_a_check_stops_when_its_time_is_used_up(naps, monkeypatch) -> None:
+    """每页都慢吞吞地重试时，一次检查会拖上几个小时，代发方早就不等了。"""
+    clock = [1000.0]
+    monkeypatch.setattr(bis.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bis.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+
+    def slow(request):
+        clock[0] += 30
+        raise httpx.ReadTimeout("slow")
+
+    session = httpx.Client(transport=httpx.MockTransport(slow))
+    with session, bis.BisClient(session, budget=100) as client:
+        with pytest.raises(httpx.TimeoutException):
+            client._get("https://www.bis.org/a")
+        assert not client.stopped, "第一个地址还在时限之内"
+        for number in range(50):
+            client.fetch_detail(f"/publ/work{number}", f"https://www.bis.org/publications/p{number}")
+        assert client.stopped
+    assert clock[0] - 1000 <= 100 + 30, "最多超出一个请求的时长"
+    with pytest.raises(bis.OutOfTime):
+        client.fetch_list()
+
+
+class _Drip(httpx.SyncByteStream):
+    """每收到一小块，钟走 step 秒。块数有限：上限若失灵，测试要报失败，而不是一直停在这里。"""
+
+    def __init__(self, clock: list[float], step: float, size: int, pieces: int):
+        self.clock, self.step, self.size, self.pieces = clock, step, size, pieces
+
+    def __iter__(self):
+        for _piece in range(self.pieces):
+            self.clock[0] += self.step
+            yield b"x" * self.size
+
+
+@pytest.mark.parametrize("budget, most", [(0, bis.MAX_PAGE_SECONDS), (50, 50), (3600, bis.MAX_PAGE_SECONDS)])
+def test_a_page_that_never_ends_does_not_hold_the_check(naps, monkeypatch, budget, most) -> None:
+    """HTTP_TIMEOUT 只管两块数据之间隔多久。一直有数据来、又一直不完的话，检查以前会永远停在这一页。"""
+    clock = [1000.0]
+    monkeypatch.setattr(bis.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(config, "FETCH_RETRIES", 0)
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, stream=_Drip(clock, 5, 10, 1000))))
+    with session, bis.BisClient(session, budget=budget) as client:
+        with pytest.raises(httpx.ReadTimeout, match="did not arrive in time"):
+            client._get("https://www.bis.org/a")
+    assert clock[0] - 1000 <= most + 5
+
+
+def test_a_huge_page_is_not_read_to_the_end(naps, monkeypatch) -> None:
+    calls: list[str] = []
+    huge = _Drip([0.0], 0, 1_000_000, 40)
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: calls.append("x") or httpx.Response(200, stream=huge)))
+    with session, bis.BisClient(session) as client, pytest.raises(httpx.RequestError, match="larger than 20 MB"):
+        client._get("https://www.bis.org/a")
+    assert calls == ["x"], "再要一遍也还是这么大"
+
+
+@pytest.mark.parametrize("kind, charset", [("text/html; charset=utf-8", "utf-8"), ("text/html; charset=iso-8859-1", "latin-1"), ("text/html", "utf-8")])
+def test_a_compressed_page_is_read_as_text(naps, kind, charset) -> None:
+    body = gzip.compress("Hördahl à Bâle".encode(charset))
+    headers = {"content-type": kind, "content-encoding": "gzip"}
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, headers=headers, content=body)))
+    with session, bis.BisClient(session) as client:
+        answer = client._get("https://www.bis.org/a")
+    assert answer.text == "Hördahl à Bâle" and str(answer.url) == "https://www.bis.org/a"
+
+
+def test_a_repeated_card_means_the_listing_moved(naps, caplog) -> None:
+    """同一篇出现在两页时总数照样对得上，被挤掉的那篇却悄悄漏了。"""
+    first = httpx.Response(200, text=_listing(_card("3", href="/publications/c"), _card("2", href="/publications/b"), total=3, last_page=1))
+    shifted = httpx.Response(200, text=_listing(_card("2", href="/publications/b"), total=3, last_page=1))
+    right = httpx.Response(200, text=_listing(_card("1", href="/publications/a"), total=3, last_page=1))
+    session, calls = _scripted(first, shifted, first, right)
+    with session, bis.BisClient(session) as client:
+        assert [s.series for s in client.fetch_list()] == ["3", "2", "1"]
+    assert len(calls) == 4
+
+    session, calls = _scripted(first, shifted, first, shifted)
+    with session, bis.BisClient(session) as client, caplog.at_level("WARNING"):
+        assert [s.series for s in client.fetch_list()] == ["3", "2"], "重走还是这样就照用，好过整期不发"
+    assert "still repeats 1 entries" in caplog.text
+
+
+def test_a_redirect_to_an_unnumbered_page_is_not_trusted(naps) -> None:
+    """列表给的地址被跳到别处、那一页又没写刊号：不能把别的出版物的摘要记到这篇名下。"""
+    other = '<div class="text__component"><h4>Focus</h4><p>' + "Another text. " * 20 + "</p></div>"
+
+    def handler(request):
+        if request.url.path == "/publications/old-name":
+            return httpx.Response(301, headers={"Location": "/publications/annual-report"})
+        return httpx.Response(200, text=other)
+
+    session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+    with session, bis.BisClient(session) as client:
+        moved = client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/old-name")
+        direct = client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/annual-report")
+    assert not moved.has_summary
+    assert direct.has_summary, "没有跳转时，以列表卡片上的刊号为准"
+
+
+@pytest.mark.parametrize("link", [
+    "", '<a href="/publications/working-paper-1400-costs.pdf">PDF</a>', '<a href="/publications/working-paper-999-costs.pdf">PDF</a>'])
+def test_a_page_without_any_sign_of_the_paper_is_not_its_abstract(naps, link) -> None:
+    """状态码是 200 的报错页面也是一大段文字。存成摘要的话，这篇就再也不会去补真正的摘要了。"""
+    text = ('<div class="publication-sidebar__tags">BIS Working Paper 1400</div>'
+            '<div class="text__component"><p>' + "We are experiencing technical difficulties. " * 5 + f"</p></div>{link}")
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=text)))
+    with session, bis.BisClient(session) as client:
+        assert not client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs").has_summary
+
+
+@pytest.mark.parametrize("heading, accepted", [("Focus", True), ("Contribution", True), ("Findings", True), ("Abstract", False)])
+def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> None:
+    text = f'<div class="text__component"><h4>{heading}</h4><p>' + "What this paper says. " * 5 + "</p></div>"
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=text)))
+    with session, bis.BisClient(session) as client:
+        assert (client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs") != bis.PaperDetail()) is accepted
+
+
+@pytest.mark.parametrize("body", [
+    "<p>The Bank for International Settlements website is undergoing scheduled maintenance. Please try again later.</p>",
+    "<h4>Abstract</h4><p>Access denied. You do not have permission to view this page.</p>",
+    "<h4>Abstract</h4><p>Please verify that you are a human before continuing.</p>",
+    "<h4>Abstract</h4><p>Please prove you are a human before viewing this publication.</p>",
+    "<h4>Abstract</h4><p>Please confirm you are a human before viewing this publication.</p>",
+    "<h4>Abstract</h4><p>Please confirm that you are not a robot before viewing this publication.</p>",
+    "<h4>Abstract</h4><p>Our systems have detected unusual traffic from your computer network.</p>",
+    "<h4>Abstract</h4><p>403 Forbidden. You do not have permission to access this page.</p>",
+    "<h4>Abstract</h4><p>Just a moment... Checking your browser before accessing the site.</p>",
+    "<p>Please try again later. The site is down for repairs and will return shortly. We are sorry for the inconvenience and ask you to come back later today.</p>",
+    "<h4>Focus</h4><p>We are experiencing technical difficulties. Please try again later.</p>",
+    "<h4>Abstract</h4><p>Please enable JavaScript to view this publication.</p>",
+    "<h4>Abstract</h4><p>This page needs JavaScript and cookies. Turn them on in your browser, then reload.</p>",
+    "<h4>Focus</h4><p>Log in to continue to this publication.</p>",
+])
+def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> None:
+    """维护页、拒绝访问和人机验证也会写着刊号。存成摘要之后，这篇就不会再去补真正的摘要。"""
+    text = f'<div class="publication-sidebar__tags">BIS Working Paper 1400</div><div class="text__component">{body}</div>'
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=text)))
+    with session, bis.BisClient(session) as client:
+        assert not client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs").has_summary
+
+
+@pytest.mark.parametrize("body", [
+    "<h4>Abstract</h4><p>Credit access is denied when collateral values fall, and banks then cut lending to firms that had borrowed against those assets.</p>",
+    "<h4>Focus</h4><p>We ask whether access to credit changes after a funding shock.</p>"
+    "<h4>Abstract</h4><p>Households denied a mortgage delay purchases. Access to bank credit is the margin we study.</p>",
+    "<h4>Abstract</h4><p>We study how browser cookies shape access to consumer credit online. Using a change in consent rules, we compare "
+    "lenders that lost tracking data with lenders that did not. Affected lenders raised rates, approved fewer borrowers without a "
+    "credit file, and shifted lending toward existing customers, while default rates changed little.</p>",
+])
+def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
+    """access 和 denied 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
+    text = f'<div class="publication-sidebar__tags">BIS Working Paper 1400</div><div class="text__component">{body}</div>'
+    session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=text)))
+    with session, bis.BisClient(session) as client:
+        detail = client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/costs")
+    assert detail.has_summary and not detail.error_page
+    assert "access" in (detail.abstract + detail.focus).lower()
+
+
+def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
+    """跳转目标由对方的网站说了算：不跟到别处去，更不能替它去访问内网地址。"""
+    asked = []
+
+    def handler(request):
+        asked.append(request.url.host)
+        if request.url.host == "www.bis.org":
+            return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest"})
+        return httpx.Response(200, text='<div class="text__component"><p>' + "Internal answer. " * 20 + "</p></div>")
+
+    session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+    with session, bis.BisClient(session) as client:
+        assert client.fetch_detail("/publ/work1400", "https://www.bis.org/publications/x") == bis.PaperDetail()
+        assert client.fetch_detail("/publ/work1400") == bis.PaperDetail()
+        with pytest.raises(httpx.RequestError, match="169.254.169.254"):
+            client.fetch_list()
+    assert set(asked) == {"www.bis.org"} and not naps, "这不是暂时的故障，不必重试"
+
+
+def test_listing_that_changes_midway_is_read_again(naps) -> None:
+    """BIS 正好在翻页途中发布新论文：重走一遍，而不是等下周。"""
+    odd = _card(series=None, title="Without a number")
+    before = _listing(_card("2"), odd, total=3, last_page=1)
+    after = [_listing(_card("3"), _card("2"), odd, total=4, last_page=1), _listing(_card("1"), total=4, last_page=1)]
+    session, calls = _scripted(httpx.Response(200, text=before), httpx.Response(200, text=after[1]),
+                               httpx.Response(200, text=after[0]), httpx.Response(200, text=after[1]))
+    with session, bis.BisClient(session) as client:
+        assert [s.series for s in client.fetch_list()] == ["3", "2", "1"]
+        assert len(client.unreadable) == 1, "第一遍读到的不能再算一次"
+    assert len(calls) == 4

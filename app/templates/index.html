@@ -1,101 +1,171 @@
 {% extends "base.html" %}
+{% from "_macros.html" import expander %}
+{% block feed %}{{ filters.link("/feed.atom", sort="") }}{% endblock %}
 {% block content %}
 
-{# 全站每页都要有 h1：顶栏的品牌名是链接不是Title，屏幕阅读器按Title导航时
+{# 全站每页都要有 h1：顶栏的品牌名是链接不是标题，屏幕阅读器按标题导航时
    这一页原本是唯一没有着陆点的。视觉上不需要它占地方，所以只对辅助技术可见。 #}
-<h1 class="sr-only">Papers · {{ stats.total }} BIS working papers</h1>
+<h1 class="sr-only">{{ _("Papers · {count} BIS working papers").format(count=stats.total) }}</h1>
 
 <div class="stats">
-  <div class="stat"><b>{{ stats.total }}</b><span>Papers indexed</span></div>
-  <div class="stat"><b>{{ stats.with_detail }}</b><span>Abstracts fetched</span></div>
-  <div class="stat"><b><a href="/thesis">{{ zh_count }}</a></b><span>Chinese research notes</span></div>
-  <div class="stat"><b>{{ stats.latest_date }}</b><span>Latest publication</span></div>
-  <div class="stat"><b style="font-size:var(--t-sm);line-height:1.5">{{ next_run }}</b><span>Next check</span></div>
+  <div class="stat"><b>{{ stats.total }}</b><span>{{ _("Papers indexed") }}</span></div>
+  <div class="stat"><b>{{ stats.with_detail }}</b><span>{{ _("Abstracts fetched") }}</span></div>
+  <div class="stat"><b><a href="/thesis">{{ zh_count }}</a></b><span>{{ _("Chinese research notes") }}</span></div>
+  <div class="stat"><b>{{ stats.latest_date }}</b><span>{{ _("Latest publication") }}</span></div>
+  <div class="stat"><b class="stat-text">{{ next_run }}</b><span>{{ _("Next check") }}</span></div>
 </div>
 
 {% if running %}
-<div class="note">A check is running. Refresh later to see the results.</div>
+<div class="note">{{ _("A check is running. Refresh later to see the results.") }}</div>
+{% elif freshness.stale %}
+<div class="note note-warn">
+  {% if freshness.last_success %}
+  {{ _("No successful check for {days} days, so new papers may be missing.").format(days=freshness.days_since_success) }}
+  {% else %}
+  {{ _("No check has succeeded yet.") }}
+  {% endif %}
+  <a href="/runs">{{ _("See the run history") }}</a>
+</div>
+{% elif freshness.undelivered %}
+<div class="note note-warn">
+  {% if mail_missing %}
+  {{ _("New papers have not been sent, because {names} is not set. They wait until it is.").format(names=mail_missing | join(", ")) }}
+  {% else %}
+  {{ _("The latest digest was not delivered. Its papers will be sent again after the next check.") }}
+  {% endif %}
+  <a href="/runs">{{ _("See the run history") }}</a>
+</div>
+{% elif freshness.refused or freshness.unconfirmed %}
+<div class="note note-warn">
+  {% if freshness.refused %}
+  {{ _("The mail server refused a recipient, so the latest digest did not reach everybody.") }}
+  {% else %}
+  {{ _("The latest digest may not have arrived, because its delivery was not confirmed.") }}
+  {% endif %}
+  <a href="/digest/latest.html">{{ _("Read it here") }}</a>
+</div>
+{% elif last_run and last_run.left_out %}
+<div class="note note-warn">
+  {{ _("The last check could not read every entry of the BIS listing, so a new paper may be missing.") }}
+  <a href="/runs">{{ _("See the run history") }}</a>
+</div>
 {% endif %}
 
 {% if last_run %}
 <p class="muted">
-  Last check {{ last_run.started_at[:16] | replace('T', ' ') }} ·
-  <b class="{{ 'ok' if last_run.status == 'ok' else 'bad' }}">{{ last_run.status }}</b> ·
-  Listed {{ last_run.listed_count }} · New papers <b>{{ last_run.new_count }}</b>
-  {%- if last_run.is_baseline %} (baseline, no digest sent){% endif %}
-  · <a href="/runs">Run history</a>
+  {{ _("Last check {time} ({zone})").format(time=last_run.started_at | local_time, zone=timezone) }} ·
+  <b class="{{ {'ok': 'ok', 'running': 'muted'}.get(last_run.status, 'bad') }}">{{ last_run.status | run_word }}</b> ·
+  {{ _("Listed {count}").format(count=last_run.listed_count) }} · {{ _("New papers") }} <b>{{ last_run.new_count }}</b>
+  {%- if last_run.is_baseline %} {{ _("(baseline, no digest sent)") }}{% endif %}
+  · <a href="/runs">{{ _("Run history") }}</a>
 </p>
 {% endif %}
 
 <form class="search" method="get" action="/" role="search">
-  <input type="search" name="q" value="{{ q }}" data-search-input
-         placeholder="Search titles, authors, abstracts or keywords… (press / to focus)"
-         aria-label="Search papers">
-  <input type="text" name="jel" value="{{ jel }}" placeholder="JEL, e.g. E52"
-         aria-label="Filter by JEL classification" style="flex:0 1 150px">
-  <button type="submit">Search</button>
-  {% if q or jel %}<a class="btn btn-ghost" href="/">Clear</a>{% endif %}
+  <input type="search" name="q" value="{{ filters.q }}" data-search-input
+         placeholder="{{ _("Title, author, abstract or keyword") }}" title="{{ _("Press / to search") }}"
+         aria-label="{{ _("Search papers") }}">
+  <input type="text" name="jel" value="{{ filters.jel }}" placeholder="{{ _("JEL, e.g. E52") }}"
+         aria-label="{{ _("Filter by JEL classification") }}" class="search-jel">
+  <div class="search-more">
+    <select name="year" aria-label="{{ _("Publication year") }}">
+      <option value="">{{ _("Any year") }}</option>
+      {% for name, count in facets.years.items() %}
+      <option value="{{ name }}"{{ " selected" if name == filters.year }}>{{ name }} ({{ count }})</option>
+      {% endfor %}
+    </select>
+    <select name="tier" aria-label="{{ _("Priority") }}">
+      <option value="">{{ _("Any priority") }}</option>
+      {% for name, count in facets.tiers.items() %}
+      <option value="{{ name }}"{{ " selected" if name == filters.tier }}>{{ _("{level} priority").format(level=tier_label(name)) }} ({{ count }})</option>
+      {% endfor %}
+    </select>
+    {% if facets.topics %}
+    <select name="topic" aria-label="{{ _("BIS topic") }}">
+      <option value="">{{ _("Any BIS topic") }}</option>
+      {% for name, count in facets.topics.items() %}
+      <option value="{{ name }}"{{ " selected" if name | lower == filters.topic | lower }}>{{ name }} ({{ count }})</option>
+      {% endfor %}
+    </select>
+    {% endif %}
+    {# 放在所有条件之后：只用键盘的人选完最后一项，下一站就是它，而不是「清除」 #}
+    <button type="submit">{{ _("Search") }}</button>
+    {% if filters.active %}<a class="btn btn-ghost" href="{{ clear }}">{{ _("Clear") }}</a>{% endif %}
+  </div>
+  {# 换搜索词时保留当前的视图和排序 #}
+  {% if filters.view %}<input type="hidden" name="view" value="{{ filters.view }}">{% endif %}
+  {% if filters.sort != "date" %}<input type="hidden" name="sort" value="{{ filters.sort }}">{% endif %}
 </form>
 
-{# 1369 篇里绝大多数只有Title、没有摘要，翻页几乎必然落进空表。
-   给出三个带数量的入口，让人知道点进去有没有Content。 #}
-<nav class="btn-row" style="margin-bottom:var(--s-3)" aria-label="Filters">
-  {% set base = '/?q=' ~ (q | urlencode) ~ '&jel=' ~ (jel | urlencode) ~ '&sort=' ~ sort %}
-  <a class="btn {{ 'btn-ghost' if view }}" href="{{ base }}">All {{ facets.total }}</a>
-  <a class="btn {{ 'btn-ghost' if view != 'zh' }}" href="{{ base }}&view=zh">Chinese notes {{ facets.zh }}</a>
-  <a class="btn {{ 'btn-ghost' if view != 'scored' }}" href="{{ base }}&view=scored">Abstract available {{ facets.scored }}</a>
-  {% set sbase = '/?q=' ~ (q | urlencode) ~ '&jel=' ~ (jel | urlencode) ~ '&view=' ~ view %}
-  <a class="btn btn-ghost" href="{{ sbase }}&sort={{ 'date' if sort == 'relevance' else 'relevance' }}">
-    Sort: {{ 'Relevance' if sort == 'relevance' else 'Publication date' }} ⇅
+{% if (filters.jel or filters.topic or filters.tier) and stats.with_detail < stats.total %}
+<p class="muted">{{ _("JEL codes, BIS topics and priorities are known only for papers whose page was read: {known} of {total}.").format(known=stats.with_detail, total=stats.total) }}</p>
+{% endif %}
+
+{# 一千多篇里绝大多数只有标题、没有摘要，翻页几乎必然落进空表。
+   给出三个带数量的入口，让人知道点进去有没有内容；数量按当前的其他条件算。 #}
+<nav class="btn-row" style="margin-bottom:var(--s-3)" aria-label="{{ _("Filters") }}">
+  {% for name, label, count in (("", _("All"), facets.views.total), ("zh", _("Chinese notes"), facets.views.zh),
+                                ("scored", _("Abstract available"), facets.views.scored)) %}
+  <a class="btn {{ 'btn-ghost' if filters.view != name }}" href="{{ filters.link(view=name) }}"{{ " aria-current=true" if filters.view == name }}>{{ label }} {{ count }}</a>
+  {% endfor %}
+  <a class="btn btn-ghost" href="{{ filters.link(sort='date' if filters.sort == 'relevance' else 'relevance') }}">
+    {{ _("Sort: {order}").format(order=_("Relevance") if filters.sort == 'relevance' else _("Publication date")) }} ⇅
   </a>
 </nav>
 
 <p class="muted">
-  {{ total }} results{% if q or jel or view %} matching{% endif %} · Page {{ page }} of {{ pages }}
-  {%- if q %} · Search includes English abstracts and Chinese notes{% endif %}
+  {% if filters.active %}{{ _n("{count} matching result", "{count} matching results", total) }}
+  {%- else %}{{ _n("{count} result", "{count} results", total) }}{% endif %}
+  · {{ _("Page {page} of {pages}").format(page=page, pages=pages) }}
+  · <a href="{{ filters.link("/feed.atom", sort="") }}">
+      {{- _("Subscribe to these results") if filters.active else _("Subscribe") }} (RSS)</a>
+  {%- if filters.q %} · {{ _("Every word has to appear; quotes find the exact words") }}{% endif %}
 </p>
 
 <div class="tbl-wrap">
 <table class="tbl">
   <thead>
     <tr>
-      <th scope="col">Priority</th>
-      <th scope="col">Number</th>
-      <th scope="col">Title</th>
-      <th scope="col">Authors</th>
-      <th scope="col">Publication date</th>
-      <th scope="col">Length</th>
+      <th scope="col">{{ _("Priority") }}</th>
+      <th scope="col">{{ _("Number") }}</th>
+      <th scope="col">{{ _("Title") }}</th>
+      <th scope="col">{{ _("Authors") }}</th>
+      <th scope="col">{{ _("Published") }}</th>
+      <th scope="col">{{ _("Length") }}</th>
     </tr>
   </thead>
   <tbody>
   {% for p in papers %}
     <tr>
-      <td data-label="Priority">
+      <td data-label="{{ _("Priority") }}">
         {% if p.detail_fetched %}
-          <span class="badge t-{{ p.tier }}">{{ p.tier }} {{ p.relevance }}</span>
+          <span class="badge t-{{ p.tier }}">{{ tier_label(p.tier) }} {{ p.relevance }}</span>
+        {% elif p.relevance_why %}
+          <span class="badge t-{{ p.tier }}" title="{{ _("Provisional: the full abstract is not available yet") }}">{{ tier_label(p.tier) }} {{ p.relevance }}?</span>
         {% else %}
-          <span class="badge t-Low">Pending</span>
+          <span class="badge t-low">{{ _("Pending") }}</span>
         {% endif %}
       </td>
-      <td data-label="Number" class="num">No {{ p.series }}</td>
-      <td data-label="Title">
-        <a href="/paper/{{ p.series }}">{{ p.title }}</a>
-        {% if p.has_zh %}<span class="badge badge-zh">Chinese notes</span>{% endif %}
+      <td data-label="{{ _("Number") }}" class="num">No {{ p.series }}</td>
+      <td data-label="{{ _("Title") }}">
+        <a href="/paper/{{ p.series }}"><span lang="en">{{ p.title }}</span></a>
+        {% if p.has_zh %}<span class="badge badge-zh">{{ _("Chinese notes") }}</span>{% endif %}
         {# 排序理由默认收起：56 字挂在每行下面会让一屏只剩四五篇 #}
         {% if p.relevance_why %}
         <details class="expand expand-why" style="margin-top:var(--s-1)">
-          <summary aria-label="Show ranking rationale"></summary>
-          <p class="muted" style="margin:var(--s-1) 0 0">{{ p.relevance_why }}</p>
+          {{ expander(_("Why this ranking?")) }}
+          <p class="muted" style="margin:var(--s-1) 0 0">{{ p.relevance_why }} · <a href="/ranking">{{ _("Ranking rules") }}</a></p>
         </details>
         {% endif %}
       </td>
-      <td data-label="Authors" class="muted">{{ p.authors | join(', ') if p.authors else '—' }}</td>
-      <td data-label="Published" class="num">{{ p.pub_date }}</td>
-      <td data-label="Length" class="num">{{ p.pdf_pages ~ ' pages' if p.pdf_pages else '—' }}</td>
+      <td data-label="{{ _("Authors") }}" class="muted">{{ p.authors | join(', ') if p.authors else '—' }}</td>
+      <td data-label="{{ _("Published") }}" class="num">{{ p.pub_date }}</td>
+      <td data-label="{{ _("Length") }}" class="num">{{ _n("{count} page", "{count} pages", p.pdf_pages) if p.pdf_pages else '—' }}</td>
     </tr>
   {% else %}
     <tr><td colspan="6" class="muted">
-      No matching papers{% if q %}. Try a shorter query or <a href="/">clear filters</a>{% endif %}.
+      {{ _("No matching papers.") }}
+      {%- if filters.active %} {{ _("Try fewer words, or") }} <a href="{{ clear }}">{{ _("clear the filters") }}</a>{% endif %}
     </td></tr>
   {% endfor %}
   </tbody>
@@ -103,15 +173,15 @@
 </div>
 
 {% if pages > 1 %}
-<nav class="pager" aria-label="Pagination">
+<nav class="pager" aria-label="{{ _("Pagination") }}">
   {% if page > 1 %}
-    <a href="/?q={{ q | urlencode }}&jel={{ jel | urlencode }}&view={{ view }}&sort={{ sort }}&page={{ page - 1 }}"
-       rel="prev">← Previous</a>
+    <a href="{{ filters.link(page=page - 1) }}"
+       rel="prev">{{ _("← Previous") }}</a>
   {% endif %}
   <span>{{ page }} / {{ pages }}</span>
   {% if page < pages %}
-    <a href="/?q={{ q | urlencode }}&jel={{ jel | urlencode }}&view={{ view }}&sort={{ sort }}&page={{ page + 1 }}"
-       rel="next">Next →</a>
+    <a href="{{ filters.link(page=page + 1) }}"
+       rel="next">{{ _("Next →") }}</a>
   {% endif %}
 </nav>
 {% endif %}

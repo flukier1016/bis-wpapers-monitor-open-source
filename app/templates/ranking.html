@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Ranking rules") }} · {{ site_title }}{% endblock %}
+{% block content %}
+
+{% macro points(value) %}<td class="num">{{ "%+d" | format(value) }}</td>{% endmacro %}
+
+<div class="card">
+  <h1>{{ _("Ranking rules") }}</h1>
+  <p class="muted">{{ _("A score adds up fixed rules, weighted for {focus}. It says nothing about the quality of a paper.").format(focus=focus) }}</p>
+  {% if rules_error %}
+  <div class="note note-warn">{{ _("{file} is not used: {error}. The built-in rules apply.").format(file=rules_file, error=rules_error) }}</div>
+  {% elif custom %}
+  <p class="muted">{{ _("These rules come from {file}.").format(file=rules_file) }}</p>
+  {% endif %}
+
+  <h2>{{ _("Priority") }}</h2>
+  <p>
+    <span class="badge t-high">{{ tier_label("high") }}</span> {{ _("{score} or more").format(score=rules.high) }} ·
+    <span class="badge t-medium">{{ tier_label("medium") }}</span> {{ _("{score} or more").format(score=rules.medium) }} ·
+    <span class="badge t-low">{{ tier_label("low") }}</span> {{ _("below {score}").format(score=rules.medium) }}
+  </p>
+</div>
+
+<div class="card">
+  <h2>{{ _("JEL classification") }}</h2>
+  <p class="muted">{{ _("The longest matching code counts. Codes such as E43 and E44 form one group; the best {groups} groups add up to {points} points at most.").format(groups=rules.jel_max_groups, points=rules.jel_max_points) }}</p>
+  <div class="rule-grid">
+    {% for code, weight in rules.jel | dictsort %}
+    <span><a href="/?jel={{ code }}">{{ code }}</a> <b>{{ "%+d" | format(weight) }}</b></span>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card">
+  <h2>{{ _("Topics") }}</h2>
+  <p class="muted">{{ _("Points are multiplied by {title} in the title, by {keywords} in the keywords and by {text} in the text. Each topic counts once.").format(title="%g" | format(rules.in_title), keywords="%g" | format(rules.in_keywords), text="%g" | format(rules.in_text)) }}</p>
+  <div class="rule-grid">
+    {% for term, weight, _pattern in rules.terms() %}
+    <span>{{ term }} <b>{{ "%+d" | format(weight) }}</b></span>
+    {% endfor %}
+  </div>
+  {% if rules.ignore %}
+  <p class="muted">{{ _("Skipped phrases: {phrases}").format(phrases=rules.ignore | join(_(", "))) }}</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>{{ _("Structure and length") }}</h2>
+  <table class="score-parts">
+    <tr><td>{{ _("Has a Findings section") }}</td>{{ points(rules.structure.findings) }}</tr>
+    <tr><td>{{ _("Has a Contribution section") }}</td>{{ points(rules.structure.contribution) }}</tr>
+    <tr><td>{{ _("Has an abstract") }}</td>{{ points(rules.structure.abstract) }}</tr>
+    <tr><td>{{ _("Up to {count} pages").format(count=rules.short_pages) }}</td>{{ points(rules.short_points) }}</tr>
+    <tr><td>{{ _("More than {count} pages").format(count=rules.long_pages) }}</td>{{ points(rules.long_points) }}</tr>
+  </table>
+</div>
+
+{% endblock %}

@@ -15,40 +15,96 @@ from __future__ import annotations
 import argparse
 import io
 import re
+import sqlite3
 import sys
+import time
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx
 from pypdf import PdfReader
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app import config  # noqa: E402
+from app.bis import parse_publication_detail, parse_publications_page  # noqa: E402
+
 CACHE = Path(__file__).resolve().parent.parent / ".pdfcache"
-UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
+
+
+def _stored_page(series: str) -> str:
+    """本地库里存的论文页地址。没有库、没有这篇、或还是旧站地址时返回空。"""
+    if not config.DB_PATH.is_file():
+        return ""
+    conn = sqlite3.connect(f"{config.DB_PATH.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        row = conn.execute("SELECT abstract_url FROM papers WHERE series = ?", (series,)).fetchone()
+    except sqlite3.Error:
+        return ""
+    finally:
+        conn.close()
+    url = row[0] if row else ""
+    return url if url.startswith(f"{config.BIS_BASE}/publications/") else ""
+
+
+def _listed_page(client: httpx.Client, series: str, pages: int = 5) -> str:
+    """在最新几页列表里按刊号找论文页（每页 10 篇）。"""
+    for number in range(pages):
+        if number:
+            time.sleep(max(config.FETCH_DELAY_MS / 1000, 1))
+        page = client.get(f"{config.BIS_LISTING_URL}&page={number}")
+        page.raise_for_status()
+        for stub in parse_publications_page(page.text, [])[0]:
+            if stub.series == series:
+                return stub.source_url
+    return ""
+
+
+def find_pdf_url(series: str) -> str:
+    """从论文页上取 PDF 链接。
+
+    PDF 地址推不出来（抽查 43 篇有 4 篇不是「论文页地址 + .pdf」），只能先找到论文页。依次试：
+      1. 本地库里存的地址；
+      2. 旧地址 /publ/workNNNN.htm，BIS 会跳到新论文页；
+      3. 最新几页列表。2026-08 换站之后的新论文没有旧地址，第 2 步是 404。
+    """
+    with httpx.Client(timeout=60, follow_redirects=True,
+                      headers={"User-Agent": config.USER_AGENT}) as client:
+        stored = _stored_page(series)
+        page = client.get(stored) if stored else None
+        if page is None or page.status_code == 404:
+            page = client.get(f"{config.BIS_BASE}/publ/work{series}.htm")
+        if page.status_code == 404:
+            url = _listed_page(client, series)
+            if not url:
+                raise SystemExit(f"work{series}: BIS has no page for this number; pass the file with --pdf-url")
+            page = client.get(url)
+        page.raise_for_status()
+    detail = parse_publication_detail(page.text)
+    # BIS 的跳转表有错（/publ/work1323.htm 会跳到 WP1242），核对页面上的刊号
+    if detail.series != series:
+        raise SystemExit(
+            f"work{series}: BIS redirects to {page.url}, which names WP{detail.series or '?'}; "
+            "pass the right file with --pdf-url"
+        )
+    if not detail.pdf_url:
+        raise SystemExit(f"work{series}: no PDF link on {page.url}; pass one with --pdf-url")
+    return detail.pdf_url
 
 
 def fetch_text(series: str, pdf_url: str = "") -> str:
-    """下载并抽取全文，本地缓存，避免反复打扰 BIS。"""
+    """下载并抽取全文，本地缓存，避免反复打扰 BIS。指定了 pdf_url 就重新下载：多半是缓存的那份不对。"""
     CACHE.mkdir(exist_ok=True)
     cached = CACHE / f"work{series}.txt"
-    if cached.exists():
+    if cached.exists() and not pdf_url:
         return cached.read_text(encoding="utf-8")
 
-    url = pdf_url
-    if not url:
-        from app import config, db
-        if config.DB_PATH.exists():
-            conn = db.connect()
-            try:
-                row = db.get_paper(conn, f"/publ/work{series}")
-                url = row["pdf_url"] if row else ""
-            finally:
-                conn.close()
-    if not url:
-        raise ValueError("PDF URL unavailable. Fetch the paper's details first or pass --pdf-url.")
+    url = pdf_url or find_pdf_url(series)
     response = httpx.get(url, timeout=120, follow_redirects=True,
-                         headers={"User-Agent": UA})
+                         headers={"User-Agent": config.USER_AGENT})
     response.raise_for_status()
+    if not response.content.startswith(b"%PDF-"):
+        # 拿到网页而不是 PDF 时别缓存一份空文本，免得之后的核验全部「找不到」
+        raise SystemExit(f"work{series}: the download is not a PDF ({response.url})")
     reader = PdfReader(io.BytesIO(response.content))
     pages = []
     for index, page in enumerate(reader.pages, 1):
@@ -58,9 +114,16 @@ def fetch_text(series: str, pdf_url: str = "") -> str:
     return text
 
 
-def slice_pages(text: str, spec: str) -> str:
-    start, _, end = spec.partition("-")
-    lo, hi = int(start), int(end or start)
+def page_range(spec: str) -> tuple[int, int]:
+    """「12」是一页，「3-12」是一段，「28-」一直到最后。"""
+    match = re.fullmatch(r"(\d+)(-?)(\d*)", spec.strip())
+    if not match or (match[3] and not match[2]):
+        raise argparse.ArgumentTypeError(f"{spec!r} is not a page or a range such as 3-12 or 28-")
+    return int(match[1]), int(match[3] or (sys.maxsize if match[2] else match[1]))
+
+
+def slice_pages(text: str, pages: tuple[int, int]) -> str:
+    lo, hi = pages
     chunks = re.split(r"===== \[PAGE (\d+)\] =====", text)
     out = []
     for i in range(1, len(chunks) - 1, 2):
@@ -92,8 +155,8 @@ def verify(text: str, needles: list[str]) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("series")
-    parser.add_argument("--pdf-url", default="", help="BIS PDF URL if not yet stored in the database")
-    parser.add_argument("--pages", default="")
+    parser.add_argument("--pdf-url", default="", help="Use this PDF instead of the link on the BIS paper page")
+    parser.add_argument("--pages", type=page_range, help="12, 3-12 or 28-")
     parser.add_argument("--grep", default="")
     parser.add_argument("--context", type=int, default=300)
     parser.add_argument("--verify", nargs="*", default=None)

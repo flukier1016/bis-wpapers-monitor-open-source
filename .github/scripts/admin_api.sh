@@ -9,6 +9,9 @@
 # the body is then written to the output file. Otherwise prints one ::error:: annotation
 # (also added to the run summary) and returns 1.
 #
+# RETRIES=<n> in the environment repeats a call that failed in any way, after 1, 2, 4 ...
+# seconds. Only for calls that do no harm when they run twice.
+#
 # Why this exists: without a status check, a stopped service (Railway answers 404
 # {"message": "Application not found"}) and a failing check (HTTP 500 {"detail": ...})
 # both surfaced only as "jq: Cannot iterate over null".
@@ -54,8 +57,11 @@ code="$(curl -sS -X POST \
   -H "X-Admin-Token: ${ADMIN_TOKEN}" \
   -H "Accept: application/json" \
   --max-time "$max_time" \
+  --retry "${RETRIES:-0}" --retry-all-errors --retry-max-time 300 --fail-with-body \
   -o "$body" -w '%{http_code}' \
   "$url" 2>"$errlog")" || rc=$?
+# 22 is an HTTP error, which --fail-with-body needs for a retry. The code and the body say more
+[ "$rc" -ne 22 ] || rc=0
 
 if [ "$rc" -eq 28 ]; then
   fail "Request timed out" "${path} did not answer within ${max_time} s. The check may be stuck fetching BIS pages; see the service logs."
@@ -108,7 +114,9 @@ case "$code" in
     if [ -n "$edge_msg" ]; then
       fail "Service not responding" "Railway answered HTTP ${code} (${edge_msg}): the deployment exists, but the app is not up or has crashed. See the deployment logs."
     fi
-    fail "Service unavailable" "${path} returned HTTP ${code}: ${msg:-$snippet}"
+    # The app itself answers 503 only when one of its settings is missing, and names it
+    [ "$code" = 503 ] && [ -n "$msg" ] && fail "Service not configured" "$msg"
+    fail "Service unavailable" "${path} returned HTTP ${code}: $snippet"
     ;;
   *)
     fail "Request failed" "${path} returned HTTP ${code}: ${msg:-$snippet}"

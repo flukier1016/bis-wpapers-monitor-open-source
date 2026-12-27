@@ -1,55 +1,102 @@
 {% extends "base.html" %}
-{% block title %}Admin console · {{ site_title }}{% endblock %}
+{% block title %}{{ _("Admin console") }} · {{ site_title }}{% endblock %}
 {% block content %}
 
 <div class="card">
-  <h1>Admin console</h1>
-  <p class="muted">
-    The token is stored in this tab’s session storage and sent in the <code>X-Admin-Token</code> header. Closing the tab clears the session.
-  </p>
-  <form class="search" onsubmit="saveToken(event)">
-    <input type="password" id="token" placeholder="ADMIN_TOKEN" autocomplete="off">
-    <button type="submit">Save token</button>
+  <h1>{{ _("Admin console") }}</h1>
+  <p class="muted">{{ _("The token stays in this tab’s session storage and is sent in the X-Admin-Token header, never in an address. Closing the tab clears it.") }}</p>
+  <form class="search" id="tokenForm">
+    <input type="password" id="token" placeholder="ADMIN_TOKEN" aria-label="ADMIN_TOKEN" autocomplete="off">
+    <button type="submit">{{ _("Save token") }}</button>
   </form>
-  <p class="muted" id="tokenState">Token not set</p>
+  <p class="muted" id="tokenState">{{ _("Token not set") }}</p>
 </div>
 
 {% if external_mailer %}
-<div class="card"><h2>External mail delivery</h2><p>Run the digest workflow in your configured GitHub repository. Preview sends a test email; dry-run does not send or mark papers as reported.</p>{% if actions_url %}<a class="btn" href="{{ actions_url }}" target="_blank" rel="noopener">Open GitHub Actions ↗</a>{% else %}<p>Set GITHUB_REPO to show the workflow link.</p>{% endif %}</div>
+<div class="card">
+  <h2>{{ _("Email is sent by GitHub Actions") }}</h2>
+  <p>{{ _("Hosts such as Railway block outgoing SMTP, so a workflow in the configured repository sends the mail. Choose Run workflow and one of these modes:") }}</p>
+  <div class="tbl-wrap"><table class="tbl">
+    <thead><tr><th scope="col">{{ _("Mode") }}</th><th scope="col">{{ _("What it does") }}</th><th scope="col">{{ _("Sends email?") }}</th></tr></thead>
+    <tbody>
+    {% for mode, what, sends in [
+      ("preview", _("Sends a sample made from the 3 newest papers to show the layout. Changes nothing."), _("Yes, to all recipients")),
+      ("digest", _("Runs a real check and sends a digest only if there are new papers. They are marked as reported after the workflow confirms."), _("Only if there are new papers")),
+      ("dry-run", _("Runs a check without sending or marking anything."), _("No")),
+    ] %}
+    <tr>
+      <td data-label="{{ _("Mode") }}"><code>{{ mode }}</code></td>
+      <td data-label="{{ _("What it does") }}">{{ what }}</td>
+      <td data-label="{{ _("Sends email?") }}">{{ sends }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {# 仓库名要带 token 才拿得到，由下面的脚本填进来 #}
+  <p class="muted" style="margin-top:var(--s-4)" id="workflowHint">{{ _("Save the token to see the link to the workflow.") }}</p>
+  <p style="margin-top:var(--s-4)" id="workflow" hidden><a class="btn" target="_blank" rel="noopener">{{ _("Open GitHub Actions") }} ↗</a></p>
+</div>
 {% endif %}
 
 <div class="card">
-  <h2>Actions</h2>
-  <p class="muted">Actions use POST to avoid accidental triggering by previews or prefetching.</p>
+  <h2>{{ _("Actions") }}</h2>
+  <p class="muted">{{ _("All of these use POST, so link previews and prefetching cannot trigger them.") }}</p>
   <div class="btn-row">
-    <button onclick="call('/admin/run?send_email=false', 'Dry run')">Dry run (no email)</button>
-    <button onclick="call('/admin/backfill?limit=30', 'Backfill abstracts')">Backfill 30 abstracts</button>
+    <button data-post="/admin/run?send_email=false" data-label="{{ _("Dry run") }}">{{ _("Dry run (no email)") }}</button>
+    <button data-post="/admin/backfill?limit=30" data-label="{{ _("Backfill abstracts") }}">{{ _("Backfill 30 abstracts") }}</button>
+    <button data-post="/admin/refresh-pdf-links?limit=100" data-label="{{ _("Refresh PDF links") }}">{{ _("Refresh 100 old PDF links") }}</button>
     {% if not external_mailer %}
-    <button onclick="call('/admin/check-smtp', 'Check SMTP login')">Check SMTP (no email)</button>
-    <button onclick="confirmSend()">Send test email</button>
+    <button data-post="/admin/check-smtp" data-label="{{ _("Check SMTP login") }}">{{ _("Check SMTP (no email)") }}</button>
+    {# 测试邮件会发给 MAIL_TO 里的每一个人，误点一次没法撤回，所以先确认 #}
+    <button data-post="/admin/test-email" data-label="{{ _("Test email") }}"
+            data-confirm="{{ _("Send a test email to every recipient in MAIL_TO? To check only the password, use Check SMTP instead.") }}">{{ _("Send test email") }}</button>
     {% else %}
-    <button class="btn-ghost" onclick="call('/admin/check-smtp', 'Diagnose outbound ports')">Diagnose outbound ports</button>
+    <button class="btn-ghost" data-post="/admin/check-smtp" data-label="{{ _("Diagnose outbound ports") }}">{{ _("Diagnose outbound ports") }}</button>
     {% endif %}
+    <button type="button" class="btn-ghost" id="download">{{ _("Download archive ZIP") }}</button>
   </div>
-  <p class="muted">
-    <button type="button" onclick="downloadArchive()">Download archive ZIP</button>
-  </p>
 </div>
 
 <div class="card">
-  <h2>Result</h2>
-  <pre id="out">No actions run yet.</pre>
+  <h2>{{ _("Result") }}</h2>
+  <pre id="out">{{ _("No actions run yet.") }}</pre>
 </div>
 
 <script>
+(function () {
 const out = document.getElementById('out');
 const state = document.getElementById('tokenState');
+const TEXT = {{ {
+  "set": _("Token set ({count} characters)"),
+  "unset": _("Token not set"),
+  "saved": _("Token saved for this session."),
+  "missing": _("Enter ADMIN_TOKEN first."),
+  "norepo": _("Set GITHUB_REPO to show the workflow link."),
+  "running": _("{label} running…"),
+  "failed": _("Request failed: {error}"),
+  "download": _("Download failed: {error}"),
+} | tojson }};
+// 用函数作替换值：直接传字符串的话，内容里的 $& 之类会被当成特殊记号
+const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, name) => values[name]);
 
 function token() { return sessionStorage.getItem('bisAdminToken') || ''; }
 
 function refresh() {
   const t = token();
-  state.textContent = t ? `Token set (${t.length} characters)` : 'Token not set';
+  state.textContent = t ? fill(TEXT.set, {count: t.length}) : TEXT.unset;
+  showWorkflow();
+}
+
+async function showWorkflow() {
+  const hint = document.getElementById('workflowHint'), link = document.getElementById('workflow');
+  if (!hint || !token()) return;
+  const res = await fetch('/admin/workflow', {headers: {'X-Admin-Token': token()}}).catch(() => null);
+  if (!res || !res.ok) return;
+  const {url} = await res.json();
+  hint.textContent = TEXT.norepo;
+  hint.hidden = Boolean(url);
+  link.hidden = !url;
+  link.firstElementChild.href = url;
 }
 
 function saveToken(e) {
@@ -58,27 +105,23 @@ function saveToken(e) {
   sessionStorage.setItem('bisAdminToken', input.value.trim());
   input.value = '';
   refresh();
-  out.textContent = 'Token saved for this session.';
-}
-
-function confirmSend() {
-  if (confirm('Send a test email to all configured recipients?')) call('/admin/test-email', 'Test email');
+  out.textContent = TEXT.saved;
 }
 
 async function downloadArchive() {
-  if (!token()) { out.textContent = 'Enter ADMIN_TOKEN first.'; return; }
+  if (!token()) { out.textContent = TEXT.missing; return; }
   try {
     const res = await fetch('/admin/export.zip', {headers: {'X-Admin-Token': token()}});
-    if (!res.ok) { out.textContent = `Download failed: HTTP ${res.status}`; return; }
+    if (!res.ok) { out.textContent = fill(TEXT.download, {error: `HTTP ${res.status}`}); return; }
     const url = URL.createObjectURL(await res.blob());
     const link = document.createElement('a'); link.href = url; link.download = 'bis-archive.zip';
     document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
-  } catch (err) { out.textContent = `Download failed: ${err}`; }
+  } catch (err) { out.textContent = fill(TEXT.download, {error: err}); }
 }
 
 async function call(url, label) {
-  if (!token()) { out.textContent = 'Enter ADMIN_TOKEN first.'; return; }
-  out.textContent = `${label} running…`;
+  if (!token()) { out.textContent = TEXT.missing; return; }
+  out.textContent = fill(TEXT.running, {label});
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -90,11 +133,21 @@ async function call(url, label) {
     catch { body = text; }
     out.textContent = `${label} → HTTP ${res.status}\n\n${body}`;
   } catch (err) {
-    out.textContent = `${label} → Request failed: ${err}`;
+    out.textContent = `${label} → ${fill(TEXT.failed, {error: err})}`;
   }
 }
 
+document.querySelectorAll('[data-post]').forEach((button) => {
+  button.addEventListener('click', () => {
+    if (button.dataset.confirm && !confirm(button.dataset.confirm)) return;
+    call(button.dataset.post, button.dataset.label);
+  });
+});
+
+document.getElementById('tokenForm').addEventListener('submit', saveToken);
+document.getElementById('download').addEventListener('click', downloadArchive);
 refresh();
+})();
 </script>
 
 {% endblock %}

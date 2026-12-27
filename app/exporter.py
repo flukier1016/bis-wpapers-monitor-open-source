@@ -12,9 +12,10 @@ import io
 import logging
 import zipfile
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterable, Sequence
 
 from . import config, render
+from .i18n import _
 
 log = logging.getLogger(__name__)
 
@@ -26,42 +27,71 @@ def _root() -> Path:
     return root
 
 
-def write_digest(papers: Sequence[dict[str, Any]]) -> Path:
+def write_digest(papers: Sequence[dict[str, Any]], replaces: str = "") -> Path:
+    """replaces：上一份没送出去的简报的文件名，写好这份之后删掉它。"""
     root = _root()
-    name = render.now_local().strftime("%Y-%m-%d-%H%M") + ".md"
-    target = root / "digests" / name
-    target.write_text(render.to_markdown(papers), encoding="utf-8")
-
-    for paper in papers:
-        write_paper(paper)
-
-    _write_index(root)
-    log.info("已写入归档 %s（%d 篇）", target, len(papers))
+    old = root / "digests" / replaces if replaces else None
+    stem = render.now_local().strftime("%Y-%m-%d-%H%M")
+    target = root / "digests" / f"{stem}.md"
+    extra = 2
+    while target.exists():               # 同一分钟跑了两次，别把前一份盖掉
+        target = root / "digests" / f"{stem}-{extra}.md"
+        extra += 1
+    try:
+        _write(target, render.to_markdown(papers))
+        for paper in papers:
+            write_paper(paper)
+        write_index(without=old)
+        if old:
+            old.unlink(missing_ok=True)
+    except Exception:
+        target.unlink(missing_ok=True)      # 下次检查会另写一份，不留下一串写到一半的
+        raise
+    log.info(_("Archived %d papers in %s"), len(papers), target)
     return target
+
+
+def _write(target: Path, text: str) -> None:
+    """先写到旁边再换过去：磁盘写满时，原来那一份还在，也不会留下半份。"""
+    draft = target.with_name(target.name + ".tmp")
+    try:
+        draft.write_text(text, encoding="utf-8")
+        draft.replace(target)
+    finally:
+        draft.unlink(missing_ok=True)
+
+
+def remove_papers(paths: Iterable[str]) -> None:
+    """刊号给了别的论文，或者改掉了。paths 形如 /publ/work1324。"""
+    for path in paths:
+        (_root() / "papers" / f"{path.rsplit('/', 1)[-1]}.md").unlink(missing_ok=True)
 
 
 def write_paper(paper: dict[str, Any]) -> Path:
     root = _root()
     target = root / "papers" / f"work{paper['series']}.md"
-    target.write_text(render.to_markdown([paper]), encoding="utf-8")
+    _write(target, render.to_markdown([paper]))
     return target
 
 
-def _write_index(root: Path) -> None:
-    digests = sorted((root / "digests").glob("*.md"), reverse=True)
-    papers = sorted((root / "papers").glob("*.md"), reverse=True)
+def write_index(without: Path | None = None) -> None:
+    root = _root()
+    digests = sorted((path for path in (root / "digests").glob("*.md") if path != without), reverse=True)
+    # 按刊号的数值排：按文件名排的话 work999 会排在 work1404 前面
+    papers = sorted((root / "papers").glob("*.md"),
+                    key=lambda p: int("0" + "".join(filter(str.isdigit, p.stem))), reverse=True)
     lines = [
-        "# BIS Working Papers 归档",
+        "# " + _("BIS Working Papers archive"),
         "",
-        f"最后更新：{render.stamp()}",
+        _("Last updated: {time}").format(time=render.stamp()),
         "",
-        f"## 历期简报（{len(digests)}）",
+        "## " + _("Digests ({count})").format(count=len(digests)),
         "",
     ]
     lines += [f"- [{p.stem}](digests/{p.name})" for p in digests[:200]]
-    lines += ["", f"## 单篇档案（{len(papers)}）", ""]
+    lines += ["", "## " + _("Papers ({count})").format(count=len(papers)), ""]
     lines += [f"- [{p.stem}](papers/{p.name})" for p in papers[:500]]
-    (root / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write(root / "README.md", "\n".join(lines) + "\n")
 
 
 def archive_zip() -> bytes:

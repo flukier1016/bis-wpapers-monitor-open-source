@@ -1,0 +1,4 @@
+{# 折叠块的开关。文字写在 HTML 里而不是 CSS 的 content 里，这样才能翻译，读屏软件也读得到。 #}
+{% macro expander(label) -%}
+<summary><span class="when-closed">{{ label }} ▾</span><span class="when-open">{{ _("Hide") }} ▴</span></summary>
+{%- endmacro %}
