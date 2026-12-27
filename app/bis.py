@@ -995,12 +995,10 @@ def _cookie_research_result(sentence: str) -> bool:
     if re.search(r"\b(?:enable|allow|accept) (?:cookies|javascript)\b", sentence) and not re.search(
             r"\b(?:lower|lowers|spend|finds?|shows|asks|whether|change|changes)\b", sentence):
         return False
-    outcome = re.search(
+    return bool(re.search(
         r"\b(?:lower|lowers|spend less|spends less|change|changes|finds?|shows|asks|whether)\b",
         sentence,
-    )
-    topic = re.search(r"\b(?:sales|disclosure|account|buyers?|demand|purchases?)\b", sentence)
-    return bool(outcome and topic)
+    ))
 
 
 def _cookie_page_requirement(sentence: str) -> bool:
@@ -1484,7 +1482,7 @@ def _change_head(sentence: str) -> str:
 _NOUN_FLAGS: dict[str, str] | None = None
 _NOUN_ALIASES: dict[str, str] | None = None
 _VISITOR_PLACES: set[str] | None = None
-_NOUN_SENSES: dict[str, str] | None = None
+_NOUN_GLOSSES: dict[str, str] | None = None
 
 
 def _noun_tables() -> tuple[dict[str, str], dict[str, str]]:
@@ -1511,27 +1509,82 @@ def _noun_tables() -> tuple[dict[str, str], dict[str, str]]:
     return _NOUN_FLAGS, _NOUN_ALIASES
 
 
-def _noun_sense(word: str) -> str:
-    """Return m for a measured property, p for a page or document object, or empty."""
-    global _NOUN_SENSES
+def _noun_gloss(word: str) -> str:
+    """Return the dictionary glosses for a noun. Lookup uses the whole word, not a short prefix."""
+    global _NOUN_GLOSSES
     if not word:
         return ""
-    if _NOUN_SENSES is None:
-        senses: dict[str, str] = {}
-        path = os.path.join(os.path.dirname(__file__), "noun_sense.txt.gz")
+    if _NOUN_GLOSSES is None:
+        glosses: dict[str, str] = {}
+        path = os.path.join(os.path.dirname(__file__), "noun_gloss.txt.gz")
         with gzip.open(path, "rt", encoding="utf-8") as handle:
             for line in handle:
-                if not line.strip() or line.startswith("#"):
+                if not line.strip() or line.startswith("#") or "\t" not in line:
                     continue
-                noun, sense = line.split()
-                senses[noun] = sense
-        _NOUN_SENSES = senses
-    if word in _NOUN_SENSES:
-        return _NOUN_SENSES[word]
-    for candidate in (word[:-1], word[:-2], word[:-3] + "y" if word.endswith("ies") else ""):
-        if candidate and candidate in _NOUN_SENSES:
-            return _NOUN_SENSES[candidate]
-    return ""
+                noun, gloss = line.rstrip("\n").split("\t", 1)
+                glosses[noun] = gloss.lower()
+        _NOUN_GLOSSES = glosses
+    flags, aliases = _noun_tables()
+    candidates = [word]
+    if word in aliases:
+        candidates.append(aliases[word])
+    if word.endswith("ies") and len(word) > 4:
+        candidates.append(word[:-3] + "y")
+    if word.endswith("s") and not word.endswith(("ss", "us", "is")) and len(word) > 3:
+        candidates.append(word[:-1])
+    if word.endswith("es") and len(word) > 4:
+        candidates.append(word[:-2])
+    found = ""
+    for candidate in candidates:
+        if candidate in _NOUN_GLOSSES:
+            found = _NOUN_GLOSSES[candidate]
+            break
+        if candidate in aliases and aliases[candidate] in _NOUN_GLOSSES:
+            found = _NOUN_GLOSSES[aliases[candidate]]
+            break
+    if not found:
+        return ""
+    for base in re.findall(r"(?:plural of|alternative form of) ([a-z][a-z-]*)", found):
+        if base in _NOUN_GLOSSES:
+            found = found + " | " + _NOUN_GLOSSES[base]
+    return found
+
+
+def _page_document_gloss(word: str) -> bool:
+    """The noun names a page mark, punctuation, or part of a document."""
+    gloss = _noun_gloss(word)
+    if not gloss:
+        return False
+    return bool(re.search(
+        r"punctuation|printed symbol|full stops|paragraph mark|paragraph break|"
+        r"symbol ¶|corner of (?:a |the )?page|folded corner of the page|"
+        r"word (?:printed |at the )?(?:at the )?(?:top|end|head) of (?:a |the )?(?:book )?page|"
+        r"word printed at the top of the page|word placed at the beginning of a line|"
+        r"treatise|scholarly book|subdivision of a written work|section of a published work|"
+        r"projected on(?:to)? a screen|image .{0,40}persists|line drawn underneath|"
+        r"line placed underneath|plot of a book|printed or written beneath|"
+        r"written by one's own hand|person's own signature|mark .{0,40}printed word|"
+        r"figure that is a part of another figure",
+        gloss,
+    ))
+
+
+def _price_or_statistic_gloss(word: str) -> bool:
+    """A page sense does not hide a price, rate, or statistic that the same noun also names."""
+    gloss = _noun_gloss(word)
+    return bool(re.search(r"\b(?:price|statistic|interest rate|exchange rate)\b", gloss))
+
+
+def _measured_gloss(word: str) -> bool:
+    """The noun names a measured property, including one that also has a physical sense."""
+    gloss = _noun_gloss(word)
+    if not gloss:
+        return False
+    return bool(re.search(
+        r"curvature|convexity|\bbevel\b|\bslant\b|degree of deviation|"
+        r"\bstatistic\b|\bexponent\b|a measure of|eigenvalue|correlation",
+        gloss,
+    ))
 
 
 def _noun_flag(word: str) -> str:
@@ -1603,49 +1656,40 @@ def _measured_finding_head(word: str) -> bool:
     """A head noun reports a measured change when its meaning is a quantity, interval, rate, or research count."""
     if not word:
         return False
-    if _quantity_head(word):
-        return True
-    flag = _noun_flag(word)
-    if flag == "q":
-        return True
-    if _measured_coinage(word) or _noun_sense(word) == "m" or _unflagged_measure(word):
-        return True
-    # A page or document object is not a finding, even when the dictionary flag is an abstraction.
-    if _noun_sense(word) == "p" or _object_compound(word):
+    # A page mark is not a finding unless the same noun also names a price or a statistic.
+    if _page_document_gloss(word) and not _price_or_statistic_gloss(word):
         return False
-    # An abstraction or a research count is a finding. A page object is not.
-    return flag == "a"
+    if _quantity_head(word) or _noun_flag(word) == "q" or _measured_gloss(word) or _measured_coinage(word):
+        return True
+    if _concrete_object_gloss(word) or _morph_object(word) or _noun_flag(word) == "o":
+        return False
+    if _noun_flag(word) == "a":
+        return True
+    # An unknown noun can still report a measured change.
+    return bool(re.fullmatch(r"[a-z][a-z-]*", word))
 
 
 def _measured_coinage(word: str) -> bool:
-    """An unflagged noun still reports a measured change when its form is a statistic or property."""
-    if _noun_flag(word):
-        return False
-    return bool(re.search(r"(?:correlation|skedasticity|cedasticity|geneity|integration|arity)$", word))
+    """A noun still reports a measured change when its form is a statistic or property."""
+    return bool(re.search(r"(?:correlation|skedasticity|cedasticity|geneity|integration|arity|stat)$", word))
 
 
-def _object_compound(word: str) -> bool:
-    """An unflagged noun is a page object when one of its parts is a known object or page element."""
-    if _noun_flag(word) or len(word) < 6:
+def _concrete_object_gloss(word: str) -> bool:
+    """The noun names a concrete object rather than a measured change."""
+    gloss = _noun_gloss(word)
+    if not gloss or _measured_gloss(word):
         return False
+    return bool(re.search(
+        r"\b(?:gable|gablet|punctuation|tool|canopy|building|architectural)\b",
+        gloss,
+    ))
+
+
+def _morph_object(word: str) -> bool:
+    """A diminutive or plural of a known object is still that object."""
     if word.endswith("et") and _noun_flag(word[:-2]) == "o":
         return True
-    if word.endswith("e") and _noun_flag(word[:-1] + "ia") == "o":
-        return True
-    for cut in range(3, len(word) - 2):
-        left, right = word[:cut], word[cut:]
-        if _noun_flag(left) == "o" or _noun_flag(right) == "o" or _noun_sense(left) == "p" or _noun_sense(right) == "p":
-            return True
-    return False
-
-
-def _unflagged_measure(word: str) -> bool:
-    """An unflagged noun reports a measured change when it is not a concrete or page object."""
-    if not word or _noun_flag(word) or _noun_sense(word) == "p" or _object_compound(word):
-        return False
-    if word in {"javascript", "cookies", "login", "logins"}:
-        return False
-    return word.isalpha() and len(word) >= 5
+    return bool(word.endswith("e") and _noun_flag(word[:-1] + "ia") == "o")
 
 
 def _page_object_head(word: str) -> bool:

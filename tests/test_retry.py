@@ -982,6 +982,11 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Apostrophe changed after the stamp.</p>",
     "<h4>Abstract</h4><p>Sales fell while supertitle rose after the nod.</p>",
     "<h4>Abstract</h4><p>Cookie bans changed demand until afterimage rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Ellipsis rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Bullet rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Catchword rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Dogear grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Sales fell while ellipsis rose after the nod.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay lit.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay on the hatch.</p>",
     "<h4>Abstract</h4><p>Cookies used by merchants stay on the sacrist pin.</p>",
@@ -1383,6 +1388,18 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>Cookies on the portal lower sales after disclosure.</p>",
     "<h4>Abstract</h4><p>The paper shows that cookies on the portal lower sales after disclosure.</p>",
     "<h4>Abstract</h4><p>Households who refuse cookies on the portal spend less after disclosure.</p>",
+    "<h4>Abstract</h4><p>This lyapunov rose after the chime.</p>",
+    "<h4>Abstract</h4><p>The hausman fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>The unitroot fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>This kpss rose after the chime.</p>",
+    "<h4>Abstract</h4><p>This adfstat rose after the chime.</p>",
+    "<h4>Abstract</h4><p>The camber fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>This splay rose after the nod.</p>",
+    "<h4>Abstract</h4><p>This garch rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The rake fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>The eigenvalue fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>This partialcorrelation rose after the chime.</p>",
+    "<h4>Abstract</h4><p>Households who refuse cookies on the portal spend less.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -1432,7 +1449,9 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "uptake", "dip", "trough",
         "endogeneity", "exogeneity", "cointegration", "stationarity", "hurst",
         "overshoot", "shortfall", "serialcorrelation", "crosscorrelation",
-        "portal", "cookies"))
+        "portal", "cookies",
+        "lyapunov", "hausman", "unitroot", "kpss", "adfstat", "camber", "splay",
+        "garch", "rake", "eigenvalue", "partialcorrelation"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
