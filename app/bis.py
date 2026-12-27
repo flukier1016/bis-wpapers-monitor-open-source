@@ -881,10 +881,34 @@ def _script_practice(sentence: str) -> bool:
 
 def _script_research(sentence: str) -> bool:
     """A JavaScript or cookie sentence reports a measured effect or a study, not this visit."""
+    if re.search(r"\b(?:we (?:ask|study|find|examine|show)|survey (?:finds|shows|asks)|whether)\b", sentence):
+        return True
+    outcome = re.search(
+        r"\b(?:fell|fall|falls|rose|rise|grew|grow|changed|change|lower|lowers|reduce|reduces|"
+        r"slow|slows|predict|predicts|sell|sells|sold|differ|differs|lose|loses|collect|"
+        r"see higher|buy more|move together)\b",
+        sentence,
+    )
+    measure = re.search(
+        r"\b(?:demand|sales|prices?|measured|conversion|latency|purchases?|rates?|fraud|volumes?|data)\b",
+        sentence,
+    )
+    return bool(outcome and measure)
+
+
+def _visitor_requirement(sentence: str) -> bool:
+    """The sentence asserts that JavaScript or cookies must be present for this page."""
     return bool(re.search(
-        r"\b(?:measured|demand|sales|prices?|survey|sample|panel|statute|disclosure|whether|"
-        r"conversion|advertising|purchases?|households?|measuring|latency|libraries|reform|"
-        r"predict|differs?|widespread|merchant|insurer|marketplace|filing|experiment)\b",
+        r"\b(?:without|unless)\b.{0,24}\b(?:javascript|cookies)\b|"
+        r"\b(?:javascript|cookies)\b.{0,24}\b(?:without|unless|missing|absent|off)\b|"
+        r"\bif\b.{0,48}\b(?:javascript|cookies)\b.{0,24}\b(?:missing|absent|off|blocked|disabled)\b|"
+        r"\b(?:javascript|cookies)\b.{0,32}\b(?:required|necessary|expected|needed|enabled|essential|compulsory|mandatory|indispensable|vital)\b|"
+        r"\b(?:javascript|cookies) (?:remains?|stays?) (?:required|necessary|expected|off|enabled)\b|"
+        r"\b(?:wants?|expects?|needs?|requires?) (?:javascript|cookies)\b|"
+        r"\b(?:javascript|cookies)\b.{0,24}\b(?:should|ought to|must|needs? to|has to|have to)\b|"
+        r"\b(?:will not|cannot|can't|won't)\b.{0,40}\b(?:javascript|cookies)\b|"
+        r"\b(?:javascript|cookies)\b.{0,40}\b(?:will not|cannot|can't|won't)\b|"
+        r"^(?:please |kindly )?(?:enable|turn on|switch on|permit|allow) (?:javascript|cookies)\b",
         sentence,
     ))
 
@@ -893,29 +917,18 @@ def _visitor_script_need(sentence: str) -> bool:
     """The sentence tells the visitor this page needs JavaScript or cookies to appear or be used."""
     if not re.search(r"\b(?:javascript|cookies)\b", sentence):
         return False
-    if _script_practice(sentence) or _script_research(sentence):
+    if _script_practice(sentence):
         return False
     if re.search(r"\bcan (?:run|work|load|display|appear) without\b", sentence):
         return False
-    depends = re.search(r"\b(?:without|unless)\b", sentence)
-    blocked = re.search(r"\bif\b.{0,40}\b(?:blocked|off|disabled|refused)\b", sentence)
-    stays_on = re.search(
-        r"\b(?:javascript|cookies)\b.{0,24}\b(?:should|ought to|must|needs? to|has to|have to)\b.{0,16}"
-        r"\b(?:remain|stay|be|kept)\b",
-        sentence,
-    )
-    unavailable = re.search(r"\b(?:will not|cannot|can't|won't)\b", sentence)
-    asks = re.search(
-        r"^(?:please |kindly )?(?:enable|turn on|switch on|permit|allow) (?:javascript|cookies)\b",
-        sentence,
-    )
-    required = re.search(
-        r"\b(?:javascript|cookies) (?:is|are) (?:essential|vital|compulsory|mandatory|required|needed|necessary|indispensable)\b|"
-        r"\bdepends on (?:javascript|cookies)\b|"
-        r"\b(?:needs?|requires?) (?:javascript|cookies)\b",
-        sentence,
-    )
-    return bool(depends or blocked or stays_on or unavailable or asks or required)
+    if not _visitor_requirement(sentence):
+        return False
+    # A measured outcome can sit beside a visitor requirement. The requirement still wins
+    # unless the sentence itself reports that measured effect.
+    if _script_research(sentence) and re.search(
+            r"\b(?:fell|fall|falls|rose|grew|changed|lower|reduce|slow|sell|predict|finds?)\b", sentence):
+        return False
+    return True
 
 
 def _names_visitor_place(sentence: str) -> bool:
@@ -945,6 +958,9 @@ def _cookie_page_requirement(sentence: str) -> bool:
         r"checkout starts|during \d{4}|throughout \d{4}|throughout the (?:merchant |exporter )?sample|in \d{4})\b",
         sentence,
     )
+    if _visitor_script_need(sentence) and re.search(
+            r"\b(?:without|unless|missing|absent|wants?|expects?|stays?|remains?)\b", sentence):
+        return True
     if _visitor_script_need(sentence) or _names_visitor_place(sentence):
         if research_site and not visit_need:
             return False
