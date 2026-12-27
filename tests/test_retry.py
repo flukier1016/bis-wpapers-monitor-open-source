@@ -11,6 +11,14 @@ from app import bis, config
 from test_parser import _card, _listing
 
 
+@pytest.fixture
+def published_faces(monkeypatch) -> None:
+    """单元测试离线。已发布的字体家族在这里给出，不访问字体目录。"""
+    monkeypatch.setattr(bis, "_PUBLISHED_FACES", {
+        "cinzel", "rajdhani", "hankengrotesk", "hindmadurai",
+    })
+
+
 # ---------------------------------------------------------------- 间隔
 def test_requests_keep_their_distance(monkeypatch) -> None:
     """对 BIS 的礼貌：两个请求至少隔 FETCH_DELAY_MS，重试的那次也一样。"""
@@ -1384,8 +1392,20 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Banks record demand while petrona changed after the stamp.</p>",
     "<h4>Abstract</h4><p>Cookie bans changed demand until bigshoulders rose after the nod.</p>",
     "<h4>Abstract</h4><p>The listing needs javascript after demand grew. The awl fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>Obelus rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Diesis rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Cinzel rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Hanken grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Eotfont changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>Wofftwofont rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Denominatorfigure changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>The cinzel rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Cinzels grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Sales fell while cinzel rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Rajdhanis rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The listing needs javascript after demand grew. The froe fell after the stamp.</p>",
 ])
-def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> None:
+def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body, published_faces) -> None:
     """维护页、拒绝访问和人机验证也会写着刊号。存成摘要之后，这篇就不会再去补真正的摘要。"""
     text = f'<div class="publication-sidebar__tags">BIS Working Paper 1400</div><div class="text__component">{body}</div>'
     session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=text)))
@@ -1899,6 +1919,17 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>Millers lengthened vat queues after the reform.</p>",
     "<h4>Abstract</h4><p>We will study whether the awl fell after the statute.</p>",
     "<h4>Abstract</h4><p>Cartwrights who skip cookies on the portal stay away.</p>",
+    "<h4>Abstract</h4><p>The froe fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>This pickaxe rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The hacksaw fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>The spinner fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>This fletcher rose after the nod.</p>",
+    "<h4>Abstract</h4><p>This davidson rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The pischke fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>This moreira rose after the chime.</p>",
+    "<h4>Abstract</h4><p>The blanchard fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>This belloni rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The mariano fell after the stamp.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -1965,7 +1996,9 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "mallet", "razor", "adze", "plasterers", "glaziers",
         "pesaran", "nickell", "sargan", "awl", "clamp", "tongs", "crowbar",
         "cleaver", "ladle", "sledge", "streak", "machete", "dirk", "harpoon",
-        "trident", "longbow", "plow", "mattock", "millers", "cartwrights"))
+        "trident", "longbow", "plow", "mattock", "millers", "cartwrights",
+        "froe", "pickaxe", "hacksaw", "spinner", "fletcher", "davidson",
+        "pischke", "moreira", "blanchard", "belloni", "mariano"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
