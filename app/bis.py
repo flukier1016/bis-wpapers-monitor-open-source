@@ -1069,7 +1069,16 @@ def _cookie_page_requirement(sentence: str) -> bool:
         return True
     if _visitor_script_need(sentence) or _names_visitor_place(sentence):
         if research_site and not visit_need and not _page_script_failure(sentence):
-            return False
+            # A bare panel does not turn a page-script notice into a researched finding.
+            researched = re.search(
+                r"\b(?:merchant panel|merchant sample|exporter panel|sample|survey shows|survey|"
+                r"privacy statute|consent statute|statute|measured|conversion|"
+                r"households consent|adopted consent|adopt consent|"
+                r"checkout starts|during \d{4}|throughout \d{4}|throughout the (?:merchant |exporter )?sample|in \d{4})\b",
+                sentence,
+            )
+            if not (_page_script_need(sentence) and not researched):
+                return False
         if re.search(r"\b(?:merchant panel|merchant sample|exporter panel)\b", sentence):
             return False
         if _script_practice(sentence) and not _visitor_script_need(sentence):
@@ -1529,6 +1538,8 @@ _VISITOR_PLACES: set[str] | None = None
 _NOUN_GLOSSES: dict[str, str] | None = None
 _NOUN_SOURCES: dict[str, tuple[str, ...]] | None = None
 _ORDINARY_WORDS: set[str] | None = None
+_TYPE_SIZE_NAMES: set[str] | None = None
+_TEXT_FORMULA_ENDINGS: tuple[str, ...] | None = None
 
 
 def _noun_tables() -> tuple[dict[str, str], dict[str, str]]:
@@ -1571,6 +1582,96 @@ def _noun_sources() -> dict[str, tuple[str, ...]]:
     return _NOUN_SOURCES
 
 
+def _index_type_sizes(glosses: dict[str, str]) -> None:
+    """A type size is named by its own definition, or as a bound of another type size."""
+    global _TYPE_SIZE_NAMES
+    names: set[str] = set()
+    for noun, gloss in glosses.items():
+        if "size of type" not in gloss and "size of a type" not in gloss:
+            continue
+        names.add(noun)
+        names.add(noun.replace("-", " "))
+        for match in re.finditer(
+                r"size of type between ([a-z][a-z -]*?) and ([a-z][a-z -]*?)(?:,|\.| standardized|$)",
+                gloss):
+            for name in match.groups():
+                name = name.strip()
+                if name:
+                    names.add(name)
+                    names.add(name.replace(" ", "-"))
+                    names.add(name.replace("-", " "))
+    _TYPE_SIZE_NAMES = names
+
+
+def _lookup_gloss_form(form: str) -> str:
+    """Return a stored gloss for a spaced, hyphenated, or closed form."""
+    glosses = _NOUN_GLOSSES or {}
+    if form in glosses:
+        return glosses[form]
+    spaced = form.replace("-", " ")
+    if spaced in glosses:
+        return glosses[spaced]
+    hyphenated = form.replace(" ", "-")
+    if hyphenated in glosses:
+        return glosses[hyphenated]
+    return ""
+
+
+def _printing_form_gloss(word: str) -> str:
+    """A closed printing form can still resolve to a glossed space, binding, or longer compound."""
+    if not word or not re.fullmatch(r"[a-z]{4,}", word) or _NOUN_GLOSSES is None:
+        return ""
+    if word.endswith("sp") and len(word) > 4:
+        stem = word[:-2]
+        found = _lookup_gloss_form(stem + " space") or _lookup_gloss_form(stem + "space")
+        if found:
+            return found
+    if word.endswith("bound") and len(word) > 6:
+        stem = word[:-5]
+        found = (
+            _lookup_gloss_form(stem + " binding")
+            or _lookup_gloss_form(stem + "bound")
+            or _lookup_gloss_form(stem + " bound")
+        )
+        if found:
+            return found
+    return ""
+
+
+def _cross_reference_only(gloss: str) -> bool:
+    """The gloss only points at another form and does not define the noun."""
+    clauses = [part.strip() for part in gloss.split("|") if part.strip()]
+    if not clauses:
+        return False
+    return all(re.match(
+        r"(?:plural of|alternative form of|alternative spelling of|obsolete form of|"
+        r"synonym of|initialism of|abbreviation of|acronym of)\b",
+        clause,
+    ) for clause in clauses)
+
+
+def _type_size_name(word: str) -> bool:
+    """The noun is a type size, including a form whose gloss only names that size."""
+    names = _TYPE_SIZE_NAMES or set()
+    if not word or not names:
+        return False
+    forms = {word, word.replace("-", " ")}
+    if word.endswith("s") and len(word) > 4:
+        forms.add(word[:-1])
+    gloss = _noun_gloss(word)
+    # A noun with its own definition is judged from that definition, not from a neighbor list.
+    if gloss and not _cross_reference_only(gloss):
+        return False
+    if gloss:
+        for base in re.findall(
+                r"(?:plural of|alternative form of|alternative spelling of|acronym of|"
+                r"abbreviation of|synonym of) ([a-z][a-z0-9 -]*[a-z0-9])",
+                gloss):
+            forms.add(base.strip())
+            forms.add(base.strip().replace(" ", ""))
+    return any(form in names for form in forms)
+
+
 def _noun_gloss(word: str) -> str:
     """Return the dictionary glosses for a noun. Lookup uses the whole word, not a short prefix."""
     global _NOUN_GLOSSES
@@ -1586,6 +1687,7 @@ def _noun_gloss(word: str) -> str:
                 noun, gloss = line.rstrip("\n").split("\t", 1)
                 glosses[noun] = gloss.lower()
         _NOUN_GLOSSES = glosses
+        _index_type_sizes(glosses)
     flags, aliases = _noun_tables()
     candidates = [word]
     if word in aliases:
@@ -1605,13 +1707,16 @@ def _noun_gloss(word: str) -> str:
             found = _NOUN_GLOSSES[aliases[candidate]]
             break
     if not found and "-" not in word and " " not in word:
-        for cut in range(2, len(word) - 1):
+        # A one-letter left part still names the glossed form, as in a type measure.
+        for cut in range(1, len(word) - 1):
             for joined in (word[:cut] + "-" + word[cut:], word[:cut] + " " + word[cut:]):
                 if joined in _NOUN_GLOSSES:
                     found = _NOUN_GLOSSES[joined]
                     break
             if found:
                 break
+    if not found:
+        found = _printing_form_gloss(word)
     if not found:
         sources = _noun_sources()
         linked: list[str] = []
@@ -1632,7 +1737,7 @@ def _noun_gloss(word: str) -> str:
         current = pending.pop()
         for base in re.findall(
                 r"(?:plural of|alternative form of|alternative spelling of|obsolete form of|"
-                r"synonym of|initialism of|abbreviation of) ([a-z][a-z0-9 -]*[a-z0-9])",
+                r"synonym of|initialism of|abbreviation of|acronym of) ([a-z][a-z0-9 -]*[a-z0-9])",
                 current):
             base = base.strip(" .")
             if base in seen:
@@ -1654,8 +1759,10 @@ def _noun_gloss(word: str) -> str:
 def _page_document_gloss(word: str) -> bool:
     """The noun names a page mark, a document part, a printing object, or a screen object."""
     gloss = _noun_gloss(word)
+    if _type_size_name(word):
+        return True
     if not gloss:
-        return _compound_names_page_object(word)
+        return _compound_names_page_object(word) or _missing_form_names_page_object(word)
     if re.search(
         r"punctuation|full stops|printed symbol|printed or written|used in printing|"
         r"word printed|book page|top of the page|head of a page|"
@@ -1719,10 +1826,35 @@ def _clause_names_page_object(clause: str) -> bool:
     if re.search(r"\bmetal block used to separate words\b", clause):
         return True
     # A definition can name the page, the book, or the printed mark without the older co-words.
-    if re.search(r"\b(?:pages?|leaf|leaves|spine|textblock)\b", clause) and re.search(
+    if re.search(r"\b(?:pages?|leaf|leaves|flyleaf|spine|textblock)\b", clause) and re.search(
             r"\b(?:books?|protective|text|printed|spine|binding|fold|folded|sheets?|textblock)\b", clause):
         return True
-    if re.search(r"\b(?:size of a book|book size|size of paper|paper size)\b", clause):
+    if re.search(r"\bflyleaf\b", clause) and re.search(r"\bbooks?\b", clause):
+        return True
+    if re.search(r"\b(?:size of a book|book size|size of paper|paper size|size of type|style of type)\b", clause):
+        return True
+    if re.search(r"\b(?:book binding|style of book binding|bound book)\b", clause):
+        return True
+    if re.search(r"\b(?:hanging paragraph|paragraph indent)\b", clause) or re.fullmatch(r"an? hanging paragraph\.?", clause):
+        return True
+    if re.search(r"\bprinted\b", clause) and re.search(r"\bsheets?\b", clause) and re.search(
+            r"\b(?:visible|other side|reverse)\b", clause):
+        return True
+    if re.search(r"\b(?:middle|thin|hair|word|figure|punctuation) space\b", clause):
+        return True
+    if re.search(r"\bmetal type\b", clause) and re.search(r"\bspaces?\b", clause):
+        return True
+    if re.search(r"\bspace\b", clause) and re.search(r"\b(?:letters?|punctuation|words?)\b", clause) and re.search(
+            r"\b(?:between|narrowest|separate)\b", clause):
+        return True
+    if re.search(r"^the sign\b", clause) or re.search(r"⟨\s*№\s*⟩", clause):
+        return True
+    if re.search(r"\b(?:typeface|letterforms?|lower-case letter|capital letters?)\b", clause) and re.search(
+            r"\b(?:baseline|midline|height|tops?|type)\b", clause):
+        return True
+    if re.search(r"\bzero-width (?:joiner|non-joiner|space|character)\b", clause):
+        return True
+    if re.search(r"\b(?:script style|text set in)\b", clause) and re.search(r"\b(?:type|letterforms?|script)\b", clause):
         return True
     if re.search(r"\b(?:printing press|printing-press)\b", clause) and re.search(
             r"\b(?:paper|sheet|frame|mask)\b", clause):
@@ -1761,6 +1893,42 @@ def _compound_names_page_object(word: str) -> bool:
             return True
         if _page_document_gloss(left) and _page_document_gloss(right):
             return True
+        # A closed form with two full glossed parts is a page object when one part is.
+        if len(left) >= 4 and len(right) >= 4 and (
+                _page_document_gloss(left) or _page_document_gloss(right)):
+            return True
+    return False
+
+
+def _missing_form_names_page_object(word: str) -> bool:
+    """A missing form can still be a text formula, a cancel leaf, or a type measure."""
+    if not word or not re.fullmatch(r"[a-z]{5,}", word) or _noun_gloss(word):
+        return False
+    forms = [word]
+    if word.endswith("s") and not word.endswith(("ss", "us", "is")) and len(word) > 4:
+        forms.append(word[:-1])
+    glosses = _NOUN_GLOSSES or {}
+    for form in forms:
+        if form.endswith("cipit"):
+            for noun in glosses:
+                if noun.endswith("cipit") and noun != form and _page_document_gloss(noun):
+                    return True
+        for ending in ("ans", "um"):
+            if form.endswith(ending) and len(form) - len(ending) >= 6:
+                stem = form[:-len(ending)]
+                if stem in glosses and _page_document_gloss(stem):
+                    return True
+        if form.endswith("height") and len(form) > 8:
+            left = form[:-6]
+            left_gloss = " ".join(part for part in (_noun_gloss(left), _noun_gloss(left + "s")) if part)
+            if re.search(r"\b(?:capital letters?|lower-case letter|lowercase|typeface|capitals)\b", left_gloss):
+                return True
+        if form.endswith("box") and len(form) > 6:
+            left = form[:-3]
+            # A missing compound whose right part is a container names that container.
+            if left in glosses and _noun_gloss("box") and re.search(
+                    r"\b(?:container|enclosure|receptacle|case)\b", _noun_gloss("box")):
+                return True
     return False
 
 
