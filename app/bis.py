@@ -896,7 +896,11 @@ def _visitor_script_need(sentence: str) -> bool:
         r"\b(?:javascript|cookies) (?:is|are) needed\b|"
         r"\b(?:cookies|javascript) are needed\b|"
         r"\bdepends on (?:javascript|cookies)\b|"
-        r"\b(?:this|the|our) [a-z]+ (?:needs|requires) (?:javascript|cookies)\b",
+        r"\b(?:this|the|our) [a-z]+ (?:needs|requires) (?:javascript|cookies)\b|"
+        r"\b(?:stays|stay|remains|remain) blank\b.{0,40}\bwithout (?:javascript|cookies)\b|"
+        r"\bwithout (?:javascript|cookies)\b.{0,48}\b(?:stays|stay|remains|remain) blank\b|"
+        r"^(?:please |kindly )?(?:enable|turn on|switch on) (?:javascript|cookies)\b|"
+        r"\b(?:enable|turn on|switch on) (?:javascript|cookies) to (?:use|view|continue|display|load)\b",
         sentence,
     ))
 
@@ -1938,7 +1942,7 @@ def _measured_claim(sentence: str) -> bool:
 
 def _research_finding(sentence: str) -> bool:
     """A declarative research finding with a subject and a measured claim."""
-    if _cookie_page_requirement(sentence) or _page_object_change(sentence):
+    if _cookie_page_requirement(sentence) or _page_object_change(sentence) or _visitor_instruction(sentence):
         return False
     if re.search(r"\b(?:tracking cookies|cookie tracking)\b", sentence) and not _research_quantity(sentence) and not (
             _cookie_research(sentence) and re.search(r"\b(?:used by|after consent|needs?|protect)\b", sentence)):
@@ -2022,7 +2026,7 @@ def _notice_clause(clause: str, whole: str = "") -> bool:
         return False
     if re.search(r"\bwe will (?:study|ask|find|examine|show|investigate)\b", clause) and not _study_question(clause):
         return True
-    if _cookie_page_requirement(clause) or _page_object_change(clause):
+    if _cookie_page_requirement(clause) or _page_object_change(clause) or _visitor_instruction(clause) or _visitor_script_need(clause):
         return True
     if re.search(r"\b(?:tracking cookies|cookie tracking)\b", clause) and not _research_finding(clause):
         return True

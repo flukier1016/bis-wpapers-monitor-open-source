@@ -928,6 +928,12 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Sedile grew after the swipe.</p>",
     "<h4>Abstract</h4><p>Sales fell while gablet rose after the nod.</p>",
     "<h4>Abstract</h4><p>Banks record demand while javascript is compulsory on the gateway.</p>",
+    "<h4>Abstract</h4><p>Without javascript the dashboard stays blank.</p>",
+    "<h4>Abstract</h4><p>Our viewer stays blank without javascript.</p>",
+    "<h4>Abstract</h4><p>Banks record demand while enable javascript to use the dashboard.</p>",
+    "<h4>Abstract</h4><p>Dosser rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Tester rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Sales fell while tester rose after the nod.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay lit.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay on the hatch.</p>",
     "<h4>Abstract</h4><p>Cookies used by merchants stay on the sacrist pin.</p>",
@@ -1268,6 +1274,9 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>The exposure fell after the stamp.</p>",
     "<h4>Abstract</h4><p>The bonds fell after the swipe.</p>",
     "<h4>Abstract</h4><p>A survey finds that cookies on the portal lower sales after disclosure.</p>",
+    "<h4>Abstract</h4><p>The ticks fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>The anchor fell after the chime.</p>",
+    "<h4>Abstract</h4><p>This roof rose after the swipe.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -1304,7 +1313,7 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "unemployment", "surplus", "dilution", "impairment",
         "overhang", "concentration", "utilization", "layoffs",
         "foreclosure", "arrearage", "buffer", "ceiling",
-        "exposure", "bonds", "portal", "sales"))
+        "exposure", "bonds", "portal", "sales", "ticks", "anchor", "roof"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
