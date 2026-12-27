@@ -953,6 +953,12 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Homepage rose after the nod.</p>",
     "<h4>Abstract</h4><p>Headline changed after the stamp.</p>",
     "<h4>Abstract</h4><p>Sales fell while homepage rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Javascript is advisable for the catalog.</p>",
+    "<h4>Abstract</h4><p>The listing depends upon javascript.</p>",
+    "<h4>Abstract</h4><p>The catalog stays shut when javascript is unavailable.</p>",
+    "<h4>Abstract</h4><p>Webpage rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Kicker rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Sales fell while kicker rose after the nod.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay lit.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay on the hatch.</p>",
     "<h4>Abstract</h4><p>Cookies used by merchants stay on the sacrist pin.</p>",
@@ -1319,6 +1325,16 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>The turnover fell after the stamp.</p>",
     "<h4>Abstract</h4><p>The ratio fell after the stamp.</p>",
     "<h4>Abstract</h4><p>This median rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The skew rose after the nod.</p>",
+    "<h4>Abstract</h4><p>This kurtosis fell after the chime.</p>",
+    "<h4>Abstract</h4><p>The drift fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>The lag rose after the swipe.</p>",
+    "<h4>Abstract</h4><p>This weight fell after the nod.</p>",
+    "<h4>Abstract</h4><p>The passthrough fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>This pass-through rose after the chime.</p>",
+    "<h4>Abstract</h4><p>This correlation rose after the chime.</p>",
+    "<h4>Abstract</h4><p>The covariance fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>This elasticity rose after the nod.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -1360,7 +1376,9 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "level", "trend", "cycle", "bid", "resistance",
         "figure", "mile", "headroom", "slope", "depth",
         "variance", "ask", "offer", "sale", "turnover",
-        "ratio", "median"))
+        "ratio", "median", "skew", "kurtosis", "drift",
+        "lag", "weight", "passthrough", "pass-through",
+        "correlation", "covariance", "elasticity"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:
