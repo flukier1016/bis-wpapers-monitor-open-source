@@ -1718,10 +1718,16 @@ def _research_finding_name(word: str) -> bool:
     forms = [word]
     if word.endswith("s") and not word.endswith(("ss", "us", "is")) and len(word) > 4:
         forms.append(word[:-1])
+    # A page label is not a research name. Judge the head before a stripped stem.
+    if _display_page_label(word) or _page_coinage(word) or _names_a_typeface(word):
+        return False
     for form in forms:
         if _research_measure_name(form):
             return True
         if _noun_gloss(form) and form != word:
+            continue
+        # A display label is not a research name merely because an ending matches.
+        if _display_page_label(form) or _page_coinage(form) or _names_a_typeface(form):
             continue
         if form.startswith(("mc", "mac")) and len(form) >= 6:
             return True
@@ -1733,8 +1739,107 @@ def _research_finding_name(word: str) -> bool:
             not _ordinary_word(form)
             and re.fullmatch(r"[a-z]{4,6}", form)
             and sum(letter in "aeiou" for letter in form) <= 1
+            and not _display_page_label(form)
         ):
             return True
+        # A research name stays a finding when the closed name is a personal name and not a page label.
+        # The missing dictionary match alone neither keeps nor rejects the name.
+        if _research_person_name(form):
+            return True
+    return False
+
+
+def _names_a_letter(word: str) -> bool:
+    """A short glossed form is a letter name when its main reading is a letter of an alphabet."""
+    clause = _first_gloss_clause(word)
+    return bool(re.search(
+        r"\b(?:greek letter|letter representing|letter of the|letter in the|a letter of)\b",
+        clause,
+    ))
+
+
+def _display_page_label(form: str) -> bool:
+    """A closed name is a page label when its parts name a font, a letter, a foundry, or a display compound."""
+    if not form or not re.fullmatch(r"[a-z]{4,}", form):
+        return False
+    if _ordinary_finding_sense(form) or _typeface_finding_sense(form) or _research_measure_name(form):
+        return False
+    forms = [form]
+    if form.endswith("s") and not form.endswith(("ss", "us", "is")) and len(form) > 4:
+        forms.append(form[:-1])
+    for item in forms:
+        if _noun_gloss(item) and item != form:
+            continue
+        # A closed name ending in font is a page font, including a short form.
+        if item.endswith("font") and len(item) >= 5 and not _noun_gloss(item):
+            return True
+        if _noun_gloss(item) or _ordinary_word(item):
+            continue
+        # A closed name ending in a letter name is a display label, not a research name.
+        for size in range(3, min(7, len(item) - 1)):
+            tail = item[-size:]
+            if len(item) - size >= 2 and _names_a_letter(tail):
+                return True
+        # A foundry tag closed onto a readable word names a face.
+        for tag in ("abc", "neue", "itc", "gt"):
+            if item.startswith(tag) and len(item) - len(tag) >= 3:
+                rest = item[len(tag):]
+                if _noun_gloss(rest) or _ordinary_word(rest) or not _noun_gloss(item):
+                    if tag in {"gt", "abc", "neue", "itc"}:
+                        return True
+        # A short readable prefix closed onto an ordinary misspelling names a display label.
+        for cut in range(2, min(5, len(item) - 2)):
+            left, right = item[:cut], item[cut:]
+            if (_noun_gloss(left) or _ordinary_word(left)) and _ordinary_word(right) and re.search(
+                    r"\bmisspelling of\b", _noun_gloss(right)):
+                return True
+        # A display coinage can open with sch, keep a y, and close with er.
+        if item.startswith("sch") and item.endswith("er") and "y" in item and len(item) >= 6:
+            return True
+    return False
+
+
+def _page_coinage(form: str) -> bool:
+    """An unglossed closed name is a page coinage when its spelling is a display label rather than a research name."""
+    if not form or not re.fullmatch(r"[a-z]{4,}", form):
+        return False
+    if _direct_noun_gloss(form) or _ordinary_word(form) or _research_measure_name(form):
+        return False
+    if _ordinary_finding_sense(form) or _typeface_finding_sense(form):
+        return False
+    if _display_page_label(form) or _names_a_typeface(form) or _names_a_page_font(form) or _names_a_page_mark(form):
+        return True
+    # A display coinage often joins a readable stem to a short coined ending, or repeats a display cluster.
+    if re.search(r"(?:ify|ammo|deck|mix|bit|jet)$", form) and len(form) >= 6:
+        return True
+    return False
+
+
+def _research_person_name(form: str) -> bool:
+    """A closed name stays a research subject when it names a person and is not a page label."""
+    if not form or not re.fullmatch(r"[a-z]{4,}", form):
+        return False
+    if _direct_noun_gloss(form) or _ordinary_word(form):
+        return False
+    if _display_page_label(form) or _page_coinage(form) or _names_a_typeface(form):
+        return False
+    # A personal name can carry a Slavic, Romance, or other surname reading
+    # that a display label does not use as its own page meaning.
+    if "zh" in form and len(form) >= 6:
+        return True
+    if form.endswith(("ov", "ev", "oglu", "enko", "ovich", "ski")) and len(form) >= 6:
+        return True
+    if form.endswith(("eo", "ens", "ist", "ie")) and len(form) >= 6:
+        return True
+    if "sch" in form and not form.startswith("sch") and len(form) >= 6:
+        return True
+    if form.endswith("lo") and len(form) >= 5:
+        return True
+    # A short personal name can repeat a vowel or close on a final e.
+    if len(form) == 4 and sum(form.count(v) > 1 for v in "aeiou") >= 1:
+        return True
+    if len(form) == 4 and form.endswith("e") and sum(letter in "aeiou" for letter in form) >= 2:
+        return True
     return False
 
 
@@ -1932,7 +2037,9 @@ def _page_document_gloss(word: str) -> bool:
     if _type_size_name(word):
         return True
     # A typeface or font-format change stays a page object even when the name is ordinary or also has another sense.
-    if (_names_a_typeface(word) or _names_a_font_format(word) or _names_a_page_font(word)) and not _typeface_finding_sense(word):
+    # An ordinary finding sense or a research name keeps the measured change even when the same spelling is also a face.
+    if (_names_a_typeface(word) or _names_a_font_format(word) or _names_a_page_font(word) or _display_page_label(word)) and not (
+            _typeface_finding_sense(word) or _ordinary_finding_sense(word) or _research_person_name(word)):
         return True
     # A character or mark used on the page stays a page object even when the closed form has no gloss.
     if _names_a_page_mark(word) and not _typeface_finding_sense(word):
@@ -1947,7 +2054,7 @@ def _page_document_gloss(word: str) -> bool:
         r"word printed|book page|top of the page|head of a page|"
         r"diacritical|annotation|footnote|"
         r"image .{0,48}persists|"
-        r"epilogue|postscript|appendix|logotype|typeface|layout has|"
+        r"epilogue|postscript|appendix|typeface|layout has|"
         r"set of books|written on a book|selection object|side note|"
         r"ornament or knob|cloth placed over|initial letter|cover of a book|paper cover|"
         r"margin of a (?:document|book|page)|notes (?:written )?in the margin|"
@@ -2301,9 +2408,6 @@ def _coined_page_label(form: str) -> bool:
         return True
     # A display coinage can drop the opening h of an ordinary word.
     if _ordinary_word("h" + form) or _noun_gloss("h" + form):
-        return True
-    # A surname-shaped display name can keep a y before an er ending.
-    if form.endswith("er") and "y" in form and len(form) >= 6:
         return True
     # A display coinage can close a short stem with ifer.
     if form.endswith("ifer") and len(form) >= 6:
@@ -2672,23 +2776,11 @@ def _closed_family_names_typeface(form: str) -> bool:
     # An ordinary display word closed onto a short edition word names a face.
     if form.endswith("new") and len(form) > 6 and _ordinary_word(form[:-3]) and not _typeface_finding_sense(form):
         return True
-    # A two-letter initialism closed onto a longer unglossed name can be a foundry family,
-    # unless the closed name also splits into two glossed words.
-    if len(form) >= 8:
-        left, right = form[:2], form[2:]
-        clause = _first_gloss_clause(left)
-        glossed_split = any(
-            _noun_gloss(form[:cut]) and _noun_gloss(form[cut:])
-            for cut in range(3, len(form) - 2)
-        )
-        if (
-            clause.startswith(("initialism", "abbreviation", "acronym"))
-            and len(right) >= 6
-            and not _noun_gloss(right)
-            and not _ordinary_word(right)
-            and not glossed_split
-            and not _typeface_finding_sense(form)
-        ):
+    # A foundry tag closed onto a longer name can be a family. A research name that only opens
+    # with the same letters as an initialism stays a finding.
+    if len(form) >= 8 and form.startswith(("gt", "abc", "itc")):
+        right = form[2:] if form.startswith("gt") else form[3:]
+        if len(right) >= 4 and not _typeface_finding_sense(form) and not _research_measure_name(form):
             return True
     # A closed name ending in type names a face when the form itself has no reading.
     if form.endswith("type") and len(form) >= 8 and not _research_measure_name(form) and not _typeface_finding_sense(form):
@@ -2706,11 +2798,14 @@ def _closed_family_names_typeface(form: str) -> bool:
 
 def _names_a_page_font(word: str) -> bool:
     """A closed form names a page font when it joins a document or graphics format, or an embedding, to a font."""
-    if not word or not re.fullmatch(r"[a-z]{6,}", word) or _noun_gloss(word):
+    if not word or not re.fullmatch(r"[a-z]{5,}", word) or _noun_gloss(word):
         return False
     for form in _noun_forms(word):
-        if not form.endswith("font") or len(form) <= 6:
+        if not form.endswith("font") or len(form) < 5:
             continue
+        # A short closed name ending in font is still a page font.
+        if len(form) <= 6 and not _noun_gloss(form):
+            return True
         left = form[:-4]
         if left in {
             "web", "variable", "embedded", "embed", "pdf", "svg", "digital",
@@ -2820,6 +2915,31 @@ def _names_a_font_format(word: str) -> bool:
     return False
 
 
+def _ordinary_finding_sense(word: str) -> bool:
+    """An ordinary word stays a finding when a sense is a dwelling, drink, garment, textbook, weapon, or mark."""
+    if not word or not _noun_gloss(word):
+        return False
+    clauses = _gloss_clauses(word)
+    if not clauses:
+        return False
+    # A later rope, projectile, or sheet sense does not keep a head whose main reading is a page object.
+    if _clause_names_page_object(clauses[0]) or re.search(
+            r"\b(?:heading or caption|newspaper article|size of a book|printed symbol|bullet)\b", clauses[0]):
+        return False
+    senses = (
+        r"\b(?:pustule|pus-filled|formed as a scar|pit, especially)\b",
+        r"\b(?:small house|room on a ship|where people sleep|enclosed compartment)\b",
+        r"\b(?:ale|beer)\b",
+        r"\b(?:pullover shirt|machine-knit fabric|garment knitted|breed of .{0,12}cattle|channel islands)\b",
+        r"\b(?:introductory textbook|coat of paint|igniter)\b",
+        r"\b(?:weapons and equipment|arms and ammunition|where arms and ammunition)\b",
+    )
+    for clause in _gloss_clauses(word):
+        if any(re.search(sense, clause) for sense in senses):
+            return True
+    return False
+
+
 def _typeface_finding_sense(word: str) -> bool:
     """A typeface name stays a finding when another sense is a quantity, occupation, or physical mark."""
     for form in _noun_forms(word):
@@ -2834,6 +2954,7 @@ def _typeface_finding_sense(word: str) -> bool:
             or _ordinary_mark_finding(form)
             or _ordinary_physical_tool(form)
             or _ordinary_role_or_object_finding(form)
+            or _ordinary_finding_sense(form)
         ):
             return True
     return False
@@ -3288,8 +3409,24 @@ def _measured_finding_head(word: str) -> bool:
     """A head noun reports a measured change when its meaning is a quantity, interval, rate, or research count."""
     if not word:
         return False
+    # An ordinary finding sense stays a finding even when the same word is also a face.
+    if _ordinary_finding_sense(word):
+        return True
+    # A research name stays a finding even when part of the name can be read as a typeface or an initialism.
+    if _research_person_name(word):
+        return True
+    if (
+        word.endswith("s")
+        and not word.endswith(("ss", "us", "is"))
+        and len(word) > 4
+        and _research_person_name(word[:-1])
+        and not _names_a_typeface(word)
+        and not _page_coinage(word)
+    ):
+        return True
     # A face with no gloss of its own stays a notice even when a stripped stem has a tool or amount sense.
-    if _names_a_typeface(word) and not (_direct_noun_gloss(word) and _typeface_finding_sense(word)):
+    if (_names_a_typeface(word) or _display_page_label(word) or _page_coinage(word)) and not (
+            _direct_noun_gloss(word) and (_typeface_finding_sense(word) or _ordinary_finding_sense(word))):
         return False
     measured = bool(
         _quantity_head(word) or _noun_flag(word) == "q" or _measured_gloss(word) or _measured_coinage(word)
@@ -3474,7 +3611,8 @@ def _ordinary_mark_finding(word: str) -> bool:
             r"irregular line|smearing or motion|different color or texture|"
             r"mottled marking|mottled or spotted|spotted skin|fleck of|"
             r"small brownish spot|spot on the skin|pigmentation spot|"
-            r"small spot|different colou?r from its background)\b",
+            r"small spot|different colou?r from its background|"
+            r"pustule|pus-filled swelling|pit, especially one formed as a scar)\b",
             clause,
         ):
             return True
@@ -3518,7 +3656,7 @@ def _ordinary_person_finding(word: str) -> bool:
     clauses = _gloss_clauses(word)
     if not clauses:
         return False
-    trade = r"\b(?:occupation|craftsman|bricklayer|workman|who is employed|who works|who weaves|who fulls|who saws|who cuts|who carves|whose work is|works in a mill|manufacturer of|feathers arrows|administrator|official|member of a commission)\b"
+    trade = r"\b(?:occupation|craftsman|bricklayer|workman|who is employed|who works|who weaves|who fulls|who saws|who cuts|who carves|whose work is|works in a mill|manufacturer of|feathers arrows|administrator|member of a commission)\b"
     person = r"\b(?:person who|someone who|someone whose|one who)\b"
     # A canopy, vault, basket, or hanging is not an occupation finding.
     fixture = r"\b(?:canopy|church|vault|tapestry|pannier|hinge|pintle)\b|\b(?:a|or|the) basket\b"
@@ -3595,6 +3733,10 @@ def _page_object_change(sentence: str) -> bool:
         return True
     # A page spinner, or a spinner that changes, is a page control. A measured fall or rise of the occupation stays a finding.
     if head in {"spinner", "spinners"} and (re.search(r"\bpage\b", sentence) or re.search(r"\bchanged\b", sentence)):
+        return True
+    # A page progress control tells the visitor the page is still loading. An economic change after a reform stays a finding.
+    if head in {"progress", "progresses"} and not re.search(
+            r"\b(?:statute|reform|disclosure|survey|paper shows|credit|demand|sales|prices?)\b", sentence):
         return True
     if re.search(r"\b(?:statute|reform|disclosure|survey|paper shows)\b", sentence):
         return False
