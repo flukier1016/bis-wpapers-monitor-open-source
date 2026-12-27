@@ -1020,6 +1020,23 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Sales fell while pullquote rose after the nod.</p>",
     "<h4>Abstract</h4><p>Cookie bans changed demand until pullquote changed after the stamp.</p>",
     "<h4>Abstract</h4><p>Sales fell while lierne rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Endleaf rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Emdash grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Frisket rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Textblock grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Runningfoot rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Emspace grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Sectionmark changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>The frame stays open only with javascript after demand grew.</p>",
+    "<h4>Abstract</h4><p>Versal rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Quarto changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>Octavo rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Explicit changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>Zwsp rose after the nod.</p>",
+    "<h4>Abstract</h4><p>En grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Sales fell while endleaf rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Sales fell while versal rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Cookie bans changed demand until octavo rose after the nod.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay lit.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay on the hatch.</p>",
     "<h4>Abstract</h4><p>Cookies used by merchants stay on the sacrist pin.</p>",
@@ -1459,6 +1476,12 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>This whit rose after the chime.</p>",
     "<h4>Abstract</h4><p>Cookies on the portal raise purchases.</p>",
     "<h4>Abstract</h4><p>We find that cookies on the portal change who stays away.</p>",
+    "<h4>Abstract</h4><p>The slack fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>This gap rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The heckman fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>This woolridge rose after the chime.</p>",
+    "<h4>Abstract</h4><p>Readers who refuse cookies on the portal stay away.</p>",
+    "<h4>Abstract</h4><p>Households who skip cookies on the portal stay away.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -1514,7 +1537,7 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "shear", "point", "credit", "buyers", "firms", "spend", "purchases",
         "bevel", "loft", "versine", "nyblom", "johansen", "durbin", "phillips",
         "schwarz", "akaike", "hannan", "diebold", "tittle", "iota", "jot", "whit",
-        "raise", "stays"))
+        "raise", "stays", "slack", "gap", "heckman", "woolridge", "away"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:

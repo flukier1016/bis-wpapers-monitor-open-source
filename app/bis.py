@@ -934,7 +934,7 @@ def _page_script_need(sentence: str) -> bool:
     if not need:
         return False
     # Any named place the visitor is reading counts, not only a short list of page nouns.
-    if re.search(r"\b(?:the|this|our|a|an) [a-z]+ (?:needs?|requires?|opens? only with)\b", sentence):
+    if re.search(r"\b(?:the|this|our|a|an) [a-z]+ (?:needs?|requires?|(?:opens?|stays? open|remains? open|is open) only with)\b", sentence):
         return True
     if re.search(r"\b(?:javascript|cookies) (?:is|are) needed\b", sentence):
         return True
@@ -1605,7 +1605,7 @@ def _noun_gloss(word: str) -> str:
             found = _NOUN_GLOSSES[aliases[candidate]]
             break
     if not found and "-" not in word and " " not in word:
-        for cut in range(3, len(word) - 2):
+        for cut in range(2, len(word) - 1):
             for joined in (word[:cut] + "-" + word[cut:], word[:cut] + " " + word[cut:]):
                 if joined in _NOUN_GLOSSES:
                     found = _NOUN_GLOSSES[joined]
@@ -1632,7 +1632,7 @@ def _noun_gloss(word: str) -> str:
         current = pending.pop()
         for base in re.findall(
                 r"(?:plural of|alternative form of|alternative spelling of|obsolete form of|"
-                r"synonym of|initialism of) ([a-z][a-z0-9 -]*[a-z0-9])",
+                r"synonym of|initialism of|abbreviation of) ([a-z][a-z0-9 -]*[a-z0-9])",
                 current):
             base = base.strip(" .")
             if base in seen:
@@ -1655,7 +1655,7 @@ def _page_document_gloss(word: str) -> bool:
     """The noun names a page mark, a document part, a printing object, or a screen object."""
     gloss = _noun_gloss(word)
     if not gloss:
-        return False
+        return _compound_names_page_object(word)
     if re.search(
         r"punctuation|full stops|printed symbol|printed or written|used in printing|"
         r"word printed|book page|top of the page|head of a page|"
@@ -1716,7 +1716,52 @@ def _clause_names_page_object(clause: str) -> bool:
     if re.search(r"\b(?:line|character)\b", clause) and re.search(
             r"\b(?:above|placed above)\b", clause) and re.search(r"\b(?:text|character)\b", clause):
         return True
-    return bool(re.search(r"\bmetal block used to separate words\b", clause))
+    if re.search(r"\bmetal block used to separate words\b", clause):
+        return True
+    # A definition can name the page, the book, or the printed mark without the older co-words.
+    if re.search(r"\b(?:pages?|leaf|leaves|spine|textblock)\b", clause) and re.search(
+            r"\b(?:books?|protective|text|printed|spine|binding|fold|folded|sheets?|textblock)\b", clause):
+        return True
+    if re.search(r"\b(?:size of a book|book size|size of paper|paper size)\b", clause):
+        return True
+    if re.search(r"\b(?:printing press|printing-press)\b", clause) and re.search(
+            r"\b(?:paper|sheet|frame|mask)\b", clause):
+        return True
+    if re.search(r"\b(?:marginal note|beside the main text|written beside)\b", clause):
+        return True
+    if re.search(r"\b(?:dash|symbol|hash)\b", clause) and re.search(
+            r"\b(?:em|en|break|emphasis|telephony|computing|section|document)\b", clause):
+        return True
+    if re.search(r"\bspace\b", clause) and re.search(
+            r"\b(?:em|en|digit|width|font|fonts|nominal)\b", clause):
+        return True
+    if re.search(r"\b(?:letter|initial)\b", clause) and re.search(
+            r"\b(?:ornamental|begins a section|beginning of a section|section)\b", clause):
+        return True
+    if re.search(r"\b(?:first|final|opening|closing) few words of a text\b", clause):
+        return True
+    if re.search(r"\b(?:control character|line break)\b", clause) and re.search(
+            r"\b(?:character|line|break|width)\b", clause):
+        return True
+    return bool(re.search(r"\b(?:width of an em|half an em|unit of type)\b", clause))
+
+
+def _compound_names_page_object(word: str) -> bool:
+    """A closed compound with no gloss can still name a page line, mark, or space."""
+    if not word or not re.fullmatch(r"[a-z]{4,}", word):
+        return False
+    if _noun_gloss(word):
+        return False
+    for cut in range(2, len(word) - 1):
+        left, right = word[:cut], word[cut:]
+        if not (_noun_gloss(left) and _noun_gloss(right)):
+            continue
+        # A repeated line at the head or foot of the page is a page object.
+        if left == "running" and right in {"head", "foot", "header", "footer"}:
+            return True
+        if _page_document_gloss(left) and _page_document_gloss(right):
+            return True
+    return False
 
 
 def _price_or_statistic_gloss(word: str) -> bool:
@@ -1747,7 +1792,7 @@ def _measured_sense_gloss(word: str) -> bool:
         # A quantity of food or a slash synonym is not a measured economic amount.
         if re.search(r"\b(?:food|broth|drink|watery)\b", clause):
             continue
-        if re.search(r"\b(?:amount|quantity|average|statistic|percent|deformation|deviation)\b", clause):
+        if re.search(r"\b(?:amount|quantity|average|statistic|percent|deformation|deviation|frequency range|range of frequencies)\b", clause):
             return True
     return False
 
@@ -2421,7 +2466,7 @@ def _research_finding(sentence: str) -> bool:
     if (
         re.search(r"\bcookies?\b", sentence)
         and re.search(r"\bportal\b", sentence)
-        and re.search(r"\b(?:lower|lowers|raise|raises|raised|spend|spends|spent|buy|buys|bought|change|changes)\b", sentence)
+        and _cookie_research_result(sentence)
         and not _cookie_page_requirement(sentence)
         and _research_declarative(sentence)
     ):
