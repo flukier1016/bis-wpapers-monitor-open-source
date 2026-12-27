@@ -976,6 +976,12 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Subtitle grew after the swipe.</p>",
     "<h4>Abstract</h4><p>Sales fell while lede rose after the nod.</p>",
     "<h4>Abstract</h4><p>Cookie bans changed demand until pagination rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The homepage waits for javascript after sales fell.</p>",
+    "<h4>Abstract</h4><p>Supertitle rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Afterimage rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Apostrophe changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>Sales fell while supertitle rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Cookie bans changed demand until afterimage rose after the nod.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay lit.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay on the hatch.</p>",
     "<h4>Abstract</h4><p>Cookies used by merchants stay on the sacrist pin.</p>",
@@ -1365,6 +1371,18 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>This uptake rose after the chime.</p>",
     "<h4>Abstract</h4><p>This dip rose after the chime.</p>",
     "<h4>Abstract</h4><p>The trough fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>The endogeneity rose after the nod.</p>",
+    "<h4>Abstract</h4><p>This exogeneity fell after the chime.</p>",
+    "<h4>Abstract</h4><p>The cointegration fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>This stationarity fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>This hurst rose after the nod.</p>",
+    "<h4>Abstract</h4><p>This overshoot rose after the chime.</p>",
+    "<h4>Abstract</h4><p>The shortfall fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>This serialcorrelation rose after the chime.</p>",
+    "<h4>Abstract</h4><p>The crosscorrelation fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>Cookies on the portal lower sales after disclosure.</p>",
+    "<h4>Abstract</h4><p>The paper shows that cookies on the portal lower sales after disclosure.</p>",
+    "<h4>Abstract</h4><p>Households who refuse cookies on the portal spend less after disclosure.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -1411,7 +1429,10 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "correlation", "covariance", "elasticity",
         "autocorrelation", "heteroskedasticity", "undershoot", "shock",
         "hazard", "herfindahl", "gini", "spike", "peak", "take-up",
-        "uptake", "dip", "trough"))
+        "uptake", "dip", "trough",
+        "endogeneity", "exogeneity", "cointegration", "stationarity", "hurst",
+        "overshoot", "shortfall", "serialcorrelation", "crosscorrelation",
+        "portal", "cookies"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:

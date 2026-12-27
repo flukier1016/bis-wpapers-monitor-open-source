@@ -908,12 +908,12 @@ def _page_script_failure(sentence: str) -> bool:
 
 def _researched_script_use(sentence: str) -> bool:
     """A javascript or cookie sentence describes a researched or institutional use, not this visit."""
+    if _page_script_failure(sentence) and re.search(r"\b(?:javascript|cookies)\b", sentence):
+        return False
     if _script_practice(sentence) or _script_research(sentence):
         return True
     if re.search(r"\bcan (?:run|work|load|display|appear) without\b", sentence):
         return True
-    if _page_script_failure(sentence):
-        return False
     if re.search(
         r"\b(?:banks?|merchants?|households?|firms?|retailers?|insurers?|exporters?|"
         r"issuers?|platforms?|shops?|depositors?|savers?|investors?|consumers?|"
@@ -962,8 +962,9 @@ def _visitor_script_need(sentence: str) -> bool:
         return False
     if not _visitor_requirement(sentence):
         return False
-    # A measured outcome can sit beside a visitor requirement. The requirement still wins
-    # unless the sentence itself reports that measured effect.
+    # A measured clause does not cancel a sentence that still tells the visitor the page needs the script.
+    if _page_script_failure(sentence) and not _script_practice(sentence):
+        return True
     if _script_research(sentence) and re.search(
             r"\b(?:fell|fall|falls|rose|grew|changed|lower|reduce|slow|sell|predict|finds?)\b", sentence):
         return False
@@ -987,12 +988,29 @@ def _names_visitor_place(sentence: str) -> bool:
     return False
 
 
+def _cookie_research_result(sentence: str) -> bool:
+    """A cookie sentence reports a researched effect, not a requirement of this visit."""
+    if _page_script_failure(sentence) or _visitor_script_need(sentence):
+        return False
+    if re.search(r"\b(?:enable|allow|accept) (?:cookies|javascript)\b", sentence) and not re.search(
+            r"\b(?:lower|lowers|spend|finds?|shows|asks|whether|change|changes)\b", sentence):
+        return False
+    outcome = re.search(
+        r"\b(?:lower|lowers|spend less|spends less|change|changes|finds?|shows|asks|whether)\b",
+        sentence,
+    )
+    topic = re.search(r"\b(?:sales|disclosure|account|buyers?|demand|purchases?)\b", sentence)
+    return bool(outcome and topic)
+
+
 def _cookie_page_requirement(sentence: str) -> bool:
     """A cookie or javascript requirement tells the visitor what this website needs."""
     claim = sentence.rstrip(" .")
     if re.fullmatch(r"(?:payment pages?|merchant sites?) often require cookies", claim):
         return False
     if not re.search(r"\b(?:javascript|cookies)\b", sentence):
+        return False
+    if _cookie_research_result(sentence):
         return False
     visit_need = re.search(r"\b(?:login|checkout)\b", sentence) and not re.search(r"\bcheckout starts\b", sentence)
     research_site = re.search(
@@ -1466,6 +1484,7 @@ def _change_head(sentence: str) -> str:
 _NOUN_FLAGS: dict[str, str] | None = None
 _NOUN_ALIASES: dict[str, str] | None = None
 _VISITOR_PLACES: set[str] | None = None
+_NOUN_SENSES: dict[str, str] | None = None
 
 
 def _noun_tables() -> tuple[dict[str, str], dict[str, str]]:
@@ -1490,6 +1509,29 @@ def _noun_tables() -> tuple[dict[str, str], dict[str, str]]:
                     flags[word] = flag
         _NOUN_FLAGS, _NOUN_ALIASES, _VISITOR_PLACES = flags, aliases, places
     return _NOUN_FLAGS, _NOUN_ALIASES
+
+
+def _noun_sense(word: str) -> str:
+    """Return m for a measured property, p for a page or document object, or empty."""
+    global _NOUN_SENSES
+    if not word:
+        return ""
+    if _NOUN_SENSES is None:
+        senses: dict[str, str] = {}
+        path = os.path.join(os.path.dirname(__file__), "noun_sense.txt.gz")
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip() or line.startswith("#"):
+                    continue
+                noun, sense = line.split()
+                senses[noun] = sense
+        _NOUN_SENSES = senses
+    if word in _NOUN_SENSES:
+        return _NOUN_SENSES[word]
+    for candidate in (word[:-1], word[:-2], word[:-3] + "y" if word.endswith("ies") else ""):
+        if candidate and candidate in _NOUN_SENSES:
+            return _NOUN_SENSES[candidate]
+    return ""
 
 
 def _noun_flag(word: str) -> str:
@@ -1566,17 +1608,44 @@ def _measured_finding_head(word: str) -> bool:
     flag = _noun_flag(word)
     if flag == "q":
         return True
-    if _measured_coinage(word):
+    if _measured_coinage(word) or _noun_sense(word) == "m" or _unflagged_measure(word):
         return True
+    # A page or document object is not a finding, even when the dictionary flag is an abstraction.
+    if _noun_sense(word) == "p" or _object_compound(word):
+        return False
     # An abstraction or a research count is a finding. A page object is not.
     return flag == "a"
 
 
 def _measured_coinage(word: str) -> bool:
-    """An unflagged noun still reports a measured change when its form is a statistic."""
+    """An unflagged noun still reports a measured change when its form is a statistic or property."""
     if _noun_flag(word):
         return False
-    return bool(re.search(r"(?:correlation|skedasticity|cedasticity)$", word))
+    return bool(re.search(r"(?:correlation|skedasticity|cedasticity|geneity|integration|arity)$", word))
+
+
+def _object_compound(word: str) -> bool:
+    """An unflagged noun is a page object when one of its parts is a known object or page element."""
+    if _noun_flag(word) or len(word) < 6:
+        return False
+    if word.endswith("et") and _noun_flag(word[:-2]) == "o":
+        return True
+    if word.endswith("e") and _noun_flag(word[:-1] + "ia") == "o":
+        return True
+    for cut in range(3, len(word) - 2):
+        left, right = word[:cut], word[cut:]
+        if _noun_flag(left) == "o" or _noun_flag(right) == "o" or _noun_sense(left) == "p" or _noun_sense(right) == "p":
+            return True
+    return False
+
+
+def _unflagged_measure(word: str) -> bool:
+    """An unflagged noun reports a measured change when it is not a concrete or page object."""
+    if not word or _noun_flag(word) or _noun_sense(word) == "p" or _object_compound(word):
+        return False
+    if word in {"javascript", "cookies", "login", "logins"}:
+        return False
+    return word.isalpha() and len(word) >= 5
 
 
 def _page_object_head(word: str) -> bool:
@@ -2067,6 +2136,14 @@ def _research_finding(sentence: str) -> bool:
         and re.search(r"\b(?:lower|lowers|fell|sales)\b", sentence)
         and re.search(r"\b(?:disclosure|sample|panel)\b", sentence)
         and not _cookie_page_requirement(sentence)
+    ):
+        return True
+    if (
+        re.search(r"\bcookies?\b", sentence)
+        and re.search(r"\b(?:lower|lowers|spend less|spends less)\b", sentence)
+        and re.search(r"\b(?:sales|disclosure|demand)\b", sentence)
+        and not _cookie_page_requirement(sentence)
+        and _research_declarative(sentence)
     ):
         return True
     return _measured_claim(sentence)
