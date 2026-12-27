@@ -987,6 +987,23 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Catchword rose after the nod.</p>",
     "<h4>Abstract</h4><p>Dogear grew after the swipe.</p>",
     "<h4>Abstract</h4><p>Sales fell while ellipsis rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The catalog opens only with javascript after demand rose.</p>",
+    "<h4>Abstract</h4><p>The listing needs javascript after demand grew.</p>",
+    "<h4>Abstract</h4><p>The catalog needs javascript after sales fell.</p>",
+    "<h4>Abstract</h4><p>The paper needs javascript after prices fell.</p>",
+    "<h4>Abstract</h4><p>Javascript is needed for the listing after demand grew.</p>",
+    "<h4>Abstract</h4><p>The abstract needs javascript after demand grew.</p>",
+    "<h4>Abstract</h4><p>Manicule rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Dropcap rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Superscript rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Endnote rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Runninghead grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Overline grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Catchline changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>Sales fell while superscript rose after the nod.</p>",
+    "<h4>Abstract</h4><p>Credit grew after the reform while asterisk grew after the swipe.</p>",
+    "<h4>Abstract</h4><p>Banks record demand while standfirst changed after the stamp.</p>",
+    "<h4>Abstract</h4><p>Cookie bans changed demand until endnote rose after the nod.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay lit.</p>",
     "<h4>Abstract</h4><p>Cookies used by banks stay on the hatch.</p>",
     "<h4>Abstract</h4><p>Cookies used by merchants stay on the sacrist pin.</p>",
@@ -1400,6 +1417,22 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>The eigenvalue fell after the swipe.</p>",
     "<h4>Abstract</h4><p>This partialcorrelation rose after the chime.</p>",
     "<h4>Abstract</h4><p>Households who refuse cookies on the portal spend less.</p>",
+    "<h4>Abstract</h4><p>The shear fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>The point fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>Cookies on the portal lower credit.</p>",
+    "<h4>Abstract</h4><p>Buyers who refuse cookies on the portal spend less.</p>",
+    "<h4>Abstract</h4><p>Firms who refuse cookies on the portal spend less.</p>",
+    "<h4>Abstract</h4><p>The study finds that cookies on the portal lower credit.</p>",
+    "<h4>Abstract</h4><p>Households who accept cookies on the portal spend more.</p>",
+    "<h4>Abstract</h4><p>Cookies on the portal lower purchases.</p>",
+    "<h4>Abstract</h4><p>Households who skip cookies on the portal buy less.</p>",
+    "<h4>Abstract</h4><p>This bevel rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The loft fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>This versine rose after the chime.</p>",
+    "<h4>Abstract</h4><p>The nyblom fell after the stamp.</p>",
+    "<h4>Abstract</h4><p>This johansen rose after the nod.</p>",
+    "<h4>Abstract</h4><p>The durbin fell after the swipe.</p>",
+    "<h4>Abstract</h4><p>This phillips rose after the chime.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access、denied、human、robot、challenge 和 verification 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""
@@ -1451,7 +1484,9 @@ def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
         "overshoot", "shortfall", "serialcorrelation", "crosscorrelation",
         "portal", "cookies",
         "lyapunov", "hausman", "unitroot", "kpss", "adfstat", "camber", "splay",
-        "garch", "rake", "eigenvalue", "partialcorrelation"))
+        "garch", "rake", "eigenvalue", "partialcorrelation",
+        "shear", "point", "credit", "buyers", "firms", "spend", "purchases",
+        "bevel", "loft", "versine", "nyblom", "johansen", "durbin", "phillips"))
 
 
 def test_a_redirect_away_from_bis_is_not_followed(naps) -> None:

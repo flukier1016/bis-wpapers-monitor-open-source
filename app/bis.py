@@ -881,6 +881,9 @@ def _script_practice(sentence: str) -> bool:
 
 def _script_research(sentence: str) -> bool:
     """A JavaScript or cookie sentence reports a measured effect or a study, not this visit."""
+    # A measured clause does not turn a page need for the script into a finding.
+    if _page_script_need(sentence):
+        return False
     if re.search(r"\b(?:we (?:ask|study|find|examine|show)|survey (?:finds|shows|asks)|whether)\b", sentence):
         return True
     outcome = re.search(
@@ -906,9 +909,32 @@ def _page_script_failure(sentence: str) -> bool:
     ))
 
 
+def _page_script_need(sentence: str) -> bool:
+    """The sentence tells the visitor that this page, catalog, listing, or paper needs JavaScript."""
+    if not re.search(r"\b(?:javascript|cookies)\b", sentence):
+        return False
+    if _script_practice(sentence) or re.search(
+            r"\b(?:merchant sites?|payment pages?|merchant pages?|retailers?|exporters?|"
+            r"insurers?|issuers?|platforms?|shops?|households?|firms?|banks?|merchants?)\b",
+            sentence):
+        return False
+    need = re.search(
+        r"\b(?:needs?|needed|requires?|required|opens? only with|only with|is needed)\b",
+        sentence,
+    )
+    if not need:
+        return False
+    # Any named place the visitor is reading counts, not only a short list of page nouns.
+    if re.search(r"\b(?:the|this|our|a|an) [a-z]+ (?:needs?|requires?|opens? only with)\b", sentence):
+        return True
+    if re.search(r"\b(?:javascript|cookies) (?:is|are) needed\b", sentence):
+        return True
+    return bool(re.search(r"\b(?:catalog|listing|paper|homepage|dashboard|page|abstract|website|site)\b", sentence))
+
+
 def _researched_script_use(sentence: str) -> bool:
     """A javascript or cookie sentence describes a researched or institutional use, not this visit."""
-    if _page_script_failure(sentence) and re.search(r"\b(?:javascript|cookies)\b", sentence):
+    if _page_script_need(sentence) or (_page_script_failure(sentence) and re.search(r"\b(?:javascript|cookies)\b", sentence)):
         return False
     if _script_practice(sentence) or _script_research(sentence):
         return True
@@ -960,10 +986,12 @@ def _visitor_script_need(sentence: str) -> bool:
         return False
     if re.search(r"\bcan (?:run|work|load|display|appear) without\b", sentence):
         return False
+    if _cookie_research_result(sentence):
+        return False
     if not _visitor_requirement(sentence):
         return False
     # A measured clause does not cancel a sentence that still tells the visitor the page needs the script.
-    if _page_script_failure(sentence) and not _script_practice(sentence):
+    if (_page_script_failure(sentence) or _page_script_need(sentence)) and not _script_practice(sentence):
         return True
     if _script_research(sentence) and re.search(
             r"\b(?:fell|fall|falls|rose|grew|changed|lower|reduce|slow|sell|predict|finds?)\b", sentence):
@@ -990,13 +1018,12 @@ def _names_visitor_place(sentence: str) -> bool:
 
 def _cookie_research_result(sentence: str) -> bool:
     """A cookie sentence reports a researched effect, not a requirement of this visit."""
-    if _page_script_failure(sentence) or _visitor_script_need(sentence):
+    if _page_script_failure(sentence) or _page_script_need(sentence):
         return False
-    if re.search(r"\b(?:enable|allow|accept) (?:cookies|javascript)\b", sentence) and not re.search(
-            r"\b(?:lower|lowers|spend|finds?|shows|asks|whether|change|changes)\b", sentence):
+    if not re.search(r"\bcookies?\b", sentence):
         return False
     return bool(re.search(
-        r"\b(?:lower|lowers|spend less|spends less|change|changes|finds?|shows|asks|whether)\b",
+        r"\b(?:lower|lowers|spend|spends|spent|buy|buys|bought|change|changes|finds?|shows|asks|whether)\b",
         sentence,
     ))
 
@@ -1123,6 +1150,8 @@ def _research_declarative(sentence: str) -> bool:
     if sentence.startswith(("do not ", "please ", "kindly ")):
         return False
     if _located_site_finding(sentence) and re.search(r"\b(?:website|site|portal)\b", sentence):
+        return True
+    if _cookie_research_result(sentence):
         return True
     words = re.findall(r"[a-z0-9'-]+", sentence)
     if len(words) < 3:
@@ -1483,6 +1512,7 @@ _NOUN_FLAGS: dict[str, str] | None = None
 _NOUN_ALIASES: dict[str, str] | None = None
 _VISITOR_PLACES: set[str] | None = None
 _NOUN_GLOSSES: dict[str, str] | None = None
+_ORDINARY_WORDS: set[str] | None = None
 
 
 def _noun_tables() -> tuple[dict[str, str], dict[str, str]]:
@@ -1542,37 +1572,102 @@ def _noun_gloss(word: str) -> str:
         if candidate in aliases and aliases[candidate] in _NOUN_GLOSSES:
             found = _NOUN_GLOSSES[aliases[candidate]]
             break
+    if not found and "-" not in word and " " not in word:
+        for cut in range(3, len(word) - 2):
+            for joined in (word[:cut] + "-" + word[cut:], word[:cut] + " " + word[cut:]):
+                if joined in _NOUN_GLOSSES:
+                    found = _NOUN_GLOSSES[joined]
+                    break
+            if found:
+                break
     if not found:
         return ""
-    for base in re.findall(r"(?:plural of|alternative form of) ([a-z][a-z-]*)", found):
+    for base in re.findall(r"(?:plural of|alternative form of|synonym of) ([a-z][a-z -]*[a-z])", found):
+        base = base.strip(" .")
         if base in _NOUN_GLOSSES:
             found = found + " | " + _NOUN_GLOSSES[base]
+        elif base.replace(" ", "-") in _NOUN_GLOSSES:
+            found = found + " | " + _NOUN_GLOSSES[base.replace(" ", "-")]
     return found
 
 
 def _page_document_gloss(word: str) -> bool:
-    """The noun names a page mark, punctuation, or part of a document."""
+    """The noun names a page mark, a document part, or a screen object."""
     gloss = _noun_gloss(word)
     if not gloss:
         return False
-    return bool(re.search(
-        r"punctuation|printed symbol|full stops|paragraph mark|paragraph break|"
-        r"symbol ¶|corner of (?:a |the )?page|folded corner of the page|"
-        r"word (?:printed |at the )?(?:at the )?(?:top|end|head) of (?:a |the )?(?:book )?page|"
-        r"word printed at the top of the page|word placed at the beginning of a line|"
-        r"treatise|scholarly book|subdivision of a written work|section of a published work|"
-        r"projected on(?:to)? a screen|image .{0,40}persists|line drawn underneath|"
-        r"line placed underneath|plot of a book|printed or written beneath|"
-        r"written by one's own hand|person's own signature|mark .{0,40}printed word|"
-        r"figure that is a part of another figure",
+    if re.search(
+        r"punctuation|full stops|printed symbol|printed or written|used in printing|"
+        r"word printed|book page|top of the page|head of a page|"
+        r"diacritical|annotation|footnote|"
+        r"image .{0,48}persists|"
+        r"epilogue|postscript|appendix|logotype|typeface|layout has|"
+        r"set of books|written on a book|selection object|side note|"
+        r"ornament or knob|cloth placed over|initial letter|cover of a book|paper cover|"
+        r"margin of a (?:document|book|page)|notes (?:written )?in the margin|"
+        r"heading of a|under the main heading|character or symbol|"
+        r"star-shaped character|symbol resembling|used to draw attention|"
+        r"document or chapter|part of a larger composition|written work|"
+        r"first letter of a word|page of (?:a |some )?book|title page|"
+        r"covers of a book|jacket for a book|graphical user interface|"
+        r"website|on-screen|screen object|text character|"
+        r"line drawn underneath|line placed underneath|line overlaid|"
+        r"first few words of a text|treatise|scholarly book|"
+        r"projected on(?:to)? a screen|written by one's own hand|"
+        r"person's own signature|figure that is a part of another figure|"
+        r"cross reference|stands for a name or word",
         gloss,
-    ))
+    ):
+        return True
+    # Judge each definition on its own: a heading, note, line, or character on a page or in text.
+    for clause in _gloss_clauses(word):
+        if re.search(r"\b(?:heading|headline|headword)\b", clause) and re.search(
+                r"\b(?:page|book|printed|document|article)\b", clause):
+            return True
+        if re.search(r"\b(?:line|rule)\b", clause) and re.search(
+                r"\b(?:above|over|under|beneath|through)\b", clause) and re.search(
+                r"\b(?:text|letter|character|word|page)\b", clause):
+            return True
+        if re.search(r"\b(?:note|annotation)\b", clause) and re.search(
+                r"\b(?:page|document|margin|galley|heading|article)\b", clause):
+            return True
+        if re.search(r"\b(?:character|letter|symbol)\b", clause) and re.search(
+                r"\b(?:printed|written|above|below|beside|extending)\b", clause) and re.search(
+                r"\b(?:text|page|word|letter|character|font)\b", clause):
+            return True
+        if re.search(r"\b(?:galley proof|every page|top of every page)\b", clause):
+            return True
+    return False
 
 
 def _price_or_statistic_gloss(word: str) -> bool:
     """A page sense does not hide a price, rate, or statistic that the same noun also names."""
     gloss = _noun_gloss(word)
     return bool(re.search(r"\b(?:price|statistic|interest rate|exchange rate)\b", gloss))
+
+
+def _gloss_clauses(word: str) -> list[str]:
+    """Each dictionary sense is judged on its own, not against words from another sense."""
+    gloss = _noun_gloss(word)
+    if not gloss:
+        return []
+    return [part.strip() for part in gloss.split("|") if part.strip()]
+
+
+def _measured_sense_gloss(word: str) -> bool:
+    """A measured amount or deviation stays a finding even when another sense is a mark."""
+    for clause in _gloss_clauses(word):
+        # A mark, a sheet of paper, or a jot is not a measured economic amount.
+        if re.search(
+            r"\b(?:mark|diacritical|punctuation|paper|sheets?|page|jot|whit|printed|screen)\b",
+            clause,
+        ):
+            continue
+        if re.search(r"\bsmallest amount\b", clause):
+            continue
+        if re.search(r"\b(?:amount|quantity|average|statistic|percent|deformation|deviation)\b", clause):
+            return True
+    return False
 
 
 def _measured_gloss(word: str) -> bool:
@@ -1582,7 +1677,7 @@ def _measured_gloss(word: str) -> bool:
         return False
     return bool(re.search(
         r"curvature|convexity|\bbevel\b|\bslant\b|degree of deviation|"
-        r"\bstatistic\b|\bexponent\b|a measure of|eigenvalue|correlation",
+        r"\bstatistic\b|\bexponent\b|eigenvalue|correlation",
         gloss,
     ))
 
@@ -1618,6 +1713,20 @@ def _noun_flag(word: str) -> str:
     if "o" in found:
         return "o"
     return found[0] if found else ""
+
+
+def _explicit_quantity(word: str) -> bool:
+    """A head noun named in the quantity list is an economic amount, even if another sense is a mark."""
+    return bool(word) and _quantity_head(word) and _noun_flag(word) != "q" or bool(re.fullmatch(
+        r"(?:demand|credit|spending|costs?|failures?|ownership|visits|quotes?|deposits?|"
+        r"invoices?|settlements?|incomes?|margins?|spreads?|withdrawals?|arrears?|"
+        r"volumes?|rents?|prices?|wages?|inflation|fraud|"
+        r"balances?|overdrafts?|capital|purchases?|shipments?|defaults?|"
+        r"churn|disputes?|buys|issuance|transfers?|openings?|completion|chargebacks?|"
+        r"payrolls?|sales|applications?|closings?|delays?|yields?|turnover|waits?|"
+        r"rates?|accounts?)",
+        word or "",
+    ))
 
 
 def _quantity_head(word: str) -> bool:
@@ -1656,17 +1765,48 @@ def _measured_finding_head(word: str) -> bool:
     """A head noun reports a measured change when its meaning is a quantity, interval, rate, or research count."""
     if not word:
         return False
-    # A page mark is not a finding unless the same noun also names a price or a statistic.
-    if _page_document_gloss(word) and not _price_or_statistic_gloss(word):
+    measured = bool(
+        _quantity_head(word) or _noun_flag(word) == "q" or _measured_gloss(word) or _measured_coinage(word)
+        or _quantity_sense(word)
+    )
+    # An economic quantity stays a finding even when another sense is a mark.
+    if _explicit_quantity(word) or _quantity_sense(word) or _price_or_statistic_gloss(word) or _measured_sense_gloss(word):
+        return True
+    # A page mark is not a finding unless another sense is a measured quantity.
+    if _page_document_gloss(word):
         return False
-    if _quantity_head(word) or _noun_flag(word) == "q" or _measured_gloss(word) or _measured_coinage(word):
+    # A measured change stays a finding even when another sense is a physical object.
+    if measured or _property_sense(word):
         return True
     if _concrete_object_gloss(word) or _morph_object(word) or _noun_flag(word) == "o":
         return False
     if _noun_flag(word) == "a":
         return True
-    # An unknown noun can still report a measured change.
+    # A technical noun with no dictionary entry can still report a measured change.
+    # An ordinary word with no gloss and no quantity flag is not a measured finding.
+    if not _noun_gloss(word) and not _noun_flag(word) and _ordinary_word(word):
+        return False
     return bool(re.fullmatch(r"[a-z][a-z-]*", word))
+
+
+def _ordinary_word(word: str) -> bool:
+    """The word is an ordinary English word rather than a technical measure."""
+    global _ORDINARY_WORDS
+    if _ORDINARY_WORDS is None:
+        found: set[str] = set()
+        path = os.path.join(os.path.dirname(__file__), "ordinary_nouns.txt.gz")
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            for line in handle:
+                if line.strip() and not line.startswith("#"):
+                    found.add(line.strip())
+        _ORDINARY_WORDS = found
+    return word in _ORDINARY_WORDS
+
+
+def _quantity_sense(word: str) -> bool:
+    """A quantity noun stays measured when another sense is a mark."""
+    gloss = _noun_gloss(word)
+    return bool(re.search(r"\b(?:decimal|interest|coordinate|percent|basis point)\b", gloss))
 
 
 def _measured_coinage(word: str) -> bool:
@@ -1677,12 +1817,18 @@ def _measured_coinage(word: str) -> bool:
 def _concrete_object_gloss(word: str) -> bool:
     """The noun names a concrete object rather than a measured change."""
     gloss = _noun_gloss(word)
-    if not gloss or _measured_gloss(word):
+    if not gloss or _measured_gloss(word) or _property_sense(word):
         return False
     return bool(re.search(
         r"\b(?:gable|gablet|punctuation|tool|canopy|building|architectural)\b",
         gloss,
     ))
+
+
+def _property_sense(word: str) -> bool:
+    """A physical object sense does not hide a measured property named by the same noun."""
+    gloss = _noun_gloss(word)
+    return bool(re.search(r"\(physics\)|\b(?:deformation|slant|curvature|bevel)\b", gloss))
 
 
 def _morph_object(word: str) -> bool:
@@ -2184,8 +2330,7 @@ def _research_finding(sentence: str) -> bool:
         return True
     if (
         re.search(r"\bcookies?\b", sentence)
-        and re.search(r"\b(?:lower|lowers|spend less|spends less)\b", sentence)
-        and re.search(r"\b(?:sales|disclosure|demand)\b", sentence)
+        and re.search(r"\b(?:lower|lowers|spend|spends|spent|buy|buys|bought|change|changes)\b", sentence)
         and not _cookie_page_requirement(sentence)
         and _research_declarative(sentence)
     ):
