@@ -872,37 +872,42 @@ def _script_practice(sentence: str) -> bool:
     """A cookie or javascript sentence describes institutional practice, not this visit."""
     return bool(re.search(
         r"\b(?:on|for) (?:merchant|insurer|payment|marketplace)\b|"
-        r"\b(?:merchants?|insurers?|exporters?|issuers?|retailers?|platforms?) "
-        r"(?:that )?(?:require|requires|accept|enable|permit|allow)\b|"
+        r"\b(?:merchants?|insurers?|exporters?|issuers?|retailers?|platforms?|apps?|shops?) "
+        r"(?:that )?(?:require|requires|need|needs|accept|enable|permit|allow)\b|"
         r"\brequired for filing\b|\boften require\b",
         sentence,
     ))
 
 
 def _visitor_script_need(sentence: str) -> bool:
-    """The sentence tells the visitor this view needs JavaScript or cookies, or will not work without them."""
+    """The sentence tells the visitor this page needs JavaScript or cookies to appear or be used."""
     if not re.search(r"\b(?:javascript|cookies)\b", sentence):
         return False
     if _script_practice(sentence):
         return False
+    if re.search(r"\bcan (?:run|work|load|display|appear) without\b", sentence):
+        return False
     if re.search(r"\b(?:survey|sample|panel|statute)\b", sentence) and not re.search(
-            r"\b(?:will not|cannot|can't|won't|needs?|requires?|compulsory|mandatory|essential|vital|required|needed)\b",
+            r"\b(?:will not|cannot|can't|won't|unless|without|needs?|requires?|compulsory|mandatory|essential|vital|required|needed)\b",
             sentence):
         return False
-    return bool(re.search(
-        r"\b(?:will not|cannot|can't|won't) (?:load|display|work|run|continue|show)\b.{0,48}\bwithout (?:javascript|cookies)\b|"
-        r"\b(?:needs?|requires?) (?:javascript|cookies) to (?:display|load|view|continue|work|show)\b|"
-        r"\b(?:javascript|cookies) (?:is|are) (?:essential|vital|compulsory|mandatory|required|needed|necessary|indispensable)\b|"
-        r"\b(?:javascript|cookies) (?:is|are) needed\b|"
-        r"\b(?:cookies|javascript) are needed\b|"
-        r"\bdepends on (?:javascript|cookies)\b|"
-        r"\b(?:this|the|our) [a-z]+ (?:needs|requires) (?:javascript|cookies)\b|"
-        r"\b(?:stays|stay|remains|remain) blank\b.{0,40}\bwithout (?:javascript|cookies)\b|"
-        r"\bwithout (?:javascript|cookies)\b.{0,48}\b(?:stays|stay|remains|remain) blank\b|"
-        r"^(?:please |kindly )?(?:enable|turn on|switch on) (?:javascript|cookies)\b|"
-        r"\b(?:enable|turn on|switch on) (?:javascript|cookies) to (?:use|view|continue|display|load)\b",
+    depends = re.search(r"\b(?:without|unless|has to|have to|must|needs? to)\b", sentence)
+    page_fails = re.search(
+        r"\b(?:dark|blank|empty|unreadable|appear|load|display|open|enabled|allowed|on)\b",
         sentence,
-    ))
+    )
+    stays_on = re.search(
+        r"\b(?:javascript|cookies) (?:has|have|must|needs?) to (?:stay |be |remain )?(?:enabled|on|allowed|active)\b",
+        sentence,
+    )
+    required = re.search(
+        r"\b(?:javascript|cookies) (?:is|are) (?:essential|vital|compulsory|mandatory|required|needed|necessary|indispensable)\b|"
+        r"\bdepends on (?:javascript|cookies)\b|"
+        r"\b(?:needs?|requires?) (?:javascript|cookies)\b|"
+        r"^(?:please |kindly )?(?:enable|turn on|switch on) (?:javascript|cookies)\b",
+        sentence,
+    )
+    return bool((depends and page_fails) or stays_on or required)
 
 
 def _names_visitor_place(sentence: str) -> bool:
@@ -1480,16 +1485,24 @@ def _status_change(sentence: str) -> bool:
     ))
 
 
-def _page_object_head(word: str) -> bool:
-    """A head noun is a page object when its meaning is a concrete object, fixture, plant, or building part."""
-    if not word or _quantity_head(word):
+def _measured_finding_head(word: str) -> bool:
+    """A head noun reports a measured change when its meaning is a quantity, interval, rate, or research count."""
+    if not word:
         return False
+    if _quantity_head(word):
+        return True
     flag = _noun_flag(word)
-    if flag in {"a", "q"}:
+    if flag == "q":
+        return True
+    # An abstraction or a research count is a finding. A concrete object is not.
+    return flag == "a"
+
+
+def _page_object_head(word: str) -> bool:
+    """A short status change is a page object unless the head reports a measured economic change."""
+    if not word or _measured_finding_head(word):
         return False
-    # A short status change is a page object when the head is a concrete object
-    # or has no measured meaning in the dictionary.
-    return flag == "o" or not flag
+    return True
 
 
 def _page_object_change(sentence: str) -> bool:
