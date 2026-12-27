@@ -252,6 +252,9 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Just a moment... Checking your browser before accessing the site.</p>",
     "<p>Please try again later. The site is down for repairs and will return shortly. We are sorry for the inconvenience and ask you to come back later today.</p>",
     "<h4>Focus</h4><p>We are experiencing technical difficulties. Please try again later.</p>",
+    "<h4>Abstract</h4><p>Please enable JavaScript to view this publication.</p>",
+    "<h4>Abstract</h4><p>This page needs JavaScript and cookies. Turn them on in your browser, then reload.</p>",
+    "<h4>Focus</h4><p>Log in to continue to this publication.</p>",
 ])
 def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> None:
     """维护页、拒绝访问和人机验证也会写着刊号。存成摘要之后，这篇就不会再去补真正的摘要。"""
@@ -265,6 +268,9 @@ def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> N
     "<h4>Abstract</h4><p>Credit access is denied when collateral values fall, and banks then cut lending to firms that had borrowed against those assets.</p>",
     "<h4>Focus</h4><p>We ask whether access to credit changes after a funding shock.</p>"
     "<h4>Abstract</h4><p>Households denied a mortgage delay purchases. Access to bank credit is the margin we study.</p>",
+    "<h4>Abstract</h4><p>We study how browser cookies shape access to consumer credit online. Using a change in consent rules, we compare "
+    "lenders that lost tracking data with lenders that did not. Affected lenders raised rates, approved fewer borrowers without a "
+    "credit file, and shifted lending toward existing customers, while default rates changed little.</p>",
 ])
 def test_a_real_abstract_that_uses_ordinary_words_is_kept(naps, body) -> None:
     """access 和 denied 是论文里的普通用词，不能因为报错页也用这些词就丢掉摘要。"""

@@ -476,9 +476,22 @@ def _interstitial(text: str) -> bool:
     return bool(sentence) and folded.count(sentence) >= 3 and len(sentence) < 80
 
 
+# 浏览器门槛页（要开 JavaScript、收 cookie、登录）的用词。讲数字经济的论文也会用到，所以只在整页很短时才算
+_GATE_RE = re.compile(r"\b(?:java\s?script|cookies?|captcha|browser|log[ -]?in|sign[ -]?in)\b", re.I)
+_GATE_MAX_WORDS = 40
+
+
+def _browser_gate(detail: PaperDetail) -> bool:
+    """A gate page is a sentence or two. A real abstract runs to a paragraph, whatever its subject."""
+    text = " ".join((detail.focus, detail.contribution, detail.findings, detail.abstract))
+    return len(text.split()) <= _GATE_MAX_WORDS and bool(_GATE_RE.search(text))
+
+
 def _error_page(detail: PaperDetail) -> bool:
     """Error wording can sit under a section heading. A repeated sentence only counts when the page has no paper sections."""
     if any(_error_phrase(getattr(detail, name)) for name in ("focus", "contribution", "findings", "abstract")):
+        return True
+    if _browser_gate(detail):
         return True
     unlike_a_paper = not (detail.focus or detail.contribution or detail.findings)
     if unlike_a_paper and "please try again later" in _folded(detail.abstract):
