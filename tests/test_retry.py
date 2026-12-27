@@ -11,14 +11,6 @@ from app import bis, config
 from test_parser import _card, _listing
 
 
-@pytest.fixture
-def published_faces(monkeypatch) -> None:
-    """单元测试离线。已发布的字体家族在这里给出，不访问字体目录。"""
-    monkeypatch.setattr(bis, "_PUBLISHED_FACES", {
-        "cinzel", "rajdhani", "hankengrotesk", "hindmadurai",
-    })
-
-
 # ---------------------------------------------------------------- 间隔
 def test_requests_keep_their_distance(monkeypatch) -> None:
     """对 BIS 的礼貌：两个请求至少隔 FETCH_DELAY_MS，重试的那次也一样。"""
@@ -1405,7 +1397,7 @@ def test_one_section_of_a_paper_is_enough_of_a_sign(naps, heading, accepted) -> 
     "<h4>Abstract</h4><p>Rajdhanis rose after the nod.</p>",
     "<h4>Abstract</h4><p>The listing needs javascript after demand grew. The froe fell after the stamp.</p>",
 ])
-def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body, published_faces) -> None:
+def test_an_error_page_that_names_the_paper_is_not_its_abstract(naps, body) -> None:
     """维护页、拒绝访问和人机验证也会写着刊号。存成摘要之后，这篇就不会再去补真正的摘要。"""
     text = f'<div class="publication-sidebar__tags">BIS Working Paper 1400</div><div class="text__component">{body}</div>'
     session = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=text)))
