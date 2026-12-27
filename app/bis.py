@@ -22,9 +22,9 @@ import json
 import logging
 import os
 import re
-import shutil
-import subprocess
+import mimetypes
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -1544,8 +1544,8 @@ _NOUN_SOURCES: dict[str, tuple[str, ...]] | None = None
 _ORDINARY_WORDS: set[str] | None = None
 _TYPE_SIZE_NAMES: set[str] | None = None
 _TEXT_FORMULA_ENDINGS: tuple[str, ...] | None = None
-_FONT_FAMILIES: set[str] | None = None
 _TYPEFACE_NAMES: set[str] | None = None
+_RESEARCH_MEASURE_NAMES: set[str] | None = None
 
 
 def _noun_tables() -> tuple[dict[str, str], dict[str, str]]:
@@ -1652,6 +1652,54 @@ def _printing_form_gloss(word: str) -> str:
     return ""
 
 
+_RESEARCH_TAIL = re.compile(
+    r"\b(?:tests?|statistics?|criteri(?:on|a)|estimators?|index(?:es)?|indices|"
+    r"exponents?|corrections?|coefficients?|inequalit(?:y|ies)|models?|"
+    r"filters?|regressions?|correlations?)\b"
+)
+
+
+def _index_research_measure_names(glosses: dict[str, str]) -> None:
+    """A missing headword stays a research measure when a glossed phrase names that measure."""
+    global _RESEARCH_MEASURE_NAMES
+    names: set[str] = set()
+    for noun in glosses:
+        if " " not in noun and "-" not in noun:
+            continue
+        if not _RESEARCH_TAIL.search(noun):
+            continue
+        for token in re.split(r"[\s\-]+", noun):
+            if token.isalpha() and len(token) >= 4:
+                names.add(token)
+    _RESEARCH_MEASURE_NAMES = names
+
+
+def _research_measure_name(word: str) -> bool:
+    """An unglossed name reports a measured change when it names a test, index, or statistic."""
+    if not word or _noun_gloss(word):
+        return False
+    if _NOUN_GLOSSES is None:
+        _noun_gloss(word or "typeface")
+    names = _RESEARCH_MEASURE_NAMES or set()
+    for form in _noun_forms(word):
+        if _measured_coinage(form) or form in names:
+            return True
+        for cut in range(3, len(form) - 2):
+            left, right = form[:cut], form[cut:]
+            if not (_noun_gloss(left) and _noun_gloss(right)):
+                continue
+            # A page line is not a research measure just because one part has a measured gloss.
+            if _page_document_gloss(left) or _page_document_gloss(right) or right in {"line", "lines"}:
+                continue
+            if (
+                _measured_coinage(right)
+                or right in {"root", "stat", "correlation", "index", "test"}
+                or left in {"unit", "serial", "cross", "partial"}
+            ):
+                return True
+    return False
+
+
 def _index_type_name_prefixes(glosses: dict[str, str]) -> None:
     """Record glossed type, script, and type-size names."""
     global _TYPE_NAMES
@@ -1730,6 +1778,7 @@ def _noun_gloss(word: str) -> str:
         _CLOSED_GLOSSES = closed
         _index_type_sizes(glosses)
         _index_type_name_prefixes(glosses)
+        _index_research_measure_names(glosses)
     flags, aliases = _noun_tables()
     candidates = [word]
     if word in aliases:
@@ -1788,8 +1837,11 @@ def _noun_gloss(word: str) -> str:
         return ""
     # A gloss that only names another headword still carries that headword's meaning.
     bare = found.strip(" .")
-    if re.fullmatch(r"[a-z][a-z-]*", bare) and bare in _NOUN_GLOSSES and bare != word:
-        found = found + " | " + _NOUN_GLOSSES[bare]
+    folded = "".join(
+        ch for ch in unicodedata.normalize("NFKD", bare) if not unicodedata.combining(ch)
+    ).lower()
+    if re.fullmatch(r"[a-z][a-z-]*", folded) and folded in _NOUN_GLOSSES and folded != word:
+        found = found + " | " + _NOUN_GLOSSES[folded]
     seen: set[str] = set()
     pending = [found]
     while pending:
@@ -1817,13 +1869,20 @@ def _noun_gloss(word: str) -> str:
 
 def _page_document_gloss(word: str) -> bool:
     """The noun names a page mark, a document part, a printing object, or a screen object."""
+    if not word:
+        return False
+    for form in _noun_forms(word):
+        if form != word and _page_document_gloss(form):
+            return True
     gloss = _noun_gloss(word)
     if _type_size_name(word):
         return True
+    # A typeface or font-format change stays a page object even when the name is ordinary or also has another sense.
+    if (_names_a_typeface(word) or _names_a_font_format(word)) and not _typeface_finding_sense(word):
+        return True
     if not gloss:
         return (
-            _names_a_typeface(word)
-            or _compound_names_page_object(word)
+            _compound_names_page_object(word)
             or _missing_form_names_page_object(word)
         )
     if re.search(
@@ -2009,6 +2068,38 @@ def _clause_names_page_object(clause: str) -> bool:
     if re.search(r"\b(?:control character|line break)\b", clause) and re.search(
             r"\b(?:character|line|break|width)\b", clause):
         return True
+    # A printed discoloration, a capitalised font, a combining mark, or a text indent is a page object.
+    if re.search(r"\bdiscoloration of printed material\b", clause):
+        return True
+    if re.search(r"\ball letters are capitali[sz]ed\b", clause) or re.search(
+            r"\b(?:text or a font|font) in which all letters\b", clause):
+        return True
+    if re.search(r"\bcombining (?:character|mark)\b", clause) or re.search(
+            r"\bmodifies the appearance of other characters\b", clause):
+        return True
+    if re.search(r"\bunicode\b", clause) and re.search(r"\b(?:glyph|glyphs|character|metacharacter)\b", clause):
+        return True
+    if re.search(r"\b(?:left-to-right|right-to-left) embedding\b", clause):
+        return True
+    if re.search(r"\b(?:digital font|font designed|font whose design|used on the internet)\b", clause):
+        return True
+    if re.search(r"\btypesetting format\b", clause) or re.search(
+            r"\bflush on the left\b", clause):
+        return True
+    if re.search(r"\b(?:character set|code point)\b", clause) and re.search(
+            r"\b(?:grapheme|character|numerical offset)\b", clause):
+        return True
+    if re.search(r"\b(?:first print of a movie|offline editing of a film|stages of offline editing)\b", clause):
+        return True
+    if re.search(r"\bindented line\b", clause) or re.search(
+            r"\bmargin and the start of an indented\b", clause):
+        return True
+    if re.search(r"\bmarks used to clarify meaning\b", clause) or re.search(
+            r"\bsymbols and marks which are used to clarify meaning\b", clause):
+        return True
+    if re.search(r"\bsubdivision of a text\b", clause) or re.search(
+            r"\bpassage in text\b", clause):
+        return True
     return bool(re.search(r"\b(?:width of an em|half an em|unit of type)\b", clause))
 
 
@@ -2020,53 +2111,83 @@ def _typeface_names() -> set[str]:
         path = os.path.join(os.path.dirname(__file__), "typeface_names.txt.gz")
         with gzip.open(path, "rt", encoding="utf-8") as handle:
             for line in handle:
-                name = line.strip().lower()
-                if name and not name.startswith("#"):
+                name = "".join(
+                    ch for ch in unicodedata.normalize("NFKD", line.strip()) if not unicodedata.combining(ch)
+                ).lower()
+                name = name.replace(" ", "").replace("-", "")
+                if name and not name.startswith("#") and re.fullmatch(r"[a-z]{4,}", name):
                     found.add(name)
         _TYPEFACE_NAMES = found
     return _TYPEFACE_NAMES
 
 
-def _font_families() -> set[str]:
-    """Installed font families are type names even when the dictionary has no gloss."""
-    global _FONT_FAMILIES
-    if _FONT_FAMILIES is not None:
-        return _FONT_FAMILIES
-    found: set[str] = set()
-    fc_list = shutil.which("fc-list")
-    if fc_list:
-        try:
-            output = subprocess.check_output(
-                [fc_list, ":", "family"],
-                text=True,
-                timeout=5,
-                stderr=subprocess.DEVNULL,
-            )
-        except (OSError, subprocess.SubprocessError):
-            output = ""
-        for line in output.splitlines():
-            for part in line.split(","):
-                token = part.strip().lower()
-                if re.fullmatch(r"[a-z]{4,}", token):
-                    found.add(token)
-    _FONT_FAMILIES = found
-    return found
+def _noun_forms(word: str) -> list[str]:
+    """A plural or closed head still names the same noun."""
+    forms = [word]
+    if word.endswith("ies") and len(word) > 4:
+        forms.append(word[:-3] + "y")
+    if word.endswith("es") and len(word) > 4:
+        forms.append(word[:-2])
+    if word.endswith("s") and not word.endswith(("ss", "us", "is")) and len(word) > 3:
+        forms.append(word[:-1])
+    seen: list[str] = []
+    for form in forms:
+        if form and form not in seen:
+            seen.append(form)
+    return seen
 
 
 def _names_a_typeface(word: str) -> bool:
-    """An unglossed name is a page object when it names a typeface."""
+    """A name is a page object when it names a typeface, even if the noun is ordinary or glossed."""
     if not word or not re.fullmatch(r"[a-z]{4,}", word):
         return False
-    forms = [word]
-    if word.endswith("s") and not word.endswith(("ss", "us", "is")) and len(word) > 4:
-        forms.append(word[:-1])
     names = _typeface_names()
-    families = _font_families()
-    for form in forms:
-        # A glossed or ordinary noun is judged from its own meaning, not from a typeface list.
-        if _ordinary_word(form) or _noun_gloss(form):
-            continue
-        if form in names or form in families:
+    style_endings = ("sans", "serif", "mono", "code")
+    for form in _noun_forms(word):
+        if form in names:
+            return True
+        # A family name can be the opening of a listed face whose rest is a style word.
+        if not _ordinary_word(form) and not _noun_gloss(form) and not _typeface_finding_sense(form):
+            for ending in style_endings:
+                if form + ending in names:
+                    return True
+        # A closed family can add a style ending to a known face.
+        for ending in style_endings:
+            if form.endswith(ending) and len(form) - len(ending) >= 4:
+                left = form[: -len(ending)]
+                if left in names:
+                    return True
+                # A closed name ending in a type style is a face when that style is itself a typeface.
+                if ending in {"sans", "serif"} and (_noun_gloss(left) or left in names) and (
+                        "sans-serif" in (_NOUN_GLOSSES or {}) or _noun_gloss("sans-serif")):
+                    return True
+    return False
+
+
+def _names_a_font_format(word: str) -> bool:
+    """A missing name is a page object when the standard media type says it is a font format."""
+    if not word or not re.fullmatch(r"[a-z0-9]{3,}", word):
+        return False
+    mimetypes.init()
+    for form in _noun_forms(word):
+        guessed = mimetypes.guess_type("file." + form)[0] or ""
+        if guessed.startswith("font/"):
+            return True
+    return False
+
+
+def _typeface_finding_sense(word: str) -> bool:
+    """A typeface name stays a finding when another sense is a quantity, occupation, or physical mark."""
+    for form in _noun_forms(word):
+        if (
+            _explicit_quantity(form)
+            or _quantity_head(form)
+            or _quantity_sense(form)
+            or _price_or_statistic_gloss(form)
+            or _measured_sense_gloss(form)
+            or _physical_or_mark_sense(form)
+            or _ordinary_person_finding(form)
+        ):
             return True
     return False
 
@@ -2089,6 +2210,9 @@ def _compound_names_page_object(word: str) -> bool:
         # A closed form with two full glossed parts is a page object when one part is.
         if len(left) >= 4 and len(right) >= 4 and (
                 _page_document_gloss(left) or _page_document_gloss(right)):
+            return True
+        # A closed name can join a short text form to another glossed part.
+        if left in {"tex", "text"} and _noun_gloss(right) and _page_document_gloss(left):
             return True
     return False
 
@@ -2148,15 +2272,6 @@ def _missing_form_names_page_object(word: str) -> bool:
             and _french_ite_names_no_finding(form)
         ):
             return True
-        # An ordinary type name with no gloss can still name a missing family that shares its opening.
-        if (
-            not _ordinary_word(form)
-            and not _measured_coinage(form)
-            and _ordinary_word("garamond")
-            and not _noun_gloss("garamond")
-            and form.startswith("garamond"[:4])
-        ):
-            return True
         if form.endswith("cipit"):
             for noun in glosses:
                 if noun.endswith("cipit") and noun != form and _page_document_gloss(noun):
@@ -2198,11 +2313,13 @@ def _missing_form_names_page_object(word: str) -> bool:
         if form.endswith("edges") and len(form) > 7:
             left = form[:-5]
             left_gloss = " ".join(part for part in (
+                left,
                 _noun_gloss(left),
                 _noun_gloss(left[:-1]) if left.endswith("d") else "",
                 _noun_gloss(left[:-2] + "ing") if left.endswith("ed") else "",
+                _noun_gloss(left[2:]) if left.startswith("un") else "",
             ) if part)
-            if left_gloss and re.search(r"\b(?:marbl\w*|decorat\w*|paper|mottled)\b", left_gloss):
+            if re.search(r"\b(?:marbl\w*|decorat\w*|paper|mottled|speck\w*|stain\w*|discolor\w*|uncut|cut)\b", left_gloss):
                 return True
         if form.endswith("spacing") and len(form) > 8:
             left = form[:-7]
@@ -2239,6 +2356,32 @@ def _missing_form_names_page_object(word: str) -> bool:
             hanging = _noun_gloss("hanging indent") or _noun_gloss("hanging indentation")
             if left in {"hang", "hanging"} and hanging and _page_document_gloss("hanging indent"):
                 return True
+            indent_gloss = _noun_gloss("indent") or _noun_gloss("indentation")
+            if indent_gloss and re.search(r"\bindented line\b", indent_gloss) and (
+                    left in {"left", "right", "first", "firstline", "par", "paragraph", "hang", "hanging"}
+                    or left.endswith("line")
+                    or _noun_gloss(left)):
+                return True
+        if form.endswith("skip") and len(form) > 6:
+            left = form[:-4]
+            if left in {"baseline", "par", "paragraph", "line"} and (
+                    _noun_gloss(left) or left == "par"):
+                return True
+        if form in {"flushleft", "flushright"} or form.endswith(("flushleft", "flushright")):
+            if _noun_gloss("flush") and (_noun_gloss("left") or _noun_gloss("right")):
+                return True
+        if form.endswith("punctuation") and len(form) > 12:
+            left = form[:-11]
+            punct = _noun_gloss("punctuation")
+            if (_noun_gloss(left) or left in {"hanging", "hang"}) and punct and re.search(
+                    r"\b(?:marks used to clarify|symbols and marks)\b", punct):
+                return True
+        if form in {"nonbreaking", "nobreak"} or form.startswith("nonbreaking"):
+            spaced = _lookup_gloss_form("non-breaking space") or _lookup_gloss_form("nonbreaking space")
+            if spaced and (_clause_names_page_object(spaced) or re.search(r"\bspace character\b", spaced)):
+                return True
+        if form in {"typeone", "type1"} and (_page_document_gloss("type") or _page_document_gloss("font")):
+            return True
         if form.endswith("hyphen") and len(form) > 7:
             left = form[:-6]
             if left in {"nb", "nonbreaking", "nobreak"} and _page_document_gloss("hyphen"):
@@ -2319,6 +2462,9 @@ def _measured_sense_gloss(word: str) -> bool:
             continue
         # A quantity of food or a slash synonym is not a measured economic amount.
         if re.search(r"\b(?:food|broth|drink|watery)\b", clause):
+            continue
+        # Favorable conditions or an optimum are not a measured economic finding.
+        if re.search(r"\b(?:favou?rable conditions?|optimum)\b", clause):
             continue
         if re.search(r"\b(?:amount|quantity|average|statistic|percent|deformation|deviation|frequency range|range of frequencies)\b", clause):
             return True
@@ -2435,9 +2581,15 @@ def _measured_finding_head(word: str) -> bool:
     # An economic quantity stays a finding even when another sense is a mark.
     if _explicit_quantity(word) or _quantity_sense(word) or _price_or_statistic_gloss(word) or _measured_sense_gloss(word):
         return True
+    # A physical impression or ordinary mark stays a finding even when another sense is a page tool.
+    if _ordinary_mark_finding(word):
+        return True
     # A page mark is not a finding unless another sense is a measured quantity.
     if _page_document_gloss(word):
         return False
+    # An unglossed research measure stays a finding even when the headword itself has no gloss.
+    if _research_measure_name(word):
+        return True
     # A measured change stays a finding even when another sense is a physical object.
     if measured or _property_sense(word) or _physical_or_mark_sense(word):
         return True
@@ -2450,8 +2602,35 @@ def _measured_finding_head(word: str) -> bool:
         return False
     if _noun_flag(word) == "a":
         return True
-    # A measured noun can still report a change when it has no gloss, including an ordinary word.
-    return bool(re.fullmatch(r"[a-z][a-z-]*", word))
+    # An ordinary word can still report a measured change when the dictionary has no gloss.
+    if _ordinary_word(word):
+        return True
+    # A head with no dictionary reading stays a finding when the sentence reports a measured change
+    # and the head does not name a page object. A typeface change is a notice, not this keep.
+    if not _noun_gloss(word) and re.fullmatch(r"[a-z][a-z-]*", word):
+        return True
+    # A gloss that exists only as a linked spelling does not turn a measured change into a notice
+    # when that linked sense is not a page object.
+    if _source_linked_gloss_only(word) and not _page_document_gloss(word) and re.fullmatch(r"[a-z][a-z-]*", word):
+        return True
+    return False
+
+
+def _source_linked_gloss_only(word: str) -> bool:
+    """The head has a gloss only because a missing spelling is linked to another noun."""
+    if not word or not _noun_gloss(word):
+        return False
+    if _NOUN_GLOSSES is None:
+        _noun_gloss(word)
+    glosses = _NOUN_GLOSSES or {}
+    aliases = _noun_tables()[1]
+    for form in _noun_forms(word):
+        if form in glosses or form in aliases:
+            return False
+        closed = form.replace("-", "").replace(" ", "")
+        if closed in glosses:
+            return False
+    return bool(_noun_sources().get(word) or any(_noun_sources().get(form) for form in _noun_forms(word)))
 
 
 def _ordinary_word(word: str) -> bool:
@@ -2499,6 +2678,20 @@ def _property_sense(word: str) -> bool:
     return bool(re.search(r"\(physics\)|\b(?:deformation|slant|curvature|bevel)\b", gloss))
 
 
+def _ordinary_mark_finding(word: str) -> bool:
+    """A raised mark, scrape, stain, or surface impression stays a finding even beside a tool sense."""
+    for clause in _gloss_clauses(word):
+        if re.search(r"\bdiscoloration of printed material\b", clause):
+            continue
+        if re.search(
+            r"\b(?:raised mark|mark on the skin|mark left by|discolored appearance|"
+            r"discolored spot|soiled or discolored|impression in a surface)\b",
+            clause,
+        ):
+            return True
+    return False
+
+
 def _physical_or_mark_sense(word: str) -> bool:
     """A measured change stays kept when the noun also names a physical shape, color, or mark."""
     for clause in _gloss_clauses(word):
@@ -2512,7 +2705,12 @@ def _physical_or_mark_sense(word: str) -> bool:
             r"impression in a surface|small cut|fragment of something broken|"
             r"depression in a surface|distorted by twisting|narrow opening|"
             r"opening made|pulling apart|hole or break|line of people|"
-            r"semiautomatic rifle|semi-automatic rifle|rifle)\b",
+            r"semiautomatic rifle|semi-automatic rifle|rifle|"
+            r"raised mark|mark on the skin|mark left by|raised or strengthened seam|"
+            r"discolored appearance|discolored spot|soiled or discolored|"
+            r"firearm|handgun|heavy block of iron|heavy iron block|"
+            r"pointed rod|cutting instrument|blade with a sharp|"
+            r"used as a tool or weapon|surgical knife)\b",
             clause,
         ):
             return True
@@ -2526,7 +2724,7 @@ def _ordinary_person_finding(word: str) -> bool:
     clauses = _gloss_clauses(word)
     if not clauses:
         return False
-    trade = r"\b(?:occupation|craftsman|bricklayer|workman|who is employed|who works|who weaves|who fulls|who saws|works in a mill)\b"
+    trade = r"\b(?:occupation|craftsman|bricklayer|workman|who is employed|who works|who weaves|who fulls|who saws|who cuts|who carves|whose work is|works in a mill)\b"
     person = r"\b(?:person who|someone who|someone whose|one who)\b"
     fixture = r"\b(?:device|equipment|fixture|fitting|tool|dial|basket|tapestry|pannier|canopy|church|vault|hinge|pintle|lure|turntable|hubcap)\b"
     # A trade stays a finding even when another sense is a tool or a basket.

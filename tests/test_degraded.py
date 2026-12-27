@@ -723,6 +723,34 @@ def test_backfill_rereads_a_parser_31_browser_gate_and_clears_it(conn, monkeypat
     assert row["abstract"] == "" and row["detail_fetched"] == 0
 
 
+def test_backfill_rereads_a_parser_50_browser_gate_and_clears_it(conn, monkeypatch) -> None:  # noqa: F811
+    """parser-50 存下的页面物件变化也要再读一次，页面仍是门槛就清掉。"""
+    stored = "Foxing grew after the swipe."
+    db.insert_stub(conn, make_stub("7"), baseline=False)
+    db.update_detail(conn, "/publ/work7", PaperDetail(abstract=stored))
+    conn.execute("UPDATE papers SET parser = '50' WHERE path = '/publ/work7'")
+    conn.commit()
+    assert "/publ/work7" in db.needs_detail(conn, 5)
+    use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))
+    pipeline.backfill_details(conn, 5)
+    row = db.get_paper(conn, "/publ/work7")
+    assert row["abstract"] == "" and row["detail_fetched"] == 0
+
+
+def test_backfill_keeps_a_parser_50_real_abstract_when_the_page_is_temporarily_a_gate(conn, monkeypatch) -> None:  # noqa: F811
+    """parser-50 存下的真正摘要，重读时即使这一页暂时是门槛，也不能清掉。"""
+    real = "Payment verification required by correspondent banks raises the cost of cross-border remittances."
+    db.insert_stub(conn, make_stub("7"), baseline=False)
+    db.update_detail(conn, "/publ/work7", PaperDetail(abstract=real))
+    conn.execute("UPDATE papers SET parser = '50' WHERE path = '/publ/work7'")
+    conn.commit()
+    assert "/publ/work7" in db.needs_detail(conn, 5)
+    use_client(monkeypatch, FakeClient([], {"/publ/work7": PaperDetail(error_page=True)}))
+    pipeline.backfill_details(conn, 5)
+    row = db.get_paper(conn, "/publ/work7")
+    assert row["abstract"] == real and row["detail_fetched"] == 1 and row["parser"] == "50"
+
+
 def test_backfill_rereads_a_parser_49_browser_gate_and_clears_it(conn, monkeypatch) -> None:  # noqa: F811
     """parser-49 存下的页面物件变化也要再读一次，页面仍是门槛就清掉。"""
     stored = "Letterspacing grew after the swipe."
