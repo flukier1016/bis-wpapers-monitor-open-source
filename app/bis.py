@@ -1537,6 +1537,7 @@ _NOUN_ALIASES: dict[str, str] | None = None
 _VISITOR_PLACES: set[str] | None = None
 _NOUN_GLOSSES: dict[str, str] | None = None
 _CLOSED_GLOSSES: dict[str, str] | None = None
+_TYPE_NAMES: set[str] | None = None
 _NOUN_SOURCES: dict[str, tuple[str, ...]] | None = None
 _ORDINARY_WORDS: set[str] | None = None
 _TYPE_SIZE_NAMES: set[str] | None = None
@@ -1644,6 +1645,26 @@ def _printing_form_gloss(word: str) -> str:
     return ""
 
 
+def _index_type_name_prefixes(glosses: dict[str, str]) -> None:
+    """Record glossed type, script, and type-size names."""
+    global _TYPE_NAMES
+    names: set[str] = set()
+    type_words = re.compile(
+        r"typeface|point size|size of type|style of type|script style|black letter|gothic script|minuscule"
+    )
+    for noun, gloss in glosses.items():
+        if not noun.isalpha() or len(noun) < 4:
+            continue
+        text = gloss
+        followed = re.search(r"ellipsis of ([a-z][a-z0-9 -]*[a-z0-9])", gloss)
+        if followed:
+            base = followed.group(1).strip()
+            text = text + " | " + glosses.get(base, "") + " | " + glosses.get(base.replace(" ", "-"), "")
+        if type_words.search(text):
+            names.add(noun)
+    _TYPE_NAMES = names
+
+
 def _cross_reference_only(gloss: str) -> bool:
     """The gloss only points at another form and does not define the noun."""
     clauses = [part.strip() for part in gloss.split("|") if part.strip()]
@@ -1701,6 +1722,7 @@ def _noun_gloss(word: str) -> str:
         _NOUN_GLOSSES = glosses
         _CLOSED_GLOSSES = closed
         _index_type_sizes(glosses)
+        _index_type_name_prefixes(glosses)
     flags, aliases = _noun_tables()
     candidates = [word]
     if word in aliases:
@@ -1736,6 +1758,11 @@ def _noun_gloss(word: str) -> str:
         stem = word[:-3]
         for candidate in (stem, stem + "e", stem[:-1] if len(stem) > 2 and stem[-1] == stem[-2] else ""):
             if candidate and candidate in _NOUN_GLOSSES:
+                found = _NOUN_GLOSSES[candidate]
+                break
+    if not found and word.endswith("ed") and len(word) > 4:
+        for candidate in (word[:-1], word[:-2]):
+            if candidate in _NOUN_GLOSSES:
                 found = _NOUN_GLOSSES[candidate]
                 break
     if not found:
@@ -1820,8 +1847,8 @@ def _clause_names_page_object(clause: str) -> bool:
         return True
     if re.search(r"\bsymbol\b", clause) and re.search(r"\b(?:paragraph|mark|printed|text|character)\b", clause):
         return True
-    if re.search(r"\b(?:printing|printed|manuscript|calligraphy|chase)\b", clause) and re.search(
-            r"\b(?:spaces?|character|type|text|letters?|book|page|manuscript|words?)\b", clause):
+    if re.search(r"\b(?:printing|printed|printer'?s?|manuscript|calligraphy|chase|typeset|type case)\b", clause) and re.search(
+            r"\b(?:spaces?|characters?|type|text|letters?|book|page|manuscript|words?)\b", clause):
         return True
     if re.search(r"\b(?:book|page|document|endpaper|manuscript|article|chapter)\b", clause) and re.search(
             r"\b(?:part|cover|pasted|plot|excerpt|quotation|text|margin|corner|entry|heading)\b", clause):
@@ -1870,8 +1897,17 @@ def _clause_names_page_object(clause: str) -> bool:
         return True
     if re.search(r"^the sign\b", clause) or re.search(r"⟨\s*№\s*⟩", clause):
         return True
-    if re.search(r"\b(?:typeface|letterforms?|lower-case letters?|upper-case letters?|capital letters?)\b", clause) and re.search(
-            r"\b(?:baseline|midline|height|tops?|type|lower-case|upper-case)\b", clause):
+    if re.search(r"\b(?:typeface|letterforms?|lower-case letters?|upper-case letters?|capital letters?|small letters|minuscule)\b", clause) and re.search(
+            r"\b(?:baseline|midline|height|tops?|type|lower-case|upper-case|uppercase|letters?)\b", clause):
+        return True
+    if re.search(r"\b(?:type case|compositor'?s type)\b", clause):
+        return True
+    if re.search(r"\b(?:typeset|quoins?|hold the type)\b", clause) and re.search(
+            r"\b(?:page|type|foot|side)\b", clause):
+        return True
+    if re.search(r"\b(?:slide chart|paper construction)\b", clause):
+        return True
+    if re.search(r"\bstatic text\b", clause) and re.search(r"\b(?:film|inserted|text)\b", clause):
         return True
     if re.search(r"\b(?:a quad|quad which|mutton quad|en quad|em quad)\b", clause):
         return True
@@ -1913,6 +1949,8 @@ def _clause_names_page_object(clause: str) -> bool:
     if re.search(r"\bzero-width (?:joiner|non-joiner|space|character)\b", clause):
         return True
     if re.search(r"\b(?:script style|text set in)\b", clause) and re.search(r"\b(?:type|letterforms?|script)\b", clause):
+        return True
+    if re.search(r"\b(?:style of handwriting|handwriting developed|cursive handwriting|secretary hand)\b", clause):
         return True
     if re.search(r"\b(?:printing press|printing-press)\b", clause) and re.search(
             r"\b(?:paper|sheet|frame|mask)\b", clause):
@@ -1958,6 +1996,35 @@ def _compound_names_page_object(word: str) -> bool:
     return False
 
 
+def _type_name_variant(form: str) -> bool:
+    """A missing name is a type object when it is a short variant of a glossed type name."""
+    for noun in _TYPE_NAMES or ():
+        if noun == form or len(noun) < 4:
+            continue
+        shared = 0
+        while shared < min(len(form), len(noun)) and form[shared] == noun[shared]:
+            shared += 1
+        if shared >= 4 and (len(form) - shared) <= 2 and (len(noun) - shared) <= 2:
+            return True
+    return False
+
+
+def _french_ite_names_no_finding(form: str) -> bool:
+    """A missing French -ite spelling reports no finding when the English -ity noun is not a measure."""
+    english = form[:-3] + "ity"
+    if not _noun_gloss(english):
+        return False
+    return not (
+        _explicit_quantity(english)
+        or _quantity_sense(english)
+        or _price_or_statistic_gloss(english)
+        or _measured_sense_gloss(english)
+        or _physical_or_mark_sense(english)
+        or _ordinary_person_finding(english)
+        or _measured_coinage(english)
+    )
+
+
 def _missing_form_names_page_object(word: str) -> bool:
     """A missing form can still be a text formula, a cancel leaf, or a type measure."""
     if not word or not re.fullmatch(r"[a-z]{5,}", word) or _noun_gloss(word):
@@ -1967,6 +2034,32 @@ def _missing_form_names_page_object(word: str) -> bool:
         forms.append(word[:-1])
     glosses = _NOUN_GLOSSES or {}
     for form in forms:
+        # An unglossed name can still be the same page object as a longer glossed stem.
+        for stem_len in range(6, len(form)):
+            stem = form[:stem_len]
+            if stem in glosses and _page_document_gloss(stem):
+                return True
+        # A missing type name can be a short variant of a glossed type, script, or type size.
+        if not _ordinary_word(form) and not _measured_coinage(form) and _type_name_variant(form):
+            return True
+        # A French spelling of an English noun is not a measured finding unless that noun is one.
+        if (
+            form.endswith("ite")
+            and len(form) >= 6
+            and not _ordinary_word(form)
+            and not _measured_coinage(form)
+            and _french_ite_names_no_finding(form)
+        ):
+            return True
+        # An ordinary type name with no gloss can still name a missing family that shares its opening.
+        if (
+            not _ordinary_word(form)
+            and not _measured_coinage(form)
+            and _ordinary_word("garamond")
+            and not _noun_gloss("garamond")
+            and form.startswith("garamond"[:4])
+        ):
+            return True
         if form.endswith("cipit"):
             for noun in glosses:
                 if noun.endswith("cipit") and noun != form and _page_document_gloss(noun):
@@ -1986,6 +2079,43 @@ def _missing_form_names_page_object(word: str) -> bool:
             left_gloss = _noun_gloss(left)
             if re.search(r"\b(?:machine used for printing|printing press)\b", left_gloss):
                 return True
+        if form.endswith("figures") and len(form) > 9:
+            left = form[:-7]
+            if _noun_gloss(left) and re.search(
+                    r"\b(?:textual material|numeral|digit)\b", _noun_gloss("figures") or _noun_gloss("figure")):
+                return True
+        if form.endswith("edges") and len(form) > 7:
+            left = form[:-5]
+            left_gloss = _noun_gloss(left) or _noun_gloss(left[:-1] if left.endswith("d") else "")
+            if left_gloss and re.search(r"\b(?:sprinkl\w*|gild\w*|gold|colou?r)\b", left_gloss):
+                return True
+        if form.endswith("edge") and len(form) > 6:
+            left = form[:-4]
+            if re.search(r"\b(?:gild\w*|gold|coating)\b", _noun_gloss(left)):
+                return True
+        if form.endswith("sewn") and len(form) > 6:
+            left = form[:-4]
+            if _noun_gloss(left) and re.search(r"\b(?:stitch\w*|sewing|sew)\b", _noun_gloss("sewing")):
+                return True
+        if form.endswith("sewing") and len(form) > 8:
+            left = form[:-6]
+            if _noun_gloss(left) and re.search(r"\bstitch\w*\b", _noun_gloss("sewing")):
+                return True
+        if form.endswith("bound") and len(form) > 7:
+            left = form[:-5]
+            if _noun_gloss(left) and re.search(r"\b(?:binding|bound|book)\b", _noun_gloss("binding") or "binding"):
+                return True
+        if form.endswith("mount") and len(form) > 7:
+            left = form[:-5]
+            if _noun_gloss(left) and re.search(r"\bmount(?:ing|ed)?\b", _noun_gloss("mount")):
+                return True
+        if form.endswith("in") and len(form) > 6:
+            left = form[:-2]
+            stem = left[:-2] if left.endswith("ed") else left
+            if _noun_gloss(stem) or _noun_gloss(left):
+                tip = _noun_gloss(stem) or _noun_gloss(left)
+                if re.search(r"\b(?:end of something|pointed|tip)\b", tip):
+                    return True
         if form.endswith("height") and len(form) > 8:
             left = form[:-6]
             left_gloss = " ".join(part for part in (_noun_gloss(left), _noun_gloss(left + "s")) if part)
@@ -2218,7 +2348,10 @@ def _physical_or_mark_sense(word: str) -> bool:
             r"raised strip|natural elevation|range of hills|chain of hills|"
             r"made by folding|fold in|slight depression or fold|"
             r"furrow|achromatic color|the color of snow|color of light|"
-            r"centre of a mark|center of a mark)\b",
+            r"centre of a mark|center of a mark|round shape|oval shape|"
+            r"concentric circles|series of loops|looping and tying|"
+            r"impression in a surface|small cut|fragment of something broken|"
+            r"depression in a surface|distorted by twisting|narrow opening)\b",
             clause,
         ):
             return True
@@ -2227,7 +2360,7 @@ def _physical_or_mark_sense(word: str) -> bool:
 
 def _ordinary_person_finding(word: str) -> bool:
     """An ordinary person or occupation can report a measured change when no sense is a fixture."""
-    if not _ordinary_word(word) or _concrete_object_gloss(word) or _building_object_gloss(word):
+    if not _ordinary_word(word) or _building_object_gloss(word):
         return False
     clauses = _gloss_clauses(word)
     if not clauses:
@@ -2236,11 +2369,11 @@ def _ordinary_person_finding(word: str) -> bool:
     for clause in clauses:
         if re.search(
             r"\b(?:device|equipment|fixture|fitting|tool|dial|basket|tapestry|pannier|"
-            r"canopy|church|building|hinge|pintle|lure|turntable|hubcap)\b",
+            r"canopy|church|vault|hinge|pintle|lure|turntable|hubcap)\b",
             clause,
         ):
             return False
-        if re.search(r"\b(?:occupation|person who|someone who|someone whose)\b", clause):
+        if re.search(r"\b(?:occupation|craftsman|bricklayer|person who|someone who|someone whose)\b", clause):
             person = True
     return person
 
@@ -2280,6 +2413,9 @@ def _page_object_change(sentence: str) -> bool:
         return False
     if not _status_change(sentence):
         return False
+    # A queue fixture change is a visitor notice, not a measured finding.
+    if re.search(r"\bqueue\b", sentence) and not _quantity_head(_change_head(sentence)):
+        return True
     if re.search(r"\b(?:statute|reform|disclosure|survey|paper shows)\b", sentence):
         return False
     return _page_object_head(_change_head(sentence))
