@@ -901,10 +901,19 @@ def _script_research(sentence: str) -> bool:
 
 def _page_script_failure(sentence: str) -> bool:
     """The page cannot be read, or the script it needs is not available for this visit."""
+    if re.search(
+            r"\b(?:closed|shut|blank|dark|empty|unreadable|"
+            r"withholds?|withheld|presupposes?|pending|lapsed?|lapse|drops?|dropped)\b",
+            sentence):
+        return True
+    if re.search(r"\b(?:waits?|goes)\b", sentence) and re.search(
+            r"\b(?:javascript|cookies|page|paper|catalog|listing|homepage|viewer|dashboard|site|website)\b",
+            sentence):
+        return True
+    # Stay or remain is a page failure only when the page or the script is the thing that stays shut.
     return bool(re.search(
-        r"\b(?:stays?|goes|waits?|closed|shut|blank|dark|empty|unreadable|"
-        r"withholds?|withheld|presupposes?|pending|lapsed?|lapse|drops?|dropped)\b|"
-        r"\bremains? (?:shut|closed|blank|dark|empty|unreadable)\b",
+        r"\b(?:stays?|remains?)\b.{0,24}\b(?:shut|closed|blank|dark|empty|unreadable|sealed|lit)\b|"
+        r"\b(?:shut|closed|blank|dark|empty|unreadable|sealed)\b.{0,24}\b(?:stays?|remains?)\b",
         sentence,
     ))
 
@@ -1022,6 +1031,12 @@ def _cookie_research_result(sentence: str) -> bool:
         return False
     if not re.search(r"\bcookies?\b", sentence):
         return False
+    # A portal research sentence names the portal and an outcome, including who stays away.
+    if re.search(r"\bportal\b", sentence) and re.search(
+            r"\b(?:lower|lowers|raise|raises|raised|spend|spends|spent|buy|buys|bought|"
+            r"change|changes|finds?|shows|asks|whether|away)\b",
+            sentence):
+        return True
     return bool(re.search(
         r"\b(?:lower|lowers|spend|spends|spent|buy|buys|bought|change|changes|finds?|shows|asks|whether)\b",
         sentence,
@@ -1512,6 +1527,7 @@ _NOUN_FLAGS: dict[str, str] | None = None
 _NOUN_ALIASES: dict[str, str] | None = None
 _VISITOR_PLACES: set[str] | None = None
 _NOUN_GLOSSES: dict[str, str] | None = None
+_NOUN_SOURCES: dict[str, tuple[str, ...]] | None = None
 _ORDINARY_WORDS: set[str] | None = None
 
 
@@ -1537,6 +1553,22 @@ def _noun_tables() -> tuple[dict[str, str], dict[str, str]]:
                     flags[word] = flag
         _NOUN_FLAGS, _NOUN_ALIASES, _VISITOR_PLACES = flags, aliases, places
     return _NOUN_FLAGS, _NOUN_ALIASES
+
+
+def _noun_sources() -> dict[str, tuple[str, ...]]:
+    """A missing headword can still be a translation, an older form, or another spelling of a glossed noun."""
+    global _NOUN_SOURCES
+    if _NOUN_SOURCES is None:
+        found: dict[str, list[str]] = {}
+        path = os.path.join(os.path.dirname(__file__), "noun_sources.txt.gz")
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip() or line.startswith("#") or "\t" not in line:
+                    continue
+                form, source = line.rstrip("\n").split("\t", 1)
+                found.setdefault(form, []).append(source)
+        _NOUN_SOURCES = {form: tuple(sources) for form, sources in found.items()}
+    return _NOUN_SOURCES
 
 
 def _noun_gloss(word: str) -> str:
@@ -1581,18 +1613,46 @@ def _noun_gloss(word: str) -> str:
             if found:
                 break
     if not found:
+        sources = _noun_sources()
+        linked: list[str] = []
+        for candidate in candidates:
+            for source in sources.get(candidate, ()):
+                gloss = _NOUN_GLOSSES.get(source, "")
+                if gloss and gloss not in linked:
+                    linked.append(gloss)
+            if linked:
+                break
+        if linked:
+            found = " | ".join(linked)
+    if not found:
         return ""
-    for base in re.findall(r"(?:plural of|alternative form of|synonym of) ([a-z][a-z -]*[a-z])", found):
-        base = base.strip(" .")
-        if base in _NOUN_GLOSSES:
-            found = found + " | " + _NOUN_GLOSSES[base]
-        elif base.replace(" ", "-") in _NOUN_GLOSSES:
-            found = found + " | " + _NOUN_GLOSSES[base.replace(" ", "-")]
+    seen: set[str] = set()
+    pending = [found]
+    while pending:
+        current = pending.pop()
+        for base in re.findall(
+                r"(?:plural of|alternative form of|alternative spelling of|obsolete form of|"
+                r"synonym of|initialism of) ([a-z][a-z0-9 -]*[a-z0-9])",
+                current):
+            base = base.strip(" .")
+            if base in seen:
+                continue
+            seen.add(base)
+            followed = ""
+            if base in _NOUN_GLOSSES:
+                followed = _NOUN_GLOSSES[base]
+            elif base.replace(" ", "-") in _NOUN_GLOSSES:
+                followed = _NOUN_GLOSSES[base.replace(" ", "-")]
+            elif base.replace("-", " ") in _NOUN_GLOSSES:
+                followed = _NOUN_GLOSSES[base.replace("-", " ")]
+            if followed and followed not in found:
+                found = found + " | " + followed
+                pending.append(followed)
     return found
 
 
 def _page_document_gloss(word: str) -> bool:
-    """The noun names a page mark, a document part, or a screen object."""
+    """The noun names a page mark, a document part, a printing object, or a screen object."""
     gloss = _noun_gloss(word)
     if not gloss:
         return False
@@ -1619,25 +1679,44 @@ def _page_document_gloss(word: str) -> bool:
         gloss,
     ):
         return True
-    # Judge each definition on its own: a heading, note, line, or character on a page or in text.
+    # Read each definition: a mark, book part, printed space, quotation, or screen object.
     for clause in _gloss_clauses(word):
-        if re.search(r"\b(?:heading|headline|headword)\b", clause) and re.search(
-                r"\b(?:page|book|printed|document|article)\b", clause):
-            return True
-        if re.search(r"\b(?:line|rule)\b", clause) and re.search(
-                r"\b(?:above|over|under|beneath|through)\b", clause) and re.search(
-                r"\b(?:text|letter|character|word|page)\b", clause):
-            return True
-        if re.search(r"\b(?:note|annotation)\b", clause) and re.search(
-                r"\b(?:page|document|margin|galley|heading|article)\b", clause):
-            return True
-        if re.search(r"\b(?:character|letter|symbol)\b", clause) and re.search(
-                r"\b(?:printed|written|above|below|beside|extending)\b", clause) and re.search(
-                r"\b(?:text|page|word|letter|character|font)\b", clause):
-            return True
-        if re.search(r"\b(?:galley proof|every page|top of every page)\b", clause):
+        if _clause_names_page_object(clause):
             return True
     return False
+
+
+def _clause_names_page_object(clause: str) -> bool:
+    """One dictionary sense names a mark, a part of a book, printed text, or a screen object."""
+    if re.search(r"\b(?:punctuation|paragraph break|paragraph mark|full stop)\b", clause):
+        return True
+    if re.search(r"\bsymbol\b", clause) and re.search(r"\b(?:paragraph|mark|printed|text|character)\b", clause):
+        return True
+    if re.search(r"\b(?:printing|printed|manuscript|calligraphy|chase)\b", clause) and re.search(
+            r"\b(?:spaces?|character|type|text|letters?|book|page|manuscript|words?)\b", clause):
+        return True
+    if re.search(r"\b(?:book|page|document|endpaper|manuscript|article|chapter)\b", clause) and re.search(
+            r"\b(?:part|cover|pasted|plot|excerpt|quotation|text|margin|corner|entry|heading)\b", clause):
+        return True
+    if re.search(r"\b(?:quotation|excerpt)\b", clause) and re.search(
+            r"\b(?:text|document|webpage|page|type)\b", clause):
+        return True
+    if re.search(r"\b(?:webpage|website|web page|blog entry)\b", clause):
+        return True
+    if re.search(r"\b(?:note|heading)\b", clause) and re.search(r"\b(?:top of a page|page or galley)\b", clause):
+        return True
+    if re.search(r"\b(?:beginning of a line|dictionary|encyclopedia|thesaurus)\b", clause) and re.search(
+            r"\b(?:word|entry|line|paragraph)\b", clause):
+        return True
+    if re.search(r"\b(?:space character|non-breaking space|raster|computer display|pixels?)\b", clause):
+        return True
+    if re.search(r"\b(?:ornament|asterisks?)\b", clause) and re.search(
+            r"\b(?:text|chapter|article|magazine|periodical)\b", clause):
+        return True
+    if re.search(r"\b(?:line|character)\b", clause) and re.search(
+            r"\b(?:above|placed above)\b", clause) and re.search(r"\b(?:text|character)\b", clause):
+        return True
+    return bool(re.search(r"\bmetal block used to separate words\b", clause))
 
 
 def _price_or_statistic_gloss(word: str) -> bool:
@@ -1664,6 +1743,9 @@ def _measured_sense_gloss(word: str) -> bool:
         ):
             continue
         if re.search(r"\bsmallest amount\b", clause):
+            continue
+        # A quantity of food or a slash synonym is not a measured economic amount.
+        if re.search(r"\b(?:food|broth|drink|watery)\b", clause):
             continue
         if re.search(r"\b(?:amount|quantity|average|statistic|percent|deformation|deviation)\b", clause):
             return True
@@ -1708,6 +1790,14 @@ def _noun_flag(word: str) -> str:
             found.append(flags[candidate])
         elif candidate in aliases and aliases[candidate] in flags:
             found.append(flags[aliases[candidate]])
+    if not found:
+        sources = _noun_sources()
+        for candidate in [word, *candidates]:
+            for source in sources.get(candidate, ()):
+                if source in flags:
+                    found.append(flags[source])
+            if found:
+                break
     if "q" in found:
         return "q"
     if "o" in found:
@@ -1782,10 +1872,7 @@ def _measured_finding_head(word: str) -> bool:
         return False
     if _noun_flag(word) == "a":
         return True
-    # A technical noun with no dictionary entry can still report a measured change.
-    # An ordinary word with no gloss and no quantity flag is not a measured finding.
-    if not _noun_gloss(word) and not _noun_flag(word) and _ordinary_word(word):
-        return False
+    # A measured noun can still report a change when it has no gloss, including an ordinary word.
     return bool(re.fullmatch(r"[a-z][a-z-]*", word))
 
 
@@ -1806,7 +1893,10 @@ def _ordinary_word(word: str) -> bool:
 def _quantity_sense(word: str) -> bool:
     """A quantity noun stays measured when another sense is a mark."""
     gloss = _noun_gloss(word)
-    return bool(re.search(r"\b(?:decimal|interest|coordinate|percent|basis point)\b", gloss))
+    return bool(re.search(
+        r"\b(?:decimal|coordinate|percent|basis point|interest rate|earns interest|pays interest)\b",
+        gloss,
+    ))
 
 
 def _measured_coinage(word: str) -> bool:
@@ -1820,7 +1910,7 @@ def _concrete_object_gloss(word: str) -> bool:
     if not gloss or _measured_gloss(word) or _property_sense(word):
         return False
     return bool(re.search(
-        r"\b(?:gable|gablet|punctuation|tool|canopy|building|architectural)\b",
+        r"\b(?:gable|gablet|punctuation|tool|canopy|building|architectural|vault|curtain|altar)\b",
         gloss,
     ))
 
@@ -2330,7 +2420,8 @@ def _research_finding(sentence: str) -> bool:
         return True
     if (
         re.search(r"\bcookies?\b", sentence)
-        and re.search(r"\b(?:lower|lowers|spend|spends|spent|buy|buys|bought|change|changes)\b", sentence)
+        and re.search(r"\bportal\b", sentence)
+        and re.search(r"\b(?:lower|lowers|raise|raises|raised|spend|spends|spent|buy|buys|bought|change|changes)\b", sentence)
         and not _cookie_page_requirement(sentence)
         and _research_declarative(sentence)
     ):
