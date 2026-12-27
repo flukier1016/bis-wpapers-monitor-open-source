@@ -896,11 +896,43 @@ def _script_research(sentence: str) -> bool:
     return bool(outcome and measure)
 
 
+def _page_script_failure(sentence: str) -> bool:
+    """The page cannot be read, or the script it needs is not available for this visit."""
+    return bool(re.search(
+        r"\b(?:stays?|goes|waits?|closed|shut|blank|dark|empty|unreadable|"
+        r"withholds?|withheld|presupposes?|pending|lapsed?|lapse|drops?|dropped)\b|"
+        r"\bremains? (?:shut|closed|blank|dark|empty|unreadable)\b",
+        sentence,
+    ))
+
+
+def _researched_script_use(sentence: str) -> bool:
+    """A javascript or cookie sentence describes a researched or institutional use, not this visit."""
+    if _script_practice(sentence) or _script_research(sentence):
+        return True
+    if re.search(r"\bcan (?:run|work|load|display|appear) without\b", sentence):
+        return True
+    if _page_script_failure(sentence):
+        return False
+    if re.search(
+        r"\b(?:banks?|merchants?|households?|firms?|retailers?|insurers?|exporters?|"
+        r"issuers?|platforms?|shops?|depositors?|savers?|investors?|consumers?|"
+        r"payment pages?|merchant sites?|online retailers?|online shops?|publishers?)\b",
+        sentence,
+    ):
+        return True
+    return bool(re.search(
+        r"\b(?:survey|sample|panel|statute|disclosure|whether|latency|advertising|"
+        r"conversion|merchant panel)\b",
+        sentence,
+    ))
+
+
 def _visitor_requirement(sentence: str) -> bool:
     """The sentence asserts that JavaScript or cookies must be present for this page."""
     if not re.search(r"\b(?:javascript|cookies)\b", sentence):
         return False
-    return bool(re.search(
+    if re.search(
         r"\b(?:without|unless|for want of)\b|"
         r"\b(?:when|if)\b.{0,48}\b(?:javascript|cookies)\b.{0,32}\b(?:unavailable|disabled|missing|absent|off|blocked)\b|"
         r"\b(?:javascript|cookies)\b.{0,32}\b(?:unavailable|disabled|missing|absent|off|blocked)\b|"
@@ -913,7 +945,11 @@ def _visitor_requirement(sentence: str) -> bool:
         r"\b(?:will not|cannot|can't|won't)\b|"
         r"^(?:please |kindly )?(?:enable|turn on|switch on|permit|allow|activate)\b",
         sentence,
-    ))
+    ):
+        return True
+    # A sentence that names the script and does not describe a researched use
+    # tells the visitor that this page needs JavaScript or cookies.
+    return not _researched_script_use(sentence)
 
 
 def _visitor_script_need(sentence: str) -> bool:
@@ -931,11 +967,10 @@ def _visitor_script_need(sentence: str) -> bool:
     if _script_research(sentence) and re.search(
             r"\b(?:fell|fall|falls|rose|grew|changed|lower|reduce|slow|sell|predict|finds?)\b", sentence):
         return False
-    if re.search(r"\b(?:measured|conversion|advertising|merchant|checkout starts|open an account)\b", sentence) and not re.search(
-            r"\b(?:unavailable|disabled|shut|blank|unreadable|for want|advisable)\b", sentence):
+    if re.search(r"\b(?:conversion|advertising|merchant|checkout starts|open an account)\b", sentence) and not _page_script_failure(sentence):
         return False
     if re.search(r"\b(?:remain common|widespread|used by|differ|check|permit|enable|accept|allow)\b", sentence) and not re.search(
-            r"\b(?:unavailable|disabled|shut|blank|depends?|advisable|without|unless|for want)\b", sentence):
+            r"\b(?:unavailable|disabled|shut|blank|depends?|advisable|without|unless|for want)\b", sentence) and not _page_script_failure(sentence):
         return False
     return True
 
@@ -967,12 +1002,15 @@ def _cookie_page_requirement(sentence: str) -> bool:
         r"checkout starts|during \d{4}|throughout \d{4}|throughout the (?:merchant |exporter )?sample|in \d{4})\b",
         sentence,
     )
-    if _visitor_script_need(sentence) and re.search(
-            r"\b(?:without|unless|when|if|missing|absent|unavailable|disabled|depends?|wants?|expects?|stays?|remains?|advisable|for want)\b",
-            sentence):
+    if _visitor_script_need(sentence) and (
+            _page_script_failure(sentence)
+            or re.search(
+                r"\b(?:without|unless|when|if|missing|absent|unavailable|disabled|depends?|wants?|expects?|stays?|remains?|advisable|for want)\b",
+                sentence,
+            )):
         return True
     if _visitor_script_need(sentence) or _names_visitor_place(sentence):
-        if research_site and not visit_need:
+        if research_site and not visit_need and not _page_script_failure(sentence):
             return False
         if re.search(r"\b(?:merchant panel|merchant sample|exporter panel)\b", sentence):
             return False
@@ -1528,8 +1566,17 @@ def _measured_finding_head(word: str) -> bool:
     flag = _noun_flag(word)
     if flag == "q":
         return True
+    if _measured_coinage(word):
+        return True
     # An abstraction or a research count is a finding. A page object is not.
     return flag == "a"
+
+
+def _measured_coinage(word: str) -> bool:
+    """An unflagged noun still reports a measured change when its form is a statistic."""
+    if _noun_flag(word):
+        return False
+    return bool(re.search(r"(?:correlation|skedasticity|cedasticity)$", word))
 
 
 def _page_object_head(word: str) -> bool:
