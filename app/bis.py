@@ -1536,6 +1536,7 @@ _NOUN_FLAGS: dict[str, str] | None = None
 _NOUN_ALIASES: dict[str, str] | None = None
 _VISITOR_PLACES: set[str] | None = None
 _NOUN_GLOSSES: dict[str, str] | None = None
+_CLOSED_GLOSSES: dict[str, str] | None = None
 _NOUN_SOURCES: dict[str, tuple[str, ...]] | None = None
 _ORDINARY_WORDS: set[str] | None = None
 _TYPE_SIZE_NAMES: set[str] | None = None
@@ -1626,6 +1627,11 @@ def _printing_form_gloss(word: str) -> str:
         found = _lookup_gloss_form(stem + " space") or _lookup_gloss_form(stem + "space")
         if found:
             return found
+    # A closed space name can still be the abbreviated printing form.
+    if word.endswith("space") and len(word) > 6:
+        found = _lookup_gloss_form(word[:-5] + "sp")
+        if found:
+            return found
     if word.endswith("bound") and len(word) > 6:
         stem = word[:-5]
         found = (
@@ -1645,7 +1651,7 @@ def _cross_reference_only(gloss: str) -> bool:
         return False
     return all(re.match(
         r"(?:plural of|alternative form of|alternative spelling of|obsolete form of|"
-        r"synonym of|initialism of|abbreviation of|acronym of)\b",
+        r"synonym of|initialism of|abbreviation of|acronym of|ellipsis of)\b",
         clause,
     ) for clause in clauses)
 
@@ -1674,19 +1680,26 @@ def _type_size_name(word: str) -> bool:
 
 def _noun_gloss(word: str) -> str:
     """Return the dictionary glosses for a noun. Lookup uses the whole word, not a short prefix."""
-    global _NOUN_GLOSSES
+    global _NOUN_GLOSSES, _CLOSED_GLOSSES
     if not word:
         return ""
     if _NOUN_GLOSSES is None:
         glosses: dict[str, str] = {}
+        closed: dict[str, str] = {}
         path = os.path.join(os.path.dirname(__file__), "noun_gloss.txt.gz")
         with gzip.open(path, "rt", encoding="utf-8") as handle:
             for line in handle:
                 if not line.strip() or line.startswith("#") or "\t" not in line:
                     continue
                 noun, gloss = line.rstrip("\n").split("\t", 1)
-                glosses[noun] = gloss.lower()
+                gloss = gloss.lower()
+                glosses[noun] = gloss
+                if "-" in noun or " " in noun:
+                    key = noun.replace("-", "").replace(" ", "")
+                    if key and key not in glosses:
+                        closed[key] = gloss if key not in closed else closed[key] + " | " + gloss
         _NOUN_GLOSSES = glosses
+        _CLOSED_GLOSSES = closed
         _index_type_sizes(glosses)
     flags, aliases = _noun_tables()
     candidates = [word]
@@ -1715,8 +1728,16 @@ def _noun_gloss(word: str) -> str:
                     break
             if found:
                 break
+        if not found and _CLOSED_GLOSSES is not None:
+            found = _CLOSED_GLOSSES.get(word, "")
     if not found:
         found = _printing_form_gloss(word)
+    if not found and word.endswith("ing") and len(word) > 5:
+        stem = word[:-3]
+        for candidate in (stem, stem + "e", stem[:-1] if len(stem) > 2 and stem[-1] == stem[-2] else ""):
+            if candidate and candidate in _NOUN_GLOSSES:
+                found = _NOUN_GLOSSES[candidate]
+                break
     if not found:
         sources = _noun_sources()
         linked: list[str] = []
@@ -1737,7 +1758,7 @@ def _noun_gloss(word: str) -> str:
         current = pending.pop()
         for base in re.findall(
                 r"(?:plural of|alternative form of|alternative spelling of|obsolete form of|"
-                r"synonym of|initialism of|abbreviation of|acronym of) ([a-z][a-z0-9 -]*[a-z0-9])",
+                r"synonym of|initialism of|abbreviation of|acronym of|ellipsis of) ([a-z][a-z0-9 -]*[a-z0-9])",
                 current):
             base = base.strip(" .")
             if base in seen:
@@ -1849,8 +1870,45 @@ def _clause_names_page_object(clause: str) -> bool:
         return True
     if re.search(r"^the sign\b", clause) or re.search(r"⟨\s*№\s*⟩", clause):
         return True
-    if re.search(r"\b(?:typeface|letterforms?|lower-case letter|capital letters?)\b", clause) and re.search(
-            r"\b(?:baseline|midline|height|tops?|type)\b", clause):
+    if re.search(r"\b(?:typeface|letterforms?|lower-case letters?|upper-case letters?|capital letters?)\b", clause) and re.search(
+            r"\b(?:baseline|midline|height|tops?|type|lower-case|upper-case)\b", clause):
+        return True
+    if re.search(r"\b(?:a quad|quad which|mutton quad|en quad|em quad)\b", clause):
+        return True
+    if re.search(r"\b(?:point size|size of type|former point)\b", clause):
+        return True
+    if re.search(r"\b(?:cast metal sorts?|metal sorts)\b", clause) and re.search(r"\b(?:printing|receptacle|thrown)\b", clause):
+        return True
+    if re.search(r"\b(?:hand press|form of type)\b", clause) and re.search(r"\b(?:platen|handle|bed|type)\b", clause):
+        return True
+    if re.search(r"\b(?:gothic script|black letter|blackletter|calligraphic form)\b", clause):
+        return True
+    if re.search(r"\bline of text\b", clause) and re.search(r"\b(?:overruns?|margin|column)\b", clause):
+        return True
+    if re.search(r"\b(?:hanging indentation|indentation that indents|indents the rest of the text)\b", clause):
+        return True
+    if re.search(r"\b(?:bookbinders?|covers for books|make covers)\b", clause):
+        return True
+    if re.search(r"\b(?:parchment|papyrus)\b", clause) and re.search(r"\b(?:roll|written|record)\b", clause):
+        return True
+    if re.search(r"\bbook\b", clause) and re.search(r"\b(?:folded|strip of paper|writing on one side)\b", clause):
+        return True
+    if re.search(r"\b(?:margins? of a text|margins to draw|mark .{0,24}margins)\b", clause):
+        return True
+    if re.search(r"\b(?:preface|introduction, preface|preamble)\b", clause):
+        return True
+    if re.search(r"\b(?:writing tablet|notebook or tablet|wooden writing)\b", clause):
+        return True
+    if re.search(r"\b(?:blank spaces in a book|ornamental design)\b", clause) and re.search(r"\bbook\b", clause):
+        return True
+    if re.search(r"\bprinted impression\b", clause) or (
+            re.search(r"\bdouble impression\b", clause) and re.search(r"\b(?:paper|printing|printed)\b", clause)):
+        return True
+    if re.search(r"\b(?:sheets of paper|ream of paper|leaves which are stitched)\b", clause):
+        return True
+    if re.search(r"\b(?:above a headline|introductory paragraph|introductory section of a story)\b", clause):
+        return True
+    if re.search(r"\b(?:roll of paper or parchment|writing formed into a roll|document that can be rolled)\b", clause):
         return True
     if re.search(r"\bzero-width (?:joiner|non-joiner|space|character)\b", clause):
         return True
@@ -1916,8 +1974,18 @@ def _missing_form_names_page_object(word: str) -> bool:
         for ending in ("ans", "um"):
             if form.endswith(ending) and len(form) - len(ending) >= 6:
                 stem = form[:-len(ending)]
-                if stem in glosses and _page_document_gloss(stem):
+                if _page_document_gloss(stem):
                     return True
+        if form.endswith("umen") and len(form) > 5:
+            english = form[:-2] + "e"
+            english_gloss = _noun_gloss(english)
+            if re.search(r"\b(?:roll or scroll|bound book|ancient books)\b", english_gloss):
+                return True
+        if form.endswith("figure") and len(form) > 8:
+            left = form[:-6]
+            left_gloss = _noun_gloss(left)
+            if re.search(r"\b(?:machine used for printing|printing press)\b", left_gloss):
+                return True
         if form.endswith("height") and len(form) > 8:
             left = form[:-6]
             left_gloss = " ".join(part for part in (_noun_gloss(left), _noun_gloss(left + "s")) if part)
@@ -1954,6 +2022,9 @@ def _measured_sense_gloss(word: str) -> bool:
             r"\b(?:mark|diacritical|punctuation|paper|sheets?|page|jot|whit|printed|screen)\b",
             clause,
         ):
+            continue
+        # An average mass of a followed animal or element is not a measured economic amount.
+        if re.search(r"\b(?:average mass|atomic mass|relative atomic)\b", clause):
             continue
         if re.search(r"\bsmallest amount\b", clause):
             continue
@@ -2079,7 +2150,12 @@ def _measured_finding_head(word: str) -> bool:
     if _page_document_gloss(word):
         return False
     # A measured change stays a finding even when another sense is a physical object.
-    if measured or _property_sense(word):
+    if measured or _property_sense(word) or _physical_or_mark_sense(word):
+        return True
+    if _building_object_gloss(word):
+        return False
+    # An ordinary person or occupation stays a finding when no sense is a device or fixture.
+    if _ordinary_person_finding(word):
         return True
     if _concrete_object_gloss(word) or _morph_object(word) or _noun_flag(word) == "o":
         return False
@@ -2132,6 +2208,54 @@ def _property_sense(word: str) -> bool:
     """A physical object sense does not hide a measured property named by the same noun."""
     gloss = _noun_gloss(word)
     return bool(re.search(r"\(physics\)|\b(?:deformation|slant|curvature|bevel)\b", gloss))
+
+
+def _physical_or_mark_sense(word: str) -> bool:
+    """A measured change stays kept when the noun also names a physical shape, color, or mark."""
+    for clause in _gloss_clauses(word):
+        if re.search(
+            r"\b(?:sharp bend|bend in a line|twist, or bend|curl, twist|"
+            r"raised strip|natural elevation|range of hills|chain of hills|"
+            r"made by folding|fold in|slight depression or fold|"
+            r"furrow|achromatic color|the color of snow|color of light|"
+            r"centre of a mark|center of a mark)\b",
+            clause,
+        ):
+            return True
+    return False
+
+
+def _ordinary_person_finding(word: str) -> bool:
+    """An ordinary person or occupation can report a measured change when no sense is a fixture."""
+    if not _ordinary_word(word) or _concrete_object_gloss(word) or _building_object_gloss(word):
+        return False
+    clauses = _gloss_clauses(word)
+    if not clauses:
+        return False
+    person = False
+    for clause in clauses:
+        if re.search(
+            r"\b(?:device|equipment|fixture|fitting|tool|dial|basket|tapestry|pannier|"
+            r"canopy|church|building|hinge|pintle|lure|turntable|hubcap)\b",
+            clause,
+        ):
+            return False
+        if re.search(r"\b(?:occupation|person who|someone who|someone whose)\b", clause):
+            person = True
+    return person
+
+
+def _building_object_gloss(word: str) -> bool:
+    """A church, vault, or courtyard part is a building object, not a measured finding."""
+    clauses = _gloss_clauses(word)
+    if not clauses:
+        return False
+    # Judge the main sense: a later church mention does not turn a loft or a reader into a building part.
+    return bool(re.search(
+        r"\b(?:church|cathedral|monastery|basilica|courtyard|architectural|"
+        r"ogival vault|arch or vault|walls or buildings)\b",
+        clauses[0],
+    ))
 
 
 def _morph_object(word: str) -> bool:
